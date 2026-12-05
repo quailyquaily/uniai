@@ -57,6 +57,11 @@ func TestSeptemberChatPricing(t *testing.T) {
 	}{
 		{"deepseek-flash", 0.15, 0.003, 0.60},
 		{"deepseek-v4-flash", 0.15, 0.003, 0.60},
+		{"deepseek-v4.1-flash", 0.15, 0.003, 0.60},
+		{"deepseek-ai/DeepSeek-V4.1-Flash", 0.15, 0.003, 0.60},
+		{"deepseek-v4.1-flash-1017", 0.15, 0.003, 0.60},
+		{"deepseek-ai/DeepSeek-V4.1-Flash-1017", 0.15, 0.003, 0.60},
+		{"deepseek-ai/DeepSeek-V4-Pro", 0.66, 0.022, 1.98},
 		{"deepseek-v4-flash-vision-exp", 0.15, 0.003, 0.60},
 		{"@cf/deepseek-ai/deepseek-v4-flash-0731", 0.44, 0.014, 1.32},
 		{"glm-5.3-flash", 0.15, 0.03, 0.50},
@@ -72,7 +77,7 @@ func TestSeptemberChatPricing(t *testing.T) {
 			assertNearlyEqual(t, cost.Output, 300*tt.output/1e6)
 		})
 	}
-	for _, model := range []string{"deepseek-flash", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp"} {
+	for _, model := range []string{"deepseek-flash", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp", "deepseek-ai/DeepSeek-V4.1-Flash"} {
 		rule := catalog.findChatPricingRule(model)
 		if rule == nil || rule.PeakRates == nil || rule.PeakRates.CachedInputUSDPerMillion == nil {
 			t.Errorf("%s: missing peak prices", model)

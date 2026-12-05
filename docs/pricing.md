@@ -134,7 +134,9 @@ cancelled the previously announced September price increase.
 GLM-5.3-Flash now uses standard rates after its September 9 promotion ended.
 GLM-5.3-FlashX and GPT Image 2.5 Sunburst/Flare are also included.
 DeepSeek V4.1 Flash-1017 uses `deepseek-flash`; the legacy `deepseek-v4-flash` and
-`deepseek-v4-flash-vision-exp` names share its current rates. Cloudflare model
+`deepseek-v4-flash-vision-exp` names share its current rates, and so does the
+versioned `deepseek-v4.1-flash` name other hosts use (for example
+`deepseek-ai/DeepSeek-V4.1-Flash`). Cloudflare model
 IDs retain their separate hosted rates.
 
 ## Main API
@@ -258,6 +260,8 @@ chat:
   - inference_provider: deepseek
     model: deepseek-flash
     aliases:
+      - deepseek-v4.1-flash
+      - deepseek-v4.1-flash-1017
       - deepseek-v4-flash
       - deepseek-v4-flash-vision-exp
     input_usd_per_million: 0.15

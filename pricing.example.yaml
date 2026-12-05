@@ -1,6 +1,9 @@
 # Example pricing catalog for uniai.
 #
-# Refreshed on 2026-11-18: GPT-6.2 Astra and Sol standard rates, 30-minute
+# Checked on 2026-12-05: DeepSeek Flash and V4 Pro rates unchanged
+# (https://api-docs.deepseek.com/quick_start/pricing); added the versioned
+# `deepseek-v4.1-flash` and `deepseek-v4.1-flash-1017` aliases.
+# Previous refresh on 2026-11-18: GPT-6.2 Astra and Sol standard rates, 30-minute
 # cache writes, and long-context tiers; GPT Image 2.6 Sunburst and Flare.
 # Previous refresh on 2026-11-16: Claude Fable 5.2 and Mythos 5.2 standard and cache rates.
 # Claude 4.6-and-later IDs are dateless pinned snapshots, so the 5.x entries carry
@@ -169,6 +172,9 @@
 #   stays within that provider. Otherwise lookup falls back to model-only matching.
 # - DeepSeek `deepseek-flash` serves V4.1 Flash-1017. Legacy `deepseek-v4-flash`
 #   and `deepseek-v4-flash-vision-exp` route to it at the same rates.
+#   `deepseek-v4.1-flash` is the versioned name other hosts use for it, as in
+#   `deepseek-ai/DeepSeek-V4.1-Flash`; it and the dated `deepseek-v4.1-flash-1017`
+#   are priced at DeepSeek's direct rates, not the host's own.
 #   `deepseek-v4-pro` serves V4-Pro-0813. The retired
 #   `deepseek-chat` and `deepseek-reasoner` model names are not pricing aliases.
 # - Direct DeepSeek flat fields contain off-peak rates and `peak_rates` contains peak
@@ -1042,6 +1048,8 @@ chat:
   - inference_provider: deepseek
     model: deepseek-flash
     aliases:
+      - deepseek-v4.1-flash
+      - deepseek-v4.1-flash-1017
       - deepseek-v4-flash
       - deepseek-v4-flash-vision-exp
     input_usd_per_million: 0.15

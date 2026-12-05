@@ -10,7 +10,7 @@ import (
 )
 
 func TestDeepSeekFlashDisablesThinking(t *testing.T) {
-	for _, model := range []string{"deepseek-flash", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp", "deepseek-v4-pro"} {
+	for _, model := range []string{"deepseek-flash", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp", "deepseek-v4-pro", "deepseek-v4.1-flash", "deepseek-ai/DeepSeek-V4.1-Flash", "DeepSeek-V4.1-Flash-1017"} {
 		for _, raw := range []bool{false, true} {
 			effort := chat.ReasoningEffortNone
 			req := &chat.Request{Model: model, Messages: []chat.Message{chat.User("hello")}}

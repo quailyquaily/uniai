@@ -75,6 +75,7 @@ func Gemini4OpenAIReasoningEffortSupported(model, effort string) bool {
 func DeepSeekUsesThinkingMode(model string) bool {
 	model = Normalize(model)
 	return modelHasPrefix(model, "deepseek-flash") ||
+		modelHasPrefix(model, "deepseek-v4-1-flash") ||
 		modelHasPrefix(model, "deepseek-v4-flash") || modelHasPrefix(model, "deepseek-v4-pro")
 }
 
