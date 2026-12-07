@@ -29,13 +29,15 @@ func ChatCompletionToResult(resp *openai.ChatCompletion) *chat.Result {
 		if len(messageToolCalls) > 0 && len(toolCalls) == 0 {
 			toolCalls = messageToolCalls
 		}
+		replay := replayFieldsFromRawJSON(choice.Message.RawJSON())
 		message := chat.Message{
 			Role:             chat.RoleAssistant,
 			Content:          content,
 			ToolCalls:        messageToolCalls,
-			ReasoningContent: reasoningContentFromRawJSON(choice.Message.RawJSON()),
+			ReasoningContent: replay.ReasoningContent,
+			EncryptedContent: replay.EncryptedContent,
 		}
-		if message.Content != "" || len(message.ToolCalls) > 0 || message.ReasoningContent != "" {
+		if message.Content != "" || len(message.ToolCalls) > 0 || message.ReasoningContent != "" || message.EncryptedContent != "" {
 			messages = append(messages, message)
 		}
 	}
@@ -68,26 +70,38 @@ func ChatCompletionToResult(resp *openai.ChatCompletion) *chat.Result {
 	}
 }
 
-func reasoningContentFromRawJSON(raw string) string {
-	if raw == "" {
-		return ""
-	}
-	var payload struct {
-		ReasoningContent string `json:"reasoning_content"`
-	}
-	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
-		return ""
-	}
-	return payload.ReasoningContent
+// replayFields are the non-standard assistant message fields that
+// OpenAI-compatible providers return and expect back on later turns.
+type replayFields struct {
+	ReasoningContent string `json:"reasoning_content"`
+	// EncryptedContent is opaque (for example Ark's encrypted thinking) and is
+	// kept byte-for-byte.
+	EncryptedContent string `json:"encrypted_content"`
 }
 
-func applyReasoningContentToResult(result *chat.Result, reasoningContent string) {
-	if result == nil || reasoningContent == "" {
+func replayFieldsFromRawJSON(raw string) replayFields {
+	var payload replayFields
+	if raw == "" {
+		return payload
+	}
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		return replayFields{}
+	}
+	return payload
+}
+
+func applyReplayFieldsToResult(result *chat.Result, fields replayFields) {
+	if result == nil || (fields.ReasoningContent == "" && fields.EncryptedContent == "") {
 		return
 	}
 	for i := range result.Messages {
 		if result.Messages[i].Role == chat.RoleAssistant {
-			result.Messages[i].ReasoningContent = reasoningContent
+			if fields.ReasoningContent != "" {
+				result.Messages[i].ReasoningContent = fields.ReasoningContent
+			}
+			if fields.EncryptedContent != "" {
+				result.Messages[i].EncryptedContent = fields.EncryptedContent
+			}
 			return
 		}
 	}
@@ -95,7 +109,8 @@ func applyReasoningContentToResult(result *chat.Result, reasoningContent string)
 		Role:             chat.RoleAssistant,
 		Content:          result.Text,
 		ToolCalls:        chat.CloneToolCalls(result.ToolCalls),
-		ReasoningContent: reasoningContent,
+		ReasoningContent: fields.ReasoningContent,
+		EncryptedContent: fields.EncryptedContent,
 	})
 }
 

@@ -1,7 +1,11 @@
 package openai
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -27,10 +31,14 @@ func buildArkParams(t *testing.T, req *chat.Request) string {
 
 func TestArkSeedThinkingModelsDisableThinking(t *testing.T) {
 	for _, model := range []string{
-		"doubao-seed-2-1-pro-260915", "doubao-seed-2-1-lite-260915", "doubao-seed-2-1-turbo-260628",
-		"doubao-seed-2-1-pro-260628", "doubao-seed-2-0-pro-260215", "doubao-seed-2-0-lite-260428",
-		"doubao-seed-2-0-mini-260428", "doubao-seed-character-260628", "doubao-seed-translation-250915",
+		// Volcengine Ark.
+		"doubao-seed-evolving", "doubao-seed-2-1-pro-260915", "doubao-seed-2-1-lite-260915",
+		"doubao-seed-2-1-turbo-260628", "doubao-seed-2-1-pro-260628", "doubao-seed-2-0-pro-260215",
+		"doubao-seed-2-0-lite-260428", "doubao-seed-2-0-mini-260428", "doubao-seed-character-260628",
 		"Doubao-Seed-2.1-Pro-260915",
+		// BytePlus ModelArk regional IDs.
+		"dola-seed-2-1-turbo-260628", "seed-2-0-pro-260328", "seed-2-0-lite-260428",
+		"seed-2-0-mini-260428", "seed-2-0-code-preview-260328",
 	} {
 		for _, raw := range []bool{false, true} {
 			effort := chat.ReasoningEffortNone
@@ -44,6 +52,10 @@ func TestArkSeedThinkingModelsDisableThinking(t *testing.T) {
 			if !strings.Contains(data, `"thinking":{"type":"disabled"}`) || strings.Contains(data, `"reasoning_effort"`) {
 				t.Errorf("%s raw=%v: wrong thinking toggle: %s", model, raw, data)
 			}
+			// The caller's model ID is forwarded unchanged.
+			if !strings.Contains(data, `"model":"`+model+`"`) {
+				t.Errorf("%s raw=%v: model ID not forwarded: %s", model, raw, data)
+			}
 		}
 	}
 }
@@ -55,8 +67,9 @@ func TestArkSeedThinkingToggleOnlyForConfirmedModelsAndNone(t *testing.T) {
 		effort      *chat.ReasoningEffort
 		wantEffort  string
 	}{
-		// doubao-seed-character-251128 has no deep thinking.
-		{"non-thinking model", "doubao-seed-character-251128", &none, `"reasoning_effort":"none"`},
+		// Neither model has deep thinking on the Volcengine model list.
+		{"non-thinking character model", "doubao-seed-character-251128", &none, `"reasoning_effort":"none"`},
+		{"non-thinking translation model", "doubao-seed-translation-250915", &none, `"reasoning_effort":"none"`},
 		// Endpoint IDs do not identify the model, so nothing is added.
 		{"endpoint id", "ep-20261207123456-abcde", &none, `"reasoning_effort":"none"`},
 		{"real effort", "doubao-seed-2-1-pro-260915", &high, `"reasoning_effort":"high"`},
@@ -185,4 +198,141 @@ func TestArkRejectsExplicitCacheControl(t *testing.T) {
 	if _, err := buildParamsForBase(req, "", false); err == nil || !strings.Contains(err.Error(), "explicit cache control") {
 		t.Fatalf("expected explicit cache control error, got %v", err)
 	}
+}
+
+// With a thinking summary, Ark returns reasoning_content (the summary) and
+// encrypted_content (the encrypted thinking). Both must be replayed unchanged
+// on the assistant tool-call turn; encrypted_content takes priority upstream.
+const arkEncryptedThinking = "gAAAAB+enc/opaque==\u003cdo-not-touch\u003e"
+
+func assertArkEncryptedReplay(t *testing.T, result *chat.Result) {
+	t.Helper()
+	if len(result.Messages) != 1 {
+		t.Fatalf("expected one assistant message, got %#v", result.Messages)
+	}
+	msg := result.Messages[0]
+	if msg.ReasoningContent != "Summary: call get_weather." || msg.EncryptedContent != "gAAAAB+enc/opaque==<do-not-touch>" {
+		t.Fatalf("replay fields not preserved: %#v", msg)
+	}
+	if len(msg.ToolCalls) != 1 || msg.ToolCalls[0].ID != "call_ark_1" {
+		t.Fatalf("tool call not preserved: %#v", msg.ToolCalls)
+	}
+
+	messages := append([]chat.Message{chat.User("Weather in Beijing?")}, chat.AssistantReplayMessages(result)...)
+	messages = append(messages, chat.ToolResult("call_ark_1", `{"temp_c":3}`))
+	params, err := buildParamsForBase(&chat.Request{
+		Model:    "seed-2-0-lite-260428",
+		Messages: messages,
+		Tools:    []chat.Tool{chat.FunctionTool("get_weather", "", nil)},
+	}, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		Messages []map[string]any `json:"messages"`
+	}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Messages) != 3 {
+		t.Fatalf("unexpected messages: %s", data)
+	}
+	assistant := payload.Messages[1]
+	if assistant["role"] != "assistant" || assistant["encrypted_content"] != "gAAAAB+enc/opaque==<do-not-touch>" ||
+		assistant["reasoning_content"] != "Summary: call get_weather." || assistant["tool_calls"] == nil {
+		t.Fatalf("assistant turn not replayed verbatim: %#v", assistant)
+	}
+	if payload.Messages[2]["tool_call_id"] != "call_ark_1" {
+		t.Fatalf("tool result not linked: %#v", payload.Messages[2])
+	}
+}
+
+func TestArkToolCallTurnRoundTripsEncryptedContent(t *testing.T) {
+	var resp openai.ChatCompletion
+	if err := json.Unmarshal([]byte(`{
+		"id": "021",
+		"object": "chat.completion",
+		"created": 1765000000,
+		"model": "seed-2-0-lite-260428",
+		"choices": [{
+			"index": 0,
+			"finish_reason": "tool_calls",
+			"message": {
+				"role": "assistant",
+				"content": "",
+				"reasoning_content": "Summary: call get_weather.",
+				"encrypted_content": "`+arkEncryptedThinking+`",
+				"tool_calls": [{"id": "call_ark_1", "type": "function", "function": {"name": "get_weather", "arguments": "{\"city\":\"Beijing\"}"}}]
+			}
+		}]
+	}`), &resp); err != nil {
+		t.Fatal(err)
+	}
+	assertArkEncryptedReplay(t, toResult(&resp))
+}
+
+// Encrypted-only messages (no content, tool calls, or summary) are kept too.
+func TestArkEncryptedContentOnlyMessageIsKept(t *testing.T) {
+	var resp openai.ChatCompletion
+	if err := json.Unmarshal([]byte(`{"model":"seed-2-0-lite-260428","choices":[{"index":0,"finish_reason":"stop",
+		"message":{"role":"assistant","content":"","encrypted_content":"opaque"}}]}`), &resp); err != nil {
+		t.Fatal(err)
+	}
+	result := toResult(&resp)
+	if len(result.Messages) != 1 || result.Messages[0].EncryptedContent != "opaque" {
+		t.Fatalf("encrypted-only message dropped: %#v", result.Messages)
+	}
+}
+
+func TestArkStreamToolCallTurnRoundTripsEncryptedContent(t *testing.T) {
+	chunks := []string{
+		`{"id":"021","object":"chat.completion.chunk","created":0,"model":"seed-2-0-lite-260428","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"Summary: "},"finish_reason":null}]}`,
+		`{"id":"021","object":"chat.completion.chunk","created":0,"model":"seed-2-0-lite-260428","choices":[{"index":0,"delta":{"reasoning_content":"call get_weather."},"finish_reason":null}]}`,
+		// How Ark splits encrypted_content across deltas is undocumented; the
+		// pieces are concatenated in order.
+		`{"id":"021","object":"chat.completion.chunk","created":0,"model":"seed-2-0-lite-260428","choices":[{"index":0,"delta":{"encrypted_content":"gAAAAB+enc/"},"finish_reason":null}]}`,
+		`{"id":"021","object":"chat.completion.chunk","created":0,"model":"seed-2-0-lite-260428","choices":[{"index":0,"delta":{"encrypted_content":"opaque==\u003cdo-not-touch\u003e"},"finish_reason":null}]}`,
+		`{"id":"021","object":"chat.completion.chunk","created":0,"model":"seed-2-0-lite-260428","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_ark_1","type":"function","function":{"name":"get_weather","arguments":"{\"city\":"}}]},"finish_reason":null}]}`,
+		`{"id":"021","object":"chat.completion.chunk","created":0,"model":"seed-2-0-lite-260428","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"Beijing\"}"}}]},"finish_reason":"tool_calls"}]}`,
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, chunk := range chunks {
+			fmt.Fprintf(w, "data: %s\n\n", chunk)
+		}
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	p, err := New(Config{APIKey: "ark-key", BaseURL: server.URL + "/api/v3"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var events int
+	result, err := p.Chat(context.Background(), &chat.Request{
+		Model:    "seed-2-0-lite-260428",
+		Messages: []chat.Message{chat.User("Weather in Beijing?")},
+		Tools:    []chat.Tool{chat.FunctionTool("get_weather", "", nil)},
+		Options: chat.Options{OnStream: func(ev chat.StreamEvent) error {
+			if strings.Contains(ev.Delta, "opaque") || (ev.ReasoningDelta != nil && strings.Contains(ev.ReasoningDelta.Delta, "opaque")) {
+				t.Errorf("encrypted content leaked into a display delta: %#v", ev)
+			}
+			events++
+			return nil
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if events == 0 {
+		t.Fatal("stream callback not invoked")
+	}
+	if result.ToolCalls[0].Function.Arguments != `{"city":"Beijing"}` {
+		t.Fatalf("tool call arguments: %#v", result.ToolCalls)
+	}
+	assertArkEncryptedReplay(t, result)
 }

@@ -38,6 +38,11 @@ type Message struct {
 	ToolCalls        []ToolCall `json:"tool_calls,omitempty"`
 	ToolCallID       string     `json:"tool_call_id,omitempty"`
 	ReasoningContent string     `json:"reasoning_content,omitempty"`
+	// EncryptedContent preserves an OpenAI-compatible Chat Completions
+	// message.encrypted_content field, such as the encrypted thinking that
+	// Volcengine Ark / BytePlus ModelArk return with a thinking summary. Treat
+	// it as opaque replay state: send it back unchanged on the assistant turn.
+	EncryptedContent string `json:"encrypted_content,omitempty"`
 	// AnthropicContent preserves the native assistant content array, including
 	// signed thinking blocks and their order. Treat it as opaque replay state.
 	// The Anthropic provider uses it instead of Content, Parts, and ToolCalls.

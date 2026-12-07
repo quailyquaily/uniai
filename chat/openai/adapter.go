@@ -138,7 +138,7 @@ func toChatMessage(m openai.ChatCompletionMessageParamUnion) (chat.Message, erro
 		if len(m.OfAssistant.ToolCalls) > 0 {
 			msg.ToolCalls = toToolCalls(m.OfAssistant.ToolCalls)
 		}
-		msg.ReasoningContent = reasoningContentFromAssistantParam(m.OfAssistant)
+		msg.ReasoningContent, msg.EncryptedContent = replayFieldsFromAssistantParam(m.OfAssistant)
 		return msg, nil
 	case m.OfTool != nil:
 		content := readTextFromTool(m.OfTool.Content)
@@ -369,21 +369,24 @@ func thoughtSignatureFromToolCallParam(call *openai.ChatCompletionMessageFunctio
 	return ""
 }
 
-func reasoningContentFromAssistantParam(msg *openai.ChatCompletionAssistantMessageParam) string {
+// replayFieldsFromAssistantParam returns the assistant message's
+// reasoning_content and opaque encrypted_content extra fields.
+func replayFieldsFromAssistantParam(msg *openai.ChatCompletionAssistantMessageParam) (string, string) {
 	if msg == nil {
-		return ""
+		return "", ""
 	}
 	raw, err := json.Marshal(msg)
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	var payload struct {
 		ReasoningContent string `json:"reasoning_content"`
+		EncryptedContent string `json:"encrypted_content"`
 	}
 	if err := json.Unmarshal(raw, &payload); err != nil {
-		return ""
+		return "", ""
 	}
-	return payload.ReasoningContent
+	return payload.ReasoningContent, payload.EncryptedContent
 }
 
 // ToOpenAIResponse converts a uniai result into a non-streaming OpenAI Chat

@@ -68,7 +68,7 @@ func ChatStreamFromResponse(resp *http.Response, reasoningDetails bool, onStream
 	acc := openai.ChatCompletionAccumulator{}
 	toolCalls := streamToolCallAccumulator{}
 	var finalUsage *chat.Usage
-	var reasoningContent strings.Builder
+	var reasoningContent, encryptedContent strings.Builder
 	rawChunks := make([]openai.ChatCompletionChunk, 0)
 	finishedChoices := map[int64]bool{}
 
@@ -88,7 +88,11 @@ func ChatStreamFromResponse(resp *http.Response, reasoningDetails bool, onStream
 			continue
 		}
 
-		if content := reasoningContentFromRawJSON(chunk.Choices[0].Delta.RawJSON()); content != "" {
+		replay := replayFieldsFromRawJSON(chunk.Choices[0].Delta.RawJSON())
+		// Encrypted thinking is opaque replay state, not displayable reasoning,
+		// so it is accumulated without emitting a stream event.
+		encryptedContent.WriteString(replay.EncryptedContent)
+		if content := replay.ReasoningContent; content != "" {
 			reasoningContent.WriteString(content)
 			if reasoningDetails && onStream != nil {
 				if err := onStream(chat.StreamEvent{
@@ -143,7 +147,10 @@ func ChatStreamFromResponse(resp *http.Response, reasoningDetails bool, onStream
 
 	result := ChatCompletionToResult(&acc.ChatCompletion)
 	applyStreamToolCallsToResult(result, toolCalls.toolCalls())
-	applyReasoningContentToResult(result, reasoningContent.String())
+	applyReplayFieldsToResult(result, replayFields{
+		ReasoningContent: reasoningContent.String(),
+		EncryptedContent: encryptedContent.String(),
+	})
 	if reasoningDetails {
 		ApplyReasoningDetails(result)
 	}
