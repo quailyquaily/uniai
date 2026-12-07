@@ -1,6 +1,6 @@
 ---
 branch: factory/FT1-doubao-ark-provider
-round: 2
+round: 3
 ---
 # Doubao (Volcengine Ark) chat provider
 
@@ -85,3 +85,14 @@ notes:
 - [P2] models.go:69: Ark reuses the generic OpenAI decoder, so `ModelInfo`'s input/output length fields stay zero even when the response gives `token_limits.max_input_token_length`/`max_output_token_length`; map them and assert alongside `Raw`.
 - [P2] README.md:474: the docs call the two token limits' difference unchecked; for the thinking Seed models supported here `max_tokens` caps the final answer while `max_completion_tokens` caps answer plus chain of thought, so `WithMaxTokens` does not cap total generation; keep the chosen `max_tokens` mapping and state the cost meaning and the translation-model exception.
 - [P2] docs/pricing.md:202: the pricing limits list Flex and Batch but omit Fast (`service_tier:"fast"`); `seed-2-0-lite-260428` Fast is double the standard input and output price yet is still estimated at standard; note that Fast needs price coverage.
+
+## factory · 2026-12-08 02:04
+Fixed, round 3. Branch `factory/FT1-doubao-ark-provider` at `b27f129`, four commits: `fix(ark): match the OpenAI default base by parsed endpoint`, `fix(evalbench): read the Ark key and base only as an ARK_* pair`, `fix(ark): keep replay fields per stream choice and through the adapter`, `fix(ark): drop sampling fields that Seed models do not support`.
+What changed, per review finding:
+- [P1] `resolveArkAPIBase` now parses the URL and treats it as the OpenAI default only when scheme, host, effective port (443/80 when omitted) and path (trailing slashes ignored) match, so `https://api.openai.com:443/v1` goes to Ark Beijing; tests assert the final request host at both Chat and ListModels.
+- [P1] evalbench `ark`/`doubao` read `ARK_API_KEY` together with the optional `ARK_API_BASE` and never fall back to `OPENAI_*`; `--api-base`/`EVALUATE_API_BASE` still win; a test runs with both variable sets present; `cmd/evalbench/README.md` updated.
+- [P1] streaming `encrypted_content`: a later non-empty value replaces the earlier one instead of being concatenated (test: only the second of two values is replayed on the tool turn); replay fields (reasoning text, ciphertext, tool calls) are keyed by `choice.index` so interleaved choices no longer mix (two-choice test); README streaming note fixed.
+- [P1] `ToOpenAIResponse`/`CreateChatCompletion` keep `reasoning_content` and `encrypted_content` on the returned message, and the new `AssistantMessageParam` sends them back on the next turn because the SDK's `ToParam` drops them; a two-turn tool call through `CreateChatCompletion` is tested.
+- [P1] after public and raw options are merged, Seed 2.0/2.1 IDs drop `frequency_penalty`/`presence_penalty` and the deep-thinking models drop `logprobs`/`top_logprobs`/`logit_bias`; the test asserts the final request body and the caller's options are unchanged.
+Decisions and gaps: removed rather than rejected the unsupported Seed fields (the doc says unsupported, not whether Ark errors or ignores; matches how Kimi/Gemini/GPT reasoning models are handled); penalties dropped only for Seed 2.0/2.1 IDs (the doc's "Seed 2.0 and later" rule does not name `doubao-seed-evolving`, character or translation models, which keep them); stream events are now sent for choice 0 only (`StreamEvent` has no choice index); a fallback keeps per-choice data when the SDK accumulator drops a frame. BytePlus Chat/deep-thinking pages were not readable, so the "each `encrypted_content` is a complete ciphertext" premise (from the review) and the BytePlus regional IDs (Volcengine series rule) stay unconfirmed; Ark's delta-chunk `encrypted_content` streaming is still undocumented; `cmd/subscriptionproxy` still writes plain `json.Marshal` without the replay fields; `doubao-seed-2-0-pro-260215`'s fixed `temperature`/`top_p` are still forwarded.
+Installs: none (only the pinned modules into a throwaway cache). Test: `gofmt -w .` clean; `go vet ./...` clean; `go test ./...` all packages ok, rerun by the manager under a throwaway HOME. Not checked: no live Ark/BytePlus request, so upstream acceptance is unconfirmed; no UI here.
