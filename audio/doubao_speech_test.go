@@ -309,15 +309,50 @@ func TestClientSpeechDoubaoRejectsRequests(t *testing.T) {
 	// requests fail before any network access.
 	official := New(Config{DoubaoSpeechAPIKey: "k"})
 	invalid := map[string][]SpeechOption{
-		"speed":  {WithSpeechSpeed(2.5)},
-		"volume": {WithSpeechOptions(SpeechOptions{Doubao: structs.JSONMap{"voice_settings": map[string]any{"volume": 0.1}}})},
-		"pitch":  {WithSpeechOptions(SpeechOptions{Doubao: structs.JSONMap{"voice_settings": map[string]any{"pitch": 13}}})},
-		"10000":  {WithSpeechInput(strings.Repeat("字", 10001))},
+		"speed":                        {WithSpeechSpeed(2.5)},
+		"volume":                       {WithSpeechOptions(SpeechOptions{Doubao: structs.JSONMap{"voice_settings": map[string]any{"volume": 0.1}}})},
+		"pitch":                        {WithSpeechOptions(SpeechOptions{Doubao: structs.JSONMap{"voice_settings": map[string]any{"pitch": 13}}})},
+		"10000":                        {WithSpeechInput(strings.Repeat("字", 10001))},
+		"pitch 1.5 must be an integer": {WithSpeechOptions(SpeechOptions{Doubao: structs.JSONMap{"voice_settings": map[string]any{"pitch": 1.5}}})},
+		"silence_duration -1":          {WithSpeechOptions(SpeechOptions{Doubao: structs.JSONMap{"silence_duration": -1}})},
+		"silence_duration 30001":       {WithSpeechOptions(SpeechOptions{Doubao: structs.JSONMap{"silence_duration": 30001}})},
+		"silence_duration must be a number": {
+			WithSpeechOptions(SpeechOptions{Doubao: structs.JSONMap{"silence_duration": "100"}}),
+		},
+		"bit_rate 160000 is not supported for mp3 at 8000 Hz": {
+			WithSpeechOptions(SpeechOptions{Doubao: structs.JSONMap{"output_format": map[string]any{"sample_rate": 8000, "bit_rate": 160000}}}),
+		},
+		"bit_rate is not supported for pcm": {
+			WithSpeechFormat(SpeechFormatPCM),
+			WithSpeechOptions(SpeechOptions{Doubao: structs.JSONMap{"output_format": map[string]any{"bit_rate": 64000}}}),
+		},
+		"bit_rate 128000 is not supported": {
+			WithSpeechOptions(SpeechOptions{Doubao: structs.JSONMap{"output_format": map[string]any{"bit_rate": 128000}}}),
+		},
+		"sample_rate 12345 is not supported for mp3": {
+			WithSpeechOptions(SpeechOptions{Doubao: structs.JSONMap{"output_format": map[string]any{"sample_rate": 12345}}}),
+		},
+		"sample_rate 24000 is not supported for ogg_opus": {
+			WithSpeechFormat(SpeechFormatOGGOpus),
+			WithSpeechOptions(SpeechOptions{Doubao: structs.JSONMap{"output_format": map[string]any{"sample_rate": 24000}}}),
+		},
+		"sample_rate 16000.5 must be an integer": {
+			WithSpeechFormat(SpeechFormatPCM),
+			WithSpeechOptions(SpeechOptions{Doubao: structs.JSONMap{"output_format": map[string]any{"sample_rate": 16000.5}}}),
+		},
 	}
 	for name, opts := range invalid {
 		_, err := official.Speech(context.Background(), append(append([]SpeechOption{}, base...), opts...)...)
 		if err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("official %s: err = %v", name, err)
+		}
+	}
+	// The official host with an explicit :443, upper case or a trailing dot
+	// is still checked.
+	for _, host := range []string{"https://voice.cn-beijing.volces.com:443", "https://VOICE.cn-beijing.volces.com./"} {
+		explicit := New(Config{DoubaoSpeechAPIKey: "k", DoubaoSpeechAPIBase: host})
+		if _, err := explicit.Speech(context.Background(), append(base, WithSpeechSpeed(2.5))...); err == nil || !strings.Contains(err.Error(), "speed") {
+			t.Errorf("official %s speed 2.5: err = %v", host, err)
 		}
 	}
 	resp, err := client.Speech(context.Background(), append(base, WithSpeechSpeed(2.5))...)
@@ -461,5 +496,134 @@ func TestClientSpeechDoubaoCloseEarly(t *testing.T) {
 	}
 	if err := resp.Wait(); err == nil {
 		t.Error("Wait = nil after closing early")
+	}
+}
+
+func TestClientSpeechDoubaoRequiresAPIKey(t *testing.T) {
+	server := newDoubaoSpeechServer(t, http.StatusOK, doubaoEvents([]byte{1}), nil)
+	for _, key := range []string{"", "  \t"} {
+		client := New(Config{DoubaoSpeechAPIKey: key, DoubaoSpeechAPIBase: server.URL})
+		_, err := client.Speech(context.Background(), WithSpeechProvider("doubao_speech"), WithSpeechInput("hi"), WithSpeechVoice("v"))
+		if err == nil || !strings.Contains(err.Error(), "DoubaoSpeechAPIKey") {
+			t.Errorf("key %q: err = %v", key, err)
+		}
+	}
+	if n := server.requests.Load(); n != 0 {
+		t.Errorf("%d requests without an API key reached the server", n)
+	}
+}
+
+func TestClientSpeechDoubaoAPIBase(t *testing.T) {
+	server := newDoubaoSpeechServer(t, http.StatusOK, doubaoEvents([]byte{1}), nil)
+	for _, base := range []string{server.URL + "/?x=1", server.URL + "/#frag", server.URL + "?", "ftp://example.com", "https://"} {
+		client := New(Config{DoubaoSpeechAPIKey: "k", DoubaoSpeechAPIBase: base})
+		if _, err := client.Speech(context.Background(), WithSpeechProvider("doubao_speech"), WithSpeechInput("hi"), WithSpeechVoice("v")); err == nil {
+			t.Errorf("base %q accepted", base)
+		}
+	}
+	if n := server.requests.Load(); n != 0 {
+		t.Errorf("%d requests with an invalid base reached the server", n)
+	}
+
+	client := New(Config{DoubaoSpeechAPIKey: "k", DoubaoSpeechAPIBase: server.URL + "/proxy/"})
+	resp, err := client.Speech(context.Background(), WithSpeechProvider("doubao_speech"), WithSpeechInput("hi"), WithSpeechVoice("v"))
+	if err != nil {
+		t.Fatalf("Speech: %v", err)
+	}
+	if _, err := resp.Bytes(); err != nil {
+		t.Fatalf("Bytes: %v", err)
+	}
+	if got := server.lastRequest().Path; got != "/proxy/api/v3/text-to-speech/v/streaming" {
+		t.Errorf("path = %s", got)
+	}
+}
+
+func TestClientSpeechDoubaoRedirects(t *testing.T) {
+	var foreign atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		foreign.Add(1)
+	}))
+	defer other.Close()
+
+	for _, status := range []int{http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, other.URL+r.URL.Path, status)
+		}))
+		client := New(Config{DoubaoSpeechAPIKey: "secret", DoubaoSpeechAPIBase: redirector.URL})
+		_, err := client.Speech(context.Background(), WithSpeechProvider("doubao_speech"), WithSpeechInput("hi"), WithSpeechVoice("v"))
+		redirector.Close()
+		if err == nil || !strings.Contains(err.Error(), "configured origin") {
+			t.Errorf("status %d: err = %v", status, err)
+		}
+	}
+	if n := foreign.Load(); n != 0 {
+		t.Errorf("%d requests followed a cross-origin redirect", n)
+	}
+
+	// A redirect on the same origin is followed with the key and body.
+	target := newDoubaoSpeechServer(t, http.StatusOK, doubaoEvents([]byte("ok")), nil)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/old/", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, strings.TrimPrefix(r.URL.Path, "/old"), http.StatusPermanentRedirect)
+	})
+	mux.Handle("/", target.Config.Handler)
+	sameOrigin := httptest.NewServer(mux)
+	defer sameOrigin.Close()
+	client := New(Config{DoubaoSpeechAPIKey: "secret", DoubaoSpeechAPIBase: sameOrigin.URL + "/old"})
+	resp, err := client.Speech(context.Background(), WithSpeechProvider("doubao_speech"), WithSpeechInput("hi"), WithSpeechVoice("v"))
+	if err != nil {
+		t.Fatalf("same-origin redirect: %v", err)
+	}
+	if data, err := resp.Bytes(); err != nil || string(data) != "ok" {
+		t.Fatalf("audio = %q, %v", data, err)
+	}
+	got := target.lastRequest()
+	if got.APIKey != "secret" || got.Body["text"] != "hi" || got.Path != "/api/v3/text-to-speech/v/streaming" {
+		t.Errorf("redirected request = %+v", got)
+	}
+}
+
+func TestClientSpeechDoubaoFinalHandling(t *testing.T) {
+	ready := map[string]any{"event": "ready", "session_id": "s"}
+	closed := map[string]any{"event": "final", "is_final": true, "reason": "TTS_STREAM_FINAL_REASON_CLOSED"}
+	notFinal := map[string]any{"event": "final", "is_final": false, "reason": "TTS_STREAM_FINAL_REASON_CLOSED"}
+	noFlag := map[string]any{"event": "final", "reason": "TTS_STREAM_FINAL_REASON_CLOSED"}
+	otherReason := map[string]any{"event": "final", "is_final": true, "reason": "TTS_STREAM_FINAL_REASON_ERROR"}
+
+	// Errors before any audio are returned from Speech.
+	before := map[string]struct {
+		events []map[string]any
+		want   string
+	}{
+		"no audio":            {[]map[string]any{ready, closed}, "without audio"},
+		"empty audio":         {[]map[string]any{ready, audioEvent(nil), closed}, "without audio"},
+		"is_final false":      {[]map[string]any{ready, notFinal}, "is_final"},
+		"is_final missing":    {[]map[string]any{ready, noFlag}, "is_final"},
+		"undocumented reason": {[]map[string]any{ready, otherReason}, "TTS_STREAM_FINAL_REASON_ERROR"},
+	}
+	for name, tc := range before {
+		server := newDoubaoSpeechServer(t, http.StatusOK, tc.events, nil)
+		client := New(Config{DoubaoSpeechAPIKey: "k", DoubaoSpeechAPIBase: server.URL})
+		resp, err := client.Speech(context.Background(), WithSpeechProvider("doubao_speech"), WithSpeechInput("hi"), WithSpeechVoice("v"))
+		if resp != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: resp = %v, err = %v", name, resp, err)
+		}
+	}
+
+	// After audio, an invalid end event ends the stream with an error.
+	after := map[string]map[string]any{"is_final false": notFinal, "is_final missing": noFlag, "undocumented reason": otherReason}
+	for name, final := range after {
+		server := newDoubaoSpeechServer(t, http.StatusOK, []map[string]any{ready, audioEvent([]byte("a")), final}, nil)
+		client := New(Config{DoubaoSpeechAPIKey: "k", DoubaoSpeechAPIBase: server.URL})
+		resp, err := client.Speech(context.Background(), WithSpeechProvider("doubao_speech"), WithSpeechInput("hi"), WithSpeechVoice("v"))
+		if err != nil {
+			t.Fatalf("%s: Speech: %v", name, err)
+		}
+		if _, err := resp.Bytes(); err == nil {
+			t.Errorf("%s: Bytes succeeded", name)
+		}
+		if err := resp.Wait(); err == nil {
+			t.Errorf("%s: Wait = nil", name)
+		}
 	}
 }

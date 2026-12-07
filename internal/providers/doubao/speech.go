@@ -13,8 +13,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -44,6 +46,10 @@ import (
 // DefaultSpeechAPIBase is the documented TTS 3.0 host (cn-beijing).
 const DefaultSpeechAPIBase = "https://voice.cn-beijing.volces.com"
 
+// ErrMissingAPIKey is returned before any request when the Doubao Speech API
+// key is empty.
+var ErrMissingAPIKey = errors.New("doubao speech api key is required: set DoubaoSpeechAPIKey")
+
 // DefaultSpeechModel is the documented default model_id.
 const DefaultSpeechModel = "doubao-seed-tts-3.0"
 
@@ -70,7 +76,20 @@ const (
 	maxSpeechVolume    = 2.0
 	minSpeechPitch     = -12
 	maxSpeechPitch     = 12
+	maxSilenceMillis   = 30000
 )
+
+// Documented output_format values: mp3 and pcm take these sample rates,
+// ogg_opus only OGGOpusSampleRate; mp3 and ogg_opus take these bit rates, pcm
+// none, and mp3 at 8 kHz only 64 kbps.
+var (
+	speechSampleRates = []int{8000, 16000, 22050, 24000, 32000, 44100, 48000}
+	speechBitRates    = []int{64000, 160000}
+)
+
+// speechFinalReasonClosed is the documented reason of the final event that
+// ends a complete synthesis.
+const speechFinalReasonClosed = "TTS_STREAM_FINAL_REASON_CLOSED"
 
 // speechMaxLine bounds one JSON line. Audio events carry base64 chunks, far
 // below this.
@@ -82,11 +101,41 @@ const speechErrorBodyLimit = 64 << 10
 // speechClient has no overall timeout, since the body streams for as long as
 // the synthesis runs; ctx bounds the request. The response headers must still
 // arrive within the default timeout.
-var speechClient = func() *http.Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.ResponseHeaderTimeout = httputil.DefaultTimeout
-	return &http.Client{Transport: transport}
-}()
+var speechClient = newSpeechClient(http.DefaultTransport)
+
+// newSpeechClient tunes a clone of base when it is an *http.Transport. Any
+// other RoundTripper, such as a wrapper another package installed as
+// http.DefaultTransport, is used as is.
+func newSpeechClient(base http.RoundTripper) *http.Client {
+	if transport, ok := base.(*http.Transport); ok {
+		transport = transport.Clone()
+		transport.ResponseHeaderTimeout = httputil.DefaultTimeout
+		return &http.Client{Transport: transport}
+	}
+	return &http.Client{Transport: base}
+}
+
+// sameOriginClient returns a copy of client that follows only redirects to the
+// origin of the original request, so X-Api-Key and the text are never resent
+// to another host or over a downgraded scheme. Allowed redirects still go
+// through the client's own policy.
+func sameOriginClient(client *http.Client, origin *url.URL) *http.Client {
+	out := *client
+	policy := client.CheckRedirect
+	out.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if next.URL.Scheme != origin.Scheme || !strings.EqualFold(next.URL.Host, origin.Host) || next.URL.User != nil {
+			return fmt.Errorf("doubao speech redirect to %s://%s must stay on the configured origin", next.URL.Scheme, next.URL.Host)
+		}
+		if policy != nil {
+			return policy(next, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	return &out
+}
 
 // SpeechParams describes one synthesis request.
 type SpeechParams struct {
@@ -188,6 +237,10 @@ func (r *speechAudioReader) Close() error {
 // so HTTP errors and error events before any audio are returned here rather
 // than from the stream.
 func Speak(ctx context.Context, apiKey, base string, params SpeechParams) (*SpeechStream, error) {
+	apiKey = strings.TrimSpace(apiKey)
+	if apiKey == "" {
+		return nil, ErrMissingAPIKey
+	}
 	voice := strings.TrimSpace(params.Voice)
 	if voice == "" {
 		return nil, fmt.Errorf("voice is required: doubao speech takes the voice ID in the request path")
@@ -220,7 +273,7 @@ func Speak(ctx context.Context, apiKey, base string, params SpeechParams) (*Spee
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Request-Id", requestID)
 
-	resp, err := speechClient.Do(req)
+	resp, err := sameOriginClient(speechClient, req.URL).Do(req)
 	if err != nil {
 		cancel()
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -247,6 +300,11 @@ func Speak(ctx context.Context, apiKey, base string, params SpeechParams) (*Spee
 			_ = resp.Body.Close()
 			return nil, err
 		}
+	}
+	if len(s.pending) == 0 {
+		cancel()
+		_ = resp.Body.Close()
+		return nil, errSpeechNoAudio
 	}
 	pr, pw := io.Pipe()
 	stream.Audio = &speechAudioReader{PipeReader: pr, cancel: cancel}
@@ -317,40 +375,99 @@ func buildSpeechBody(params SpeechParams, official bool) (map[string]any, error)
 	}
 
 	if official {
-		if err := checkSpeechRanges(params.Input, voiceSettings); err != nil {
+		if err := checkSpeechRanges(params.Input, body, outputFormat, voiceSettings); err != nil {
 			return nil, err
 		}
 	}
 	return body, nil
 }
 
-// checkSpeechRanges applies the documented limits of the official host.
-func checkSpeechRanges(text string, voiceSettings map[string]any) error {
+// checkSpeechRanges applies the documented limits of the official host to the
+// merged body.
+func checkSpeechRanges(text string, body, outputFormat, voiceSettings map[string]any) error {
 	if n := utf8.RuneCountInString(text); n > maxSpeechTextChars {
 		return fmt.Errorf("doubao speech input has %d characters; the limit is %d", n, maxSpeechTextChars)
 	}
 	checks := []struct {
+		name     string
+		parent   map[string]any
 		key      string
 		min, max float64
+		integer  bool
 	}{
-		{"speed", minSpeechSpeed, maxSpeechSpeed},
-		{"volume", minSpeechVolume, maxSpeechVolume},
-		{"pitch", minSpeechPitch, maxSpeechPitch},
+		{"voice_settings.speed", voiceSettings, "speed", minSpeechSpeed, maxSpeechSpeed, false},
+		{"voice_settings.volume", voiceSettings, "volume", minSpeechVolume, maxSpeechVolume, false},
+		{"voice_settings.pitch", voiceSettings, "pitch", minSpeechPitch, maxSpeechPitch, true},
+		{"silence_duration", body, "silence_duration", 0, maxSilenceMillis, false},
 	}
 	for _, c := range checks {
-		value, ok := voiceSettings[c.key]
+		value, ok := c.parent[c.key]
 		if !ok {
 			continue
 		}
-		number, ok := value.(float64)
-		if !ok {
-			return fmt.Errorf("doubao speech voice_settings.%s must be a number", c.key)
+		number, err := speechNumber(c.name, value, c.integer)
+		if err != nil {
+			return err
 		}
 		if number < c.min || number > c.max {
-			return fmt.Errorf("doubao speech voice_settings.%s %g is outside the range %g to %g", c.key, number, c.min, c.max)
+			return fmt.Errorf("doubao speech %s %g is outside the range %g to %g", c.name, number, c.min, c.max)
 		}
 	}
+	return checkSpeechOutputFormat(outputFormat)
+}
+
+// checkSpeechOutputFormat checks sample_rate and bit_rate against the format.
+func checkSpeechOutputFormat(outputFormat map[string]any) error {
+	format, _ := outputFormat["format"].(string)
+	sampleRate := 0
+	if value, ok := outputFormat["sample_rate"]; ok {
+		number, err := speechNumber("output_format.sample_rate", value, true)
+		if err != nil {
+			return err
+		}
+		sampleRate = int(number)
+		switch format {
+		case SpeechFormatOGGOpus:
+			if sampleRate != OGGOpusSampleRate {
+				return fmt.Errorf("doubao speech output_format.sample_rate %d is not supported for ogg_opus, which is fixed at %d", sampleRate, OGGOpusSampleRate)
+			}
+		default:
+			if !slices.Contains(speechSampleRates, sampleRate) {
+				return fmt.Errorf("doubao speech output_format.sample_rate %d is not supported for %s; use one of %v", sampleRate, format, speechSampleRates)
+			}
+		}
+	}
+	value, ok := outputFormat["bit_rate"]
+	if !ok {
+		return nil
+	}
+	if format == SpeechFormatPCM {
+		return fmt.Errorf("doubao speech output_format.bit_rate is not supported for pcm")
+	}
+	number, err := speechNumber("output_format.bit_rate", value, true)
+	if err != nil {
+		return err
+	}
+	bitRate := int(number)
+	if !slices.Contains(speechBitRates, bitRate) {
+		return fmt.Errorf("doubao speech output_format.bit_rate %d is not supported; use one of %v", bitRate, speechBitRates)
+	}
+	if format == SpeechFormatMP3 && sampleRate == 8000 && bitRate != 64000 {
+		return fmt.Errorf("doubao speech output_format.bit_rate %d is not supported for mp3 at 8000 Hz; use 64000", bitRate)
+	}
 	return nil
+}
+
+// speechNumber returns a JSON number, requiring an integer when integer is set.
+func speechNumber(name string, value any, integer bool) (float64, error) {
+	number, ok := value.(float64)
+	if !ok || math.IsNaN(number) || math.IsInf(number, 0) {
+		return 0, fmt.Errorf("doubao speech %s must be a number", name)
+	}
+	if integer && number != math.Trunc(number) {
+		return 0, fmt.Errorf("doubao speech %s %g must be an integer", name, number)
+	}
+	return number, nil
 }
 
 // childObject returns parent[key] as an object, creating it when absent.
@@ -379,25 +496,57 @@ func speechSampleRate(body map[string]any) int {
 	return DefaultSampleRate
 }
 
-// speechURL builds {base}/api/v3/text-to-speech/{voice_id}/streaming.
+// speechURL builds {base}/api/v3/text-to-speech/{voice_id}/streaming. The base
+// may carry a path prefix but no query or fragment, which would otherwise
+// swallow the synthesis path.
 func speechURL(base, voice string) (string, error) {
-	base = strings.TrimRight(strings.TrimSpace(base), "/")
+	u, err := parseSpeechBase(base)
+	if err != nil {
+		return "", err
+	}
+	if u.Scheme != "https" && u.Scheme != "http" {
+		return "", fmt.Errorf("invalid doubao speech api base scheme %q", u.Scheme)
+	}
+	if u.Host == "" {
+		return "", fmt.Errorf("invalid doubao speech api base %q: missing host", base)
+	}
+	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return "", fmt.Errorf("invalid doubao speech api base %q: a query or fragment is not allowed", base)
+	}
+	return strings.TrimRight(u.String(), "/") + "/api/v3/text-to-speech/" + url.PathEscape(voice) + "/streaming", nil
+}
+
+func parseSpeechBase(base string) (*url.URL, error) {
+	base = strings.TrimSpace(base)
 	if base == "" {
 		base = DefaultSpeechAPIBase
 	}
 	u, err := url.Parse(base)
 	if err != nil {
-		return "", fmt.Errorf("invalid doubao speech api base: %w", err)
+		return nil, fmt.Errorf("invalid doubao speech api base: %w", err)
 	}
-	if u.Scheme != "https" && u.Scheme != "http" {
-		return "", fmt.Errorf("invalid doubao speech api base scheme %q", u.Scheme)
-	}
-	return base + "/api/v3/text-to-speech/" + url.PathEscape(voice) + "/streaming", nil
+	return u, nil
 }
 
+// isOfficialSpeechBase reports whether base is the documented host over HTTPS
+// on its effective port 443, with no path prefix. Host case, a trailing dot
+// and an explicit :443 do not matter.
 func isOfficialSpeechBase(base string) bool {
-	base = strings.TrimRight(strings.TrimSpace(base), "/")
-	return base == "" || base == DefaultSpeechAPIBase
+	u, err := parseSpeechBase(base)
+	if err != nil {
+		return false
+	}
+	official, _ := url.Parse(DefaultSpeechAPIBase)
+	if !strings.EqualFold(u.Scheme, official.Scheme) {
+		return false
+	}
+	if !strings.EqualFold(strings.TrimSuffix(u.Hostname(), "."), official.Hostname()) {
+		return false
+	}
+	if port := u.Port(); port != "" && port != "443" {
+		return false
+	}
+	return strings.Trim(u.Path, "/") == ""
 }
 
 func newRequestID() string {
@@ -422,6 +571,7 @@ type speechEvent struct {
 	Event     string           `json:"event"`
 	Audio     string           `json:"audio"`
 	SessionID string           `json:"session_id"`
+	IsFinal   *bool            `json:"is_final"`
 	Reason    string           `json:"reason"`
 	Error     *speechErrorBody `json:"error"`
 }
@@ -458,6 +608,10 @@ func speechEventError(status int, body *speechErrorBody, requestID string) error
 }
 
 var errSpeechLineTooLong = errors.New("doubao speech event exceeds 16 MiB")
+
+// errSpeechNoAudio is returned from Speak when the stream ends normally without
+// any audio, which would otherwise read as an empty clip.
+var errSpeechNoAudio = errors.New("doubao speech stream ended without audio")
 
 type speechSession struct {
 	body   io.ReadCloser
@@ -531,6 +685,16 @@ func (s *speechSession) next(stream *SpeechStream) error {
 		}
 		s.pending = append(s.pending, data...)
 	case "final":
+		// The documented end event has is_final true and reason
+		// TTS_STREAM_FINAL_REASON_CLOSED. A final event without is_final true,
+		// or with another reason, is an abnormal end rather than a complete
+		// clip. A missing reason is accepted.
+		if ev.IsFinal == nil || !*ev.IsFinal {
+			return fmt.Errorf("doubao speech final event without is_final true (reason %q)", ev.Reason)
+		}
+		if ev.Reason != "" && ev.Reason != speechFinalReasonClosed {
+			return fmt.Errorf("doubao speech stream ended with reason %q, want %s", ev.Reason, speechFinalReasonClosed)
+		}
 		s.finished = true
 	case "error":
 		return speechEventError(http.StatusOK, ev.Error, stream.RequestID)
