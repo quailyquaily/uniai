@@ -1,6 +1,6 @@
 ---
 branch: factory/FT1-doubao-ark-provider
-round: 1
+round: 2
 ---
 # Doubao (Volcengine Ark) chat provider
 
@@ -54,3 +54,16 @@ fix:
 notes:
 - `go vet ./...` and `go test ./...` pass; no installs.
 - Findings 2-6 confirmed against the official Volcengine/BytePlus pages on 2026-12-07: the URLs the build saw as unfetchable do return content through a text-render proxy.
+
+## factory · 2026-12-08 01:04
+Fixed, round 2. Branch `factory/FT1-doubao-ark-provider` at `48b7bf9`, three commits: `fix(ark): keep the Ark key off api.openai.com and support ListModels`, `fix(ark): correct the thinking set and replay encrypted_content`, `feat(ark): price BytePlus ModelArk Seed models from official USD rates`.
+What changed, per review finding:
+- [P1] `resolveArkAPIBase` now ignores trailing slashes and surrounding spaces, so a configured `https://api.openai.com/v1/` resolves to Ark Beijing; test asserts the host the chat request reaches.
+- [P1] BytePlus regional IDs added to the thinking set (`seed-2-0-pro-260328`, `seed-2-0-lite-260428`, `seed-2-0-mini-260428`, `seed-2-0-code-preview-260328`, `dola-seed-2-1-turbo-260628`), plus `doubao-seed-evolving`; the caller's model ID is still sent unchanged.
+- [P1] `doubao-seed-translation-250915` dropped from the set (no deep thinking); README capability table fixed, default output 3K and max output added per model.
+- [P1] `ListModels("ark"/"doubao")` now calls `GET {Ark base}/models` with the Bearer key and reuses the existing `data` parsing; refusal test replaced by URL/auth/alias/BytePlus/empty/missing-key tests.
+- [P1] BytePlus USD tiers recorded under `inference_provider: ark` for the regional Seed models (lite/mini/pro/code-preview/turbo); 128K boundary tested at 131071/131072/131073 input tokens. Volcengine `doubao-*` IDs stay unpriced (only CNY prices exist).
+- [P1] `chat.Message.EncryptedContent` added and preserved on blocking and streaming responses, replayed verbatim beside `reasoning_content` on the assistant turn; tool-call round trip tested via `chat.AssistantReplayMessages` in both modes.
+Docs now cite each source with its check date (2026-12-08) in README, `docs/pricing.md`, `docs/cache.md`, `docs/workarounds.md`.
+Decisions and gaps: "128K" is treated as 131,072 tokens (Ark's models API reports 1024K as 1,048,576); if BytePlus means 128,000 the 128001–131072 band is underpriced. Cache storage fee ($0.0083 / 1M / h), audio input, Flex and Batch rates are not modelled. Streaming `encrypted_content` joining is assumed (neither vendor documents delta chunks). `doubao-seed-evolving` and Volcengine's `encrypted_content` wording come from a text-render proxy, not a word-for-word read. Ark `token_limits` stay in `ModelInfo.Raw`. `resolveMetaAPIBase`/`resolveSakanaAPIBase` have the same trailing-slash issue; left alone for this item.
+Installs: none. Test: `go vet ./...` clean; `go test -count=1 ./...` all 37 test packages ok. Not checked: live Ark/BytePlus acceptance of these requests (offline tests only, no paid API calls); no UI here.
