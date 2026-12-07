@@ -10,22 +10,63 @@ import (
 	"github.com/quailyquaily/uniai/chat"
 )
 
-var arkOwnerModels = []string{
-	"doubao-seed-2-1-pro-260915", "doubao-seed-2-1-lite-260915", "doubao-seed-2-1-turbo-260628",
-	"doubao-seed-2-1-pro-260628", "doubao-seed-2-0-pro-260215", "doubao-seed-2-0-lite-260428",
-	"doubao-seed-2-0-mini-260428", "doubao-seed-character-260628", "doubao-seed-character-251128",
-	"doubao-seed-translation-250915",
+// Volcengine Ark doubao-* IDs have only CNY prices, so the USD-only default
+// catalog must leave them unpriced (no currency conversion).
+var arkVolcengineModels = []string{
+	"doubao-seed-evolving", "doubao-seed-2-1-pro-260915", "doubao-seed-2-1-lite-260915",
+	"doubao-seed-2-1-turbo-260628", "doubao-seed-2-1-pro-260628", "doubao-seed-2-0-pro-260215",
+	"doubao-seed-2-0-lite-260428", "doubao-seed-2-0-mini-260428", "doubao-seed-character-260628",
+	"doubao-seed-character-251128", "doubao-seed-translation-250915",
 }
 
-// No official BytePlus USD price could be confirmed, so the default catalog
-// must not estimate Ark Seed costs (and must not convert CNY prices).
-func TestDefaultPricingCatalogLeavesArkSeedUnpriced(t *testing.T) {
+func TestDefaultPricingCatalogLeavesVolcengineDoubaoUnpriced(t *testing.T) {
 	catalog := DefaultPricingCatalog()
 	usage := Usage{InputTokens: 1000, OutputTokens: 100, TotalTokens: 1100}
-	for _, model := range arkOwnerModels {
+	for _, model := range arkVolcengineModels {
 		for _, provider := range []string{"", "ark"} {
 			if cost, ok := catalog.EstimateChatCostWithInferenceProvider(provider, model, usage); ok {
 				t.Errorf("%s/%s: unexpected default price %#v", provider, model, cost)
+			}
+		}
+	}
+}
+
+// BytePlus ModelArk standard USD rates per million tokens,
+// https://docs.byteplus.com/en/docs/modelark/model-pricing (checked
+// 2026-12-08). The tier boundary is 128K = 131072 input tokens, inclusive.
+func TestDefaultPricingCatalogBytePlusSeedRates(t *testing.T) {
+	type rates struct{ in, cached, out float64 }
+	catalog := DefaultPricingCatalog()
+	for _, tt := range []struct {
+		model     string
+		low, high rates
+	}{
+		{"seed-2-0-lite-260428", rates{0.25, 0.05, 2.00}, rates{0.50, 0.10, 4.00}},
+		{"seed-2-0-mini-260428", rates{0.10, 0.02, 0.40}, rates{0.20, 0.04, 0.80}},
+		{"seed-2-0-pro-260328", rates{0.50, 0.10, 3.00}, rates{1.00, 0.20, 6.00}},
+		{"seed-2-0-code-preview-260328", rates{0.50, 0.10, 3.00}, rates{1.00, 0.20, 6.00}},
+		// A single [0, 256K] tier.
+		{"dola-seed-2-1-turbo-260628", rates{0.50, 0.10, 2.50}, rates{0.50, 0.10, 2.50}},
+	} {
+		for _, c := range []struct {
+			input int
+			want  rates
+		}{
+			{1000, tt.low}, {131071, tt.low}, {131072, tt.low}, {131073, tt.high}, {262144, tt.high},
+		} {
+			for _, provider := range []string{"ark", ""} {
+				t.Run(fmt.Sprintf("%s/%q/%d", tt.model, provider, c.input), func(t *testing.T) {
+					cost, ok := catalog.EstimateChatCostWithInferenceProvider(provider, tt.model, Usage{
+						InputTokens: c.input, OutputTokens: 200, TotalTokens: c.input + 200,
+						Cache: UsageCache{CachedInputTokens: 500},
+					})
+					if !ok {
+						t.Fatal("expected a default price")
+					}
+					assertNearlyEqual(t, cost.Input, float64(c.input-500)*c.want.in/1_000_000)
+					assertNearlyEqual(t, cost.CachedInput, 500*c.want.cached/1_000_000)
+					assertNearlyEqual(t, cost.Output, 200*c.want.out/1_000_000)
+				})
 			}
 		}
 	}

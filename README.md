@@ -95,6 +95,7 @@ after earlier pages succeeded. An empty catalog returns an empty slice.
 | --- | --- | --- |
 | `openai`, `openai_resp` | `GET {OpenAIAPIBase}/models` | `OpenAIAPIKey`, `OpenAIAPIBase` |
 | `deepseek`, `xai`, `groq`, `meta`, `sakana` | OpenAI-compatible `/models` at the same base used for Chat | `OpenAIAPIKey`; custom bases follow Chat routing |
+| `ark` (alias `doubao`) | `GET {Ark base}/models`, Ark Beijing by default | `OpenAIAPIKey`; `OpenAIAPIBase` selects another region as for Chat |
 | `anthropic` | `GET {AnthropicAPIBase}/models` | `AnthropicAPIKey`, `AnthropicAPIBase` |
 | `gemini` | `GET {GeminiAPIBase}/v1beta/models` | `GeminiAPIKey`, falling back to `OpenAIAPIKey` |
 | `cloudflare` | `GET {CloudflareAPIBase}/accounts/{account}/ai/models/search` | `CloudflareAccountID`, `CloudflareAPIToken` |
@@ -102,9 +103,8 @@ after earlier pages succeeded. An empty catalog returns an empty slice.
 Custom OpenAI-compatible services use `openai` and `OpenAIAPIBase`; they must
 implement the OpenAI model-list response with a `data` array. `openai_codex`
 also uses `/models` when configured with an API key, but subscription-backed
-Codex, `claude_oauth`, `xai_oauth`, Azure, Bedrock, and Ark (`ark` / `doubao`;
-no API-key OpenAI-compatible `/models` endpoint could be confirmed) are not
-supported by this method. Unsupported providers return an error before any request.
+Codex, `claude_oauth`, `xai_oauth`, Azure, and Bedrock are not supported by
+this method. Unsupported providers return an error before any request.
 
 `ModelInfo.ID` is the callable model name: Gemini's `models/` prefix is removed,
 and Cloudflare's `name` is used rather than its internal UUID. The result also
@@ -405,7 +405,8 @@ for this update.
 `ListModels`, `Evaluate`, and the `cmd/` tools. The default base is Ark Beijing,
 `https://ark.cn-beijing.volces.com/api/v3`, so requests go to
 `{base}/chat/completions` with `Authorization: Bearer <OpenAIAPIKey>`. An empty
-`OpenAIAPIBase` or the OpenAI default base selects Beijing; any other value is
+`OpenAIAPIBase` or the OpenAI default base (with or without a trailing slash)
+selects Beijing, so an Ark key is never sent to OpenAI; any other value is
 used as-is, for example BytePlus ModelArk at
 `https://ark.ap-southeast.bytepluses.com/api/v3`.
 
@@ -417,48 +418,74 @@ client := uniai.New(uniai.Config{
 })
 ```
 
-This first pass covers Doubao Seed text models on Chat Completions. Working
-model list (owner-supplied for
-[Volcengine model list](https://www.volcengine.com/docs/82379/1330310), dated
-2026-12-07):
+This first pass covers Doubao / Seed text models on Chat Completions. Model
+capabilities were checked on 2026-12-08 against the
+[Volcengine model list](https://docs.volcengine.com/docs/82379/1330310), the
+[Volcengine deep thinking guide](https://docs.volcengine.com/docs/82379/1449737)
+(last updated 2026-12-07), and the
+[BytePlus ModelArk deep thinking guide](https://docs.byteplus.com/en/docs/modelark/deep-thinking)
+(last updated 2026-12-07). Volcengine models:
 
-| Model | Deep thinking (thinking toggle sent) | Note |
-| --- | --- | --- |
-| `doubao-seed-2-1-pro-260915` | yes | |
-| `doubao-seed-2-1-lite-260915` | yes | |
-| `doubao-seed-2-1-turbo-260628` | yes | |
-| `doubao-seed-2-1-pro-260628` | yes | |
-| `doubao-seed-2-0-pro-260215` | yes | marked as going offline |
-| `doubao-seed-2-0-lite-260428` | yes | |
-| `doubao-seed-2-0-mini-260428` | yes | |
-| `doubao-seed-character-260628` | yes | |
-| `doubao-seed-character-251128` | no | no deep thinking |
-| `doubao-seed-translation-250915` | yes | |
+| Model | Deep thinking (thinking toggle sent) | Default / max output | Note |
+| --- | --- | --- | --- |
+| `doubao-seed-evolving` | yes | 4K / 256K | |
+| `doubao-seed-2-1-pro-260915` | yes | 4K / 256K | |
+| `doubao-seed-2-1-lite-260915` | yes | 4K / 256K | |
+| `doubao-seed-2-1-turbo-260628` | yes | 4K / 256K | |
+| `doubao-seed-2-1-pro-260628` | yes | 4K / 256K | |
+| `doubao-seed-2-0-pro-260215` | yes | 4K / 128K | marked as going offline |
+| `doubao-seed-2-0-lite-260428` | yes | 4K / 128K | |
+| `doubao-seed-2-0-mini-260428` | yes | 4K / 128K | |
+| `doubao-seed-character-260628` | yes | 4K / 32K | |
+| `doubao-seed-character-251128` | no | 4K / 32K | no deep thinking |
+| `doubao-seed-translation-250915` | no | 3K / 3K | translation; no deep thinking, 1K max input |
 
-**Unverified:** none of these entries could be confirmed against an official
-page. The Volcengine and BytePlus docs are JavaScript-rendered and could not be
-fetched from the build environment on 2026-12-07. The owner's notes also give
-4K as the default maximum output for all of them; this is likewise unverified.
-No BytePlus-specific model ID aliases are added, because no official BytePlus
-model list could be read.
+BytePlus ModelArk regional IDs that accept `thinking.type=disabled`:
+`dola-seed-2-1-turbo-260628`, `seed-2-0-pro-260328`, `seed-2-0-lite-260428`,
+`seed-2-0-mini-260428`, and `seed-2-0-code-preview-260328`. The caller's model
+ID is always sent as given; no ID is rewritten between regions.
 
-Thinking: Seed models think by default. With
+Thinking: these models think by default. With
 `WithReasoningEffort(ReasoningEffortNone)` (or raw `reasoning_effort: "none"`), a
-model marked "yes" above gets `thinking: {"type": "disabled"}` and no
+listed thinking model gets `thinking: {"type": "disabled"}` and no
 `reasoning_effort`, as for DeepSeek. The rule is per model ID
 (`modelcompat.ArkSeedUsesThinkingMode`), not per family. Other efforts are sent
-unchanged as `reasoning_effort` without local validation. Unlisted models and
-Ark endpoint IDs (`ep-...`) get no `thinking` field, so a `none` effort is sent
-as `reasoning_effort: "none"` and the API decides. Responses' `reasoning_content`
-is returned in `Result.Messages[i].ReasoningContent` (and streamed as reasoning
-deltas). It is replayed on assistant turns, including tool-call turns, when you
-send those messages back. Whether Ark requires that replay could not be
-confirmed, so the library keeps the existing behavior of replaying what the
-caller provides. `prompt_tokens_details.cached_tokens` is reported as
+unchanged as `reasoning_effort` without local validation. BytePlus documents
+`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max` and maps some of
+them per model (for Seed 2.0, `none` maps to `minimal`, which turns reasoning
+off). Unlisted models, non-thinking models, and Ark endpoint IDs (`ep-...`) get
+no `thinking` field, so `none` is sent as `reasoning_effort: "none"` and the API
+decides.
+
+Reasoning replay: `reasoning_content` is returned in
+`Result.Messages[i].ReasoningContent` (and streamed as reasoning deltas). When a
+model returns a thinking summary, Ark puts the summary in `reasoning_content`
+and the encrypted thinking in `message.encrypted_content`. That value is kept
+verbatim in `Result.Messages[i].EncryptedContent`. It is not emitted as a stream
+event; streamed pieces are concatenated in order. `chat.AssistantReplayMessages`
+and the request builder send both fields back on the assistant turn. Ark's
+guides say that in multi-turn tool calls the encrypted content must be passed
+back unchanged: it takes priority over `reasoning_content`, and omitting it
+degrades inference quality. Whether Ark streams `encrypted_content` in
+`delta` chunks is not documented.
+`prompt_tokens_details.cached_tokens` is reported as
 `Usage.Cache.CachedInputTokens`.
 
 Output tokens use `max_tokens`. Whether Ark prefers `max_completion_tokens` has
 not been checked, so Ark is not on the `max_completion_tokens` list.
+
+`ListModels("ark")` calls `GET {base}/models` with the same Bearer key
+([Volcengine](https://docs.volcengine.com/docs/ark/models-api),
+[BytePlus](https://docs.byteplus.com/en/docs/modelark/models-api), checked
+2026-12-08). The response is unpaginated. Ark's `token_limits`, `features`, and
+`effort` metadata are available in `ModelInfo.Raw`; they are not mapped to
+`InputTokenLimit` or `OutputTokenLimit`.
+
+Pricing: the default catalog prices the BytePlus `seed-*` IDs above from
+BytePlus's USD page, using input-length tiers. Volcengine `doubao-*` IDs have
+only CNY prices and remain unpriced. See
+[`docs/pricing.md`](docs/pricing.md#volcengine-ark-doubao-and-byteplus-modelark)
+for the 128K boundary and other limits.
 
 Not supported yet:
 
@@ -469,9 +496,6 @@ Not supported yet:
 - Explicit (session or prefix) context caching. Implicit cache hits are still
   reported in usage.
 - Ark image, embedding, and video endpoints.
-- `ListModels` (returns an unsupported error before any request).
-- Default pricing. Ark models have no entries in the embedded catalog; see
-  [`docs/pricing.md`](docs/pricing.md).
 
 Passing local tests does not show that the upstream API accepts these
 requests.

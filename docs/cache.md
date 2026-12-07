@@ -523,10 +523,14 @@ Current support is:
   2026-11-13.
 - `cloudflare`: no current cache feature mapping in `uniai`
 - `ark` (alias `doubao`): cache stats only. `prompt_tokens_details.cached_tokens`
-  is reported in `Usage.Cache.CachedInputTokens`; explicit cache control is
-  rejected locally like other non-GPT-6 Chat Completions models, and Ark's
-  explicit context-cache API is not supported. Ark's cache rules and cache
-  storage fees could not be checked (docs not fetchable, 2026-12-07).
+  is reported in `Usage.Cache.CachedInputTokens`. Explicit cache control is
+  rejected locally, as for other non-GPT-6 Chat Completions models. Ark's
+  explicit context-cache (session and prefix cache) APIs are not supported.
+  BytePlus ModelArk cached-input rates are in the default pricing catalog for
+  the priced `seed-*` models; the cache storage fee ($0.0083 per million tokens
+  per hour) is not modelled. See
+  [BytePlus model pricing](https://docs.byteplus.com/en/docs/modelark/model-pricing),
+  checked on 2026-12-08, and [`pricing.md`](pricing.md).
 
 ## Failure Behavior
 
