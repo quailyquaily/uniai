@@ -146,7 +146,7 @@ go run ./cmd/evalbench --limit 18
 | `cloudflare` | `CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID` | `CLOUDFLARE_API_BASE` | `CLOUDFLARE_MODEL` |
 | `bedrock` | `AWS_ACCESS_KEY_ID`、`AWS_SECRET_ACCESS_KEY`；可选 `AWS_SESSION_TOKEN`、`AWS_REGION` | 使用 SDK 默认 endpoint | `BEDROCK_MODEL_ARN` |
 
-也支持 `deepseek`、`xai`、`groq`、`meta`、`sakana`、`ark`（别名 `doubao`），先读取其大写名称对应的 `*_API_KEY`（`ark` 与 `doubao` 都读取 `ARK_API_KEY`），缺失时读取 `OPENAI_API_KEY`；模型回退到 `OPENAI_MODEL`。Meta、Sakana 和 Ark 可使用 `OPENAI_API_BASE`（Ark 默认北京区域，BytePlus 区域需设置该变量）。DeepSeek、xAI、Groq 的专用 provider 使用固定 endpoint；若环境中已设 `OPENAI_API_BASE`，需要取消该设置，或改用 `openai` 来测试自定义地址。
+也支持 `deepseek`、`xai`、`groq`、`meta`、`sakana`、`ark`（别名 `doubao`）。前五者先读取其大写名称对应的 `*_API_KEY`，缺失时读取 `OPENAI_API_KEY`；Meta 和 Sakana 可使用 `OPENAI_API_BASE`。`ark` 与 `doubao` 只成对读取 `ARK_API_KEY` 和可选的 `ARK_API_BASE`，不回退到 `OPENAI_API_KEY` 或 `OPENAI_API_BASE`，以免 Ark key 被发往其他网关或 OpenAI key 被发往 Ark；未设 `ARK_API_BASE` 时使用北京区域，BytePlus 区域需设置该变量，`--api-base`（或 `EVALUATE_API_BASE`）仍优先。模型回退到 `OPENAI_MODEL`。DeepSeek、xAI、Groq 的专用 provider 使用固定 endpoint；若环境中已设 `OPENAI_API_BASE`，需要取消该设置，或改用 `openai` 来测试自定义地址。
 
 Azure 另读取 `AZURE_OPENAI_API_VERSION`。CLI 不加载 OAuth 订阅凭证。切换回 TypeSafe 时，需要清除模拟专用变量：
 

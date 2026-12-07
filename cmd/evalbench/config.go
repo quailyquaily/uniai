@@ -235,11 +235,14 @@ func clientConfig(o cliOptions, getenv func(string) string) (uniai.Config, error
 	case "deepseek", "xai", "groq", "meta", "sakana":
 		keyEnv = strings.ToUpper(provider) + "_API_KEY"
 	case "ark", "doubao":
-		// doubao is an alias of the ark provider and shares its key.
-		keyEnv = "ARK_API_KEY"
+		// doubao is an alias of the ark provider. Both read the key and the
+		// base as one pair from ARK_*, with no OPENAI_* fallback: mixing them
+		// would send an Ark key to another gateway's OPENAI_API_BASE, or an
+		// OpenAI key to Ark.
+		keyEnv, baseEnv = "ARK_API_KEY", "ARK_API_BASE"
 	}
 	key := strings.TrimSpace(getenv(keyEnv))
-	if key == "" && (provider == "deepseek" || provider == "xai" || provider == "groq" || provider == "meta" || provider == "sakana" || provider == "ark" || provider == "doubao") {
+	if key == "" && (provider == "deepseek" || provider == "xai" || provider == "groq" || provider == "meta" || provider == "sakana") {
 		key = getenv("OPENAI_API_KEY")
 	}
 	if key == "" {

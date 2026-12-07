@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/quailyquaily/uniai"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/evaluate"
 )
@@ -44,23 +45,67 @@ func TestCLIEnvironmentAndOverrides(t *testing.T) {
 }
 
 func TestCLIArkProviderAndAlias(t *testing.T) {
+	const byteplus = "https://ark.ap-southeast.bytepluses.com/api/v3"
+	// Both the Ark set and another gateway's OpenAI set are present.
+	both := map[string]string{
+		"OPENAI_MODEL":    "doubao-seed-2-1-lite-260915",
+		"ARK_API_KEY":     "ark-key",
+		"ARK_API_BASE":    byteplus,
+		"OPENAI_API_KEY":  "openai-key",
+		"OPENAI_API_BASE": "https://gateway.example/v1",
+	}
+	with := func(provider string, extra map[string]string, drop ...string) func(string) string {
+		m := map[string]string{"EVALUATE_PROVIDER": provider}
+		for k, v := range both {
+			m[k] = v
+		}
+		for k, v := range extra {
+			m[k] = v
+		}
+		for _, k := range drop {
+			delete(m, k)
+		}
+		return env(m)
+	}
 	for _, provider := range []string{"ark", "doubao"} {
-		getenv := env(map[string]string{"EVALUATE_PROVIDER": provider, "OPENAI_MODEL": "doubao-seed-2-1-lite-260915", "ARK_API_KEY": "ark-key", "OPENAI_API_BASE": "https://ark.ap-southeast.bytepluses.com/api/v3"})
-		o, err := parseOptions(nil, getenv, &bytes.Buffer{})
-		if err != nil {
-			t.Fatalf("%s: %v", provider, err)
-		}
-		if o.request.Provider != provider || o.request.Model != "doubao-seed-2-1-lite-260915" {
-			t.Fatalf("%s: %#v", provider, o.request)
-		}
-		cfg, err := clientConfig(o, getenv)
-		if err != nil || cfg.OpenAIAPIKey != "ark-key" || cfg.OpenAIAPIBase != "https://ark.ap-southeast.bytepluses.com/api/v3" {
-			t.Fatalf("%s: configuration mismatch: %#v %v", provider, cfg, err)
-		}
-		fallback := env(map[string]string{"EVALUATE_PROVIDER": provider, "OPENAI_MODEL": "m", "OPENAI_API_KEY": "shared"})
-		o, _ = parseOptions(nil, fallback, &bytes.Buffer{})
-		if cfg, err := clientConfig(o, fallback); err != nil || cfg.OpenAIAPIKey != "shared" {
-			t.Fatalf("%s: OPENAI_API_KEY fallback: %#v %v", provider, cfg, err)
+		for _, tt := range []struct {
+			name     string
+			getenv   func(string) string
+			args     []string
+			wantBase string
+			wantErr  string
+		}{
+			{name: "ark set wins over openai set", getenv: with(provider, nil), wantBase: byteplus},
+			{name: "no ARK_API_BASE ignores OPENAI_API_BASE", getenv: with(provider, nil, "ARK_API_BASE"), wantBase: ""},
+			{name: "explicit api base wins", getenv: with(provider, nil), args: []string{"--api-base", "https://ark.example/api/v3"}, wantBase: "https://ark.example/api/v3"},
+			{name: "EVALUATE_API_BASE wins", getenv: with(provider, map[string]string{"EVALUATE_API_BASE": "https://ark.example/api/v3"}), wantBase: "https://ark.example/api/v3"},
+			{name: "no ARK_API_KEY does not use OPENAI_API_KEY", getenv: with(provider, nil, "ARK_API_KEY"), wantErr: "ARK_API_KEY"},
+		} {
+			t.Run(provider+"/"+tt.name, func(t *testing.T) {
+				o, err := parseOptions(tt.args, tt.getenv, &bytes.Buffer{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if o.request.Provider != provider || o.request.Model != "doubao-seed-2-1-lite-260915" {
+					t.Fatalf("%#v", o.request)
+				}
+				cfg, err := clientConfig(o, tt.getenv)
+				if tt.wantErr != "" {
+					if err == nil || !strings.Contains(err.Error(), tt.wantErr) || cfg.OpenAIAPIKey != "" {
+						t.Fatalf("want error naming %s, got %#v %v", tt.wantErr, cfg, err)
+					}
+					return
+				}
+				if err != nil || cfg.OpenAIAPIKey != "ark-key" || cfg.OpenAIAPIBase != tt.wantBase {
+					t.Fatalf("configuration mismatch: %#v %v", cfg, err)
+				}
+				// An empty base resolves to Ark Beijing in the client.
+				cfg.Provider = provider
+				view := uniai.New(cfg).GetConfig()
+				if tt.wantBase == "" && view.APIBase != "https://ark.cn-beijing.volces.com/api/v3" {
+					t.Fatalf("resolved base = %q", view.APIBase)
+				}
+			})
 		}
 	}
 }
