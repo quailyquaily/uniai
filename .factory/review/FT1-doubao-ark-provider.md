@@ -1,6 +1,6 @@
 ---
 branch: factory/FT1-doubao-ark-provider
-round: 4
+round: 5
 ---
 # Doubao (Volcengine Ark) chat provider
 
@@ -171,3 +171,13 @@ notes:
 
 ## factory · 2026-12-08 08:16
 Owner (lyricat) at 2026-12-08 08:15: "让 cc 修。怎么搞的，cc 降智了吗？" — FT1 is sent back to `new/` for a fix round with Claude Code (cc). The fix round must fix the P0/P1 list of the latest review (2026-12-08 08:12), whose round-4 commits it found did not actually land: the two P1s `chat/openai/adapter.go:443` and `client_config.go:181`, plus the two P1s it added (`providers/openai/openai.go:60`, `providers/openai/openai.go:67`), and the P2 notes.
+
+## factory · 2026-12-08 08:34
+Fixed, round 5 (Claude Code / cc, on the owner's word). Branch `factory/FT1-doubao-ark-provider` at `26b6270`, four commits: `fix(ark): resolve the Ark base from the URL the SDK sends, in the provider too`, `fix(chat/openai): build one SDK choice per Chat Completions choice`, `fix(ark): keep max_completion_tokens and allow stop with minimal effort`, `fix(ark): check the service tier and cache controls of emulated requests`. The round-4 "fixed" claims did not land; this round re-derived each from the code and added failing-first tests.
+What changed, per finding (latest review 2026-12-08 08:12):
+- [P1] `chat/openai/adapter.go`: the adapter no longer counts assistant messages; it builds each SDK message from one Chat Completions choice, so a two-text Responses turn keeps `A` and `B`, a text-then-function turn keeps both, and each message carries its own `finish_reason` (mixed-choice case fixed too). New `chat/openai/adapter_replay_test.go`.
+- [P1] `client_config.go` / new `internal/apibase/apibase.go`: the OpenAI-default check now resolves the endpoint the SDK actually builds (`url.URL.Parse` + `ResolveReference`), so `https://api.openai.com/v1//..`, `/v1/.`, `/v1/x/..`, `//v1` all match and the Ark key stays on Ark; `https://api.openai.com/v1/..` stays custom. Chat and ListModels target-host tests cover each.
+- [P1] `providers/openai/openai.go:60`: the public constructor now resolves the Ark default base itself (shared `internal/apibase`), so a direct `openai.New(Config{Ark:true})` caller reaches Ark Beijing, not `api.openai.com`. New `providers/openai/ark_client_test.go`.
+- [P1] `providers/openai/openai.go`: on the Ark route the client no longer inherits the SDK's `OPENAI_CUSTOM_HEADERS`; it uses only the Ark key and the caller's explicit `ChatHeaders`. A test sets `OPENAI_CUSTOM_HEADERS` and asserts it is absent from the Ark request.
+Decisions and gaps: several choices are returned rather than one (matches OpenAI); `max_completion_tokens` is kept via a new `WithMaxCompletionTokens` public option (sent on the Ark route) instead of a raw option, because `openai_resp` refuses unknown raw options; tool cache settings are refused on every provider in forced emulation (emulation never sends tool definitions, so none could honour them); repeated slashes still count as the OpenAI default; `stop` is allowed when the effective effort is `none` or `minimal` (Volcengine deep-thinking guide 82379/1449737, checked 2026-12-08), raw `low` over public `minimal` still refused. Existing gap left: `deepseek`/`xai`/`groq`/`meta` routes still read `OPENAI_*` through the SDK — same kind of leak, out of this item.
+Installs: none (locked modules only). Test: `gofmt -w .` clean, `go vet ./...` clean, `go test -count=1 ./...` all packages ok, rerun by the manager under a throwaway HOME. Not checked: live Ark/BytePlus acceptance (offline tests only); BytePlus deep-thinking page body did not load, so its regional IDs still follow the Volcengine rule; whether Ark accepts `max_completion_tokens` on endpoint/non-thinking models.
