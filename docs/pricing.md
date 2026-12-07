@@ -163,6 +163,56 @@ versioned `deepseek-v4.1-flash` name other hosts use (for example
 `deepseek-ai/DeepSeek-V4.1-Flash`). Cloudflare model
 IDs retain their separate hosted rates.
 
+### Volcengine Ark (Doubao)
+
+Ark Doubao Seed models served through the `ark` provider (alias `doubao`) are
+**unpriced** in the embedded catalog. Checked 2026-12-07:
+
+- The catalog is USD only. Ark entries may come only from BytePlus ModelArk's
+  official USD pricing. The BytePlus ModelArk pricing and model-list pages and
+  the Volcengine pages (`https://www.volcengine.com/docs/82379/1330310`, models;
+  `https://www.volcengine.com/docs/82379/1544106`, CNY pricing) are
+  JavaScript-rendered and could not be fetched from the build environment, so
+  no USD rate, tier boundary, or cache-hit rate could be confirmed.
+- Volcengine's CNY prices are not converted to USD.
+- Unpriced models: `doubao-seed-2-1-pro-260915`, `doubao-seed-2-1-lite-260915`,
+  `doubao-seed-2-1-turbo-260628`, `doubao-seed-2-1-pro-260628`,
+  `doubao-seed-2-0-pro-260215`, `doubao-seed-2-0-lite-260428`,
+  `doubao-seed-2-0-mini-260428`, `doubao-seed-character-260628`,
+  `doubao-seed-character-251128`, and `doubao-seed-translation-250915`. This is
+  the owner-supplied working list; it is itself unverified against an official
+  page.
+- Context-cache storage fees cannot be expressed
+  in this schema and are not modelled. Cache hits can be priced with
+  `cached_input_usd_per_million`.
+
+To estimate Ark costs, supply a `Config.Pricing` catalog (for example, a copy of
+the default catalog with Ark rules added), using `inference_provider: ark` and
+`tiers` for Ark's input-length bands. Each tier's `max_input_tokens` is
+inclusive, so copy the exact boundaries from the official page:
+
+Replace every `<...>` placeholder before parsing:
+
+```yaml
+chat:
+  - inference_provider: ark
+    model: doubao-seed-2-1-pro-260915
+    tiers:
+      - max_input_tokens: <first band upper bound, inclusive>
+        input_usd_per_million: <USD from BytePlus ModelArk pricing>
+        cached_input_usd_per_million: <USD>
+        output_usd_per_million: <USD>
+      - input_usd_per_million: <USD>   # open-ended last band
+        cached_input_usd_per_million: <USD>
+        output_usd_per_million: <USD>
+```
+
+`Client.Chat` on `ark` matches by model name, so such rules apply without an
+inference-provider hint; `EstimateChatCostWithInferenceProvider("ark", ...)`
+keeps matching within `ark` rules. Requests using an Ark endpoint ID
+(`ep-...`) are priced only if the response's `model` field, or an alias you add,
+matches a rule.
+
 ## Main API
 
 Relevant types and functions:

@@ -2,6 +2,14 @@
 #
 # Checked on 2026-12-07: added the `audio` section (Realtime speech and OpenAI
 # transcription rates); see the comment above it.
+# Also on 2026-12-07: Volcengine Ark / BytePlus ModelArk (`inference_provider:
+# ark`) Doubao Seed models are left unpriced. The catalog is USD only and Ark
+# entries may come only from BytePlus ModelArk's official USD pricing, which
+# could not be fetched from the build environment (the BytePlus and Volcengine
+# docs pages are JavaScript-rendered). Volcengine's CNY prices are not
+# converted. Supply a `Config.Pricing` override with `inference_provider: ark`
+# and input-length `tiers`; see docs/pricing.md. Context-cache storage fees are
+# not modelled.
 # Previous refresh on 2026-12-05: DeepSeek Flash and V4 Pro rates unchanged
 # (https://api-docs.deepseek.com/quick_start/pricing); added the versioned
 # `deepseek-v4.1-flash` and `deepseek-v4.1-flash-1017` aliases.
@@ -211,6 +219,8 @@ pricing_references:
     cloudflare: "https://developers.cloudflare.com/workers-ai/platform/pricing/"
     sakana: "https://console.sakana.ai/pricing"
     qwen: "https://help.aliyun.com/zh/model-studio/model-pricing"
+    # Volcengine CNY pricing; not used for catalog entries (USD only, no
+    # currency conversion). Ark models are unpriced; see the header note.
     doubao: "https://www.volcengine.com/docs/82379/1544106"
 
 evaluate:

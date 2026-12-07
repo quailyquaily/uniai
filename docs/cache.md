@@ -522,6 +522,11 @@ Current support is:
   [Gemini caching](https://aistudio.google.com/docs/caching), checked on
   2026-11-13.
 - `cloudflare`: no current cache feature mapping in `uniai`
+- `ark` (alias `doubao`): cache stats only. `prompt_tokens_details.cached_tokens`
+  is reported in `Usage.Cache.CachedInputTokens`; explicit cache control is
+  rejected locally like other non-GPT-6 Chat Completions models, and Ark's
+  explicit context-cache API is not supported. Ark's cache rules and cache
+  storage fees could not be checked (docs not fetchable, 2026-12-07).
 
 ## Failure Behavior
 
