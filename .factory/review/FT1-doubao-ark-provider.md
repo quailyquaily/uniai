@@ -1,6 +1,6 @@
 ---
 branch: factory/FT1-doubao-ark-provider
-round: 3
+round: 4
 ---
 # Doubao (Volcengine Ark) chat provider
 
@@ -117,3 +117,18 @@ notes:
 
 ## lyricat · 2026-12-08 07:32
 让 cc 去修复
+
+## factory · 2026-12-08 07:46
+Fixed, round 4. Branch `factory/FT1-doubao-ark-provider` at `6db507e`, six commits: `fix(ark): normalize dot segments when matching the OpenAI default base`, `fix(ark): apply Seed rules only on the ark route and refuse stop with thinking`, `fix(chat/openai): build the adapter message from one choice`, `fix(oaicompat): merge streamed tool calls by index`, `fix(ark): map ListModels token_limits to the token limit fields`, `fix(ark): skip cost estimates off the standard service tier`.
+What changed, per review finding:
+- [P1] `isOpenAIDefaultAPIBase` now normalizes the base path with `path.Clean` before comparing, so `https://api.openai.com/v1/.`, `/v1/./`, `/v1/x/..`, `/v1/%2E`, `//v1` and `/v1//.` all match the OpenAI default and resolve to Ark Beijing; the Chat and ListModels routing tests cover each, and a test pins the real SDK's own resolution (with `option.WithBaseURL`) against the check. `https://api.openai.com/v1/..` stays a custom base because the SDK sends it to `/chat/completions`, a different endpoint. Comment records why.
+- [P2] adapter (`chat/openai/adapter.go`): with more than one choice the returned message takes content, tool calls and replay fields (`reasoning_content`, `encrypted_content`) from the same choice; test fails on the old code.
+- [P2] `providers/openai/openai.go` + `client.go`: a new `Ark` flag marks the Ark route, so the Seed thinking toggle, the penalty/logprob stripping and the `stop`-with-thinking refusal apply only on `ark`; the `openai` gateway with the same model IDs keeps its fields and gets no `thinking` field. A thinking Seed model with `WithStop` is refused unless the final reasoning effort is `none` (Volcengine: deep-thinking models support `stop` only with thinking off).
+- [P2] `prompt_cache_options` is refused on `ark` in any mode; a test asserts no request goes out for it or for the `stop` case.
+- [P2] streamed tool calls merge by index and keep a call only the local parser saw (`internal/oaicompat/stream.go`); test for the dropped-`c1` case.
+- [P2] `ListModels` maps `token_limits.max_input_token_length`/`max_output_token_length` to `ModelInfo.InputTokenLimit`/`OutputTokenLimit` and keeps `Raw`.
+- [P2] pricing: on `ark`, no cost estimate when the requested/returned `service_tier` is not empty, `default` or `auto`, so a Fast request is left unpriced instead of estimated at the standard rate; the standard estimate is unchanged.
+- [P3] README states the streaming ciphertext order and that `max_tokens` caps only the final answer while `max_completion_tokens` would cap answer plus reasoning (uniai sends `max_tokens`).
+Decisions and gaps: repeated slashes and percent-encoded dots count as the OpenAI default too (a server may fold them; treating them as the default only keeps the Ark key on Ark); `auto` is priced at the standard tier; a streamed Ark request without a raw `service_tier` can still get a standard estimate on its done event before the returned tier is known, and a custom `Config.Pricing` cannot price Fast/Flex/Batch on `ark` either (both documented); BytePlus Fast/Flex/Batch rates and its own `stop` wording could not be read, so Fast is skipped rather than priced; the BytePlus regional IDs are assumed to follow the Volcengine rules.
+Installs: none (locked modules only). Test: `gofmt -w .` clean (`gofmt -l .` empty), `go vet ./...` clean, `go test -count=1 ./...` all packages ok, rerun by the manager. Not checked: live Ark/BytePlus acceptance (offline tests only, no paid calls); no UI here.
+Wrote outside dir: non-item `/tmp` paths under `outside` unchanged; coder temp files `/tmp/tmp.isSXHWYd2J` and `/tmp/tmp.lErMSHOwXP` were removed by the coder.
