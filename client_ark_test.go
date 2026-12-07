@@ -12,6 +12,7 @@ import (
 
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/evaluate"
+	"github.com/quailyquaily/uniai/internal/apibase"
 	"github.com/quailyquaily/uniai/internal/httputil"
 )
 
@@ -34,6 +35,7 @@ func TestConfigArkResolvesAPIBase(t *testing.T) {
 		{"openai other port", "ark", "https://api.openai.com:8443/v1", "https://api.openai.com:8443/v1"},
 		{"openai other path", "ark", "https://api.openai.com/v2", "https://api.openai.com/v2"},
 		{"openai parent path", "ark", "https://api.openai.com/v1/..", "https://api.openai.com/v1/.."},
+		{"openai empty segment then parent", "ark", "https://api.openai.com/v1//..", arkAPIBase},
 		{"openai plain http", "ark", "http://api.openai.com/v1", "http://api.openai.com/v1"},
 		{"byteplus region", "ark", byteplus, byteplus},
 		{"doubao alias", "doubao", "", arkAPIBase},
@@ -45,6 +47,9 @@ func TestConfigArkResolvesAPIBase(t *testing.T) {
 				t.Fatalf("got %#v, want provider ark, base %q", cfg, tt.want)
 			}
 		})
+	}
+	if apibase.OpenAIDefault != DefaultOpenAIAPIBase {
+		t.Fatalf("apibase.OpenAIDefault = %q, want %q", apibase.OpenAIDefault, DefaultOpenAIAPIBase)
 	}
 	if got := resolveArkAPIBase(""); got != "https://ark.cn-beijing.volces.com/api/v3" {
 		t.Fatalf("Ark default base = %q", got)
@@ -163,6 +168,9 @@ var arkOpenAIDefaultBaseSpellings = []string{
 	// Repeated slashes are sent as written, but a server may fold them.
 	"https://api.openai.com//v1",
 	"https://api.openai.com/v1//.",
+	// The SDK resolves "chat/completions" against "/v1//../": the ".."
+	// removes only the empty segment, so this reaches /v1/chat/completions.
+	"https://api.openai.com/v1//..",
 }
 
 // A configured base that reaches the OpenAI default service, however it is
@@ -195,13 +203,15 @@ func TestClientChatArkIgnoresOpenAIDefaultBaseWithTrailingSlash(t *testing.T) {
 }
 
 // The SDK resolves the endpoint against the base with dot segments removed, so
-// "/v1/." is the OpenAI default endpoint. This pins the behaviour that
-// normalizeAPIBasePath mirrors.
+// "/v1/." and "/v1//.." reach the OpenAI default endpoint. This pins the SDK
+// behaviour that isOpenAIDefaultAPIBase reproduces, against real requests.
 func TestOpenAIProviderResolvesDotSegmentBase(t *testing.T) {
 	for base, want := range map[string]string{
-		DefaultOpenAIAPIBase + "/.":    "/v1/chat/completions",
-		DefaultOpenAIAPIBase + "/x/..": "/v1/chat/completions",
-		DefaultOpenAIAPIBase + "/..":   "/chat/completions",
+		DefaultOpenAIAPIBase + "/.":      "/v1/chat/completions",
+		DefaultOpenAIAPIBase + "/x/..":   "/v1/chat/completions",
+		DefaultOpenAIAPIBase + "/..":     "/chat/completions",
+		DefaultOpenAIAPIBase + "//..":    "/v1/chat/completions",
+		DefaultOpenAIAPIBase + "//../..": "/chat/completions",
 	} {
 		t.Run(base, func(t *testing.T) {
 			var got []string
@@ -249,5 +259,32 @@ func TestClientChatArkRefusesUnsupportedOptionsLocally(t *testing.T) {
 				t.Fatalf("%d requests sent, want 0", calls)
 			}
 		})
+	}
+}
+
+// The Ark route sends only the Ark key and ChatHeaders, not the headers the
+// SDK reads from OPENAI_* variables for another gateway.
+func TestClientChatArkIgnoresOpenAIEnvironmentHeaders(t *testing.T) {
+	t.Setenv("OPENAI_CUSTOM_HEADERS", "X-Gateway-Key: gateway-secret")
+	t.Setenv("OPENAI_ORG_ID", "org-1")
+	t.Setenv("OPENAI_PROJECT_ID", "proj-1")
+	var got http.Header
+	useArkTestTransport(t, func(r *http.Request) (*http.Response, error) {
+		got = r.Header.Clone()
+		resp := `{"id":"x","object":"chat.completion","created":0,"model":"seed-2-0-lite-260428",
+			"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}]}`
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(resp)), Request: r}, nil
+	})
+	client := New(Config{Provider: "ark", OpenAIAPIKey: "ark-key", OpenAIModel: "seed-2-0-lite-260428", ChatHeaders: map[string]string{"X-Caller": "1"}})
+	if _, err := client.Chat(context.Background(), chat.WithMessages(chat.User("hi"))); err != nil {
+		t.Fatal(err)
+	}
+	if got.Get("Authorization") != "Bearer ark-key" || got.Get("X-Caller") != "1" {
+		t.Fatalf("missing Ark key or ChatHeaders: %v", got)
+	}
+	for _, key := range []string{"X-Gateway-Key", "OpenAI-Organization", "OpenAI-Project"} {
+		if v := got.Get(key); v != "" {
+			t.Fatalf("%s = %q sent to Ark", key, v)
+		}
 	}
 }

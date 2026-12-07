@@ -405,15 +405,24 @@ for this update.
 `ListModels`, `Evaluate`, and the `cmd/` tools. The default base is Ark Beijing,
 `https://ark.cn-beijing.volces.com/api/v3`, so requests go to
 `{base}/chat/completions` with `Authorization: Bearer <OpenAIAPIKey>`. An empty
-`OpenAIAPIBase`, or any value that reaches the same service as the OpenAI
-default base, selects Beijing, so an Ark key is never sent to OpenAI. The
-comparison parses the URL and matches scheme, host (case-insensitive),
-effective port, and path after removing `.`/`..` segments, repeated slashes,
-and trailing slashes (the OpenAI SDK removes dot segments when it builds the
-request URL), so `https://api.openai.com:443/v1/` and
-`https://api.openai.com/v1/.` also select Beijing. Any other value is used
+`OpenAIAPIBase`, or any value whose requests reach the same endpoint as the
+OpenAI default base, selects Beijing, so an Ark key is never sent to OpenAI.
+The check builds the request URL the way the OpenAI SDK does (it appends `/`
+to the base and resolves `chat/completions` against it, removing dot
+segments) and the way `ListModels` does, then compares scheme, host
+(case-insensitive), effective port, and path; a path that reaches the default
+endpoint only after a server removes dot segments or folds repeated slashes
+also counts. So `https://api.openai.com:443/v1/`,
+`https://api.openai.com/v1/.`, and `https://api.openai.com/v1//..` (the `..`
+removes only the empty segment) select Beijing, while
+`https://api.openai.com/v1/..` is another endpoint. Any other value is used
 as-is, for example BytePlus ModelArk at
-`https://ark.ap-southeast.bytepluses.com/api/v3`.
+`https://ark.ap-southeast.bytepluses.com/api/v3`. The same resolution applies
+to a direct `providers/openai.New(Config{Ark: true, ...})` caller. On the Ark
+route the SDK client does not read the `OPENAI_*` environment
+(`OPENAI_BASE_URL`, `OPENAI_CUSTOM_HEADERS`, `OPENAI_ORG_ID`,
+`OPENAI_PROJECT_ID`, `OPENAI_ADMIN_KEY`), so a request carries only the Ark
+key and `ChatHeaders`.
 
 ```go
 client := uniai.New(uniai.Config{

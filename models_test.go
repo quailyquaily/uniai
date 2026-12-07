@@ -346,6 +346,7 @@ func TestListModelsArk(t *testing.T) {
 		{"openai default base with dot segment", "ark", "https://api.openai.com/v1/.", "https://ark.cn-beijing.volces.com/api/v3/models", false},
 		{"openai default base with dot-dot segment", "ark", "https://api.openai.com/v1/x/..", "https://ark.cn-beijing.volces.com/api/v3/models", false},
 		{"openai default base with repeated slashes", "doubao", "https://api.openai.com//v1//.", "https://ark.cn-beijing.volces.com/api/v3/models", false},
+		{"openai default base with empty segment then parent", "ark", "https://api.openai.com/v1//..", "https://ark.cn-beijing.volces.com/api/v3/models", false},
 		{"byteplus region", "ark", "https://ark.ap-southeast.bytepluses.com/api/v3/", "https://ark.ap-southeast.bytepluses.com/api/v3/models", true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

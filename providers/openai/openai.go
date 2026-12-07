@@ -7,12 +7,14 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	openai "github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
 	"github.com/openai/openai-go/v3/packages/param"
 	"github.com/openai/openai-go/v3/shared"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/internal/apibase"
 	"github.com/quailyquaily/uniai/internal/diag"
 	"github.com/quailyquaily/uniai/internal/httputil"
 	"github.com/quailyquaily/uniai/internal/modelcompat"
@@ -29,6 +31,10 @@ type Config struct {
 	// parameter rules (thinking toggle, unsupported sampling fields, stop with
 	// thinking) and the prompt_cache_options refusal apply only on this route;
 	// an OpenAI-compatible gateway serving the same model IDs is left as is.
+	// With Ark set, an empty BaseURL, or one whose requests reach the OpenAI
+	// default endpoint, selects Ark Beijing, and the client does not read the
+	// SDK's OPENAI_* environment defaults (base URL, custom headers,
+	// organization, project, admin key).
 	Ark bool
 }
 
@@ -56,20 +62,55 @@ func New(cfg Config) (*Provider, error) {
 		return nil, fmt.Errorf("openai api key is required")
 	}
 
+	baseURL := cfg.BaseURL
+	if cfg.Ark {
+		// An empty base, or one that reaches the OpenAI default endpoint,
+		// selects Ark Beijing, so direct callers never send the Ark key to
+		// api.openai.com.
+		baseURL = apibase.ResolveArk(baseURL)
+	}
 	opts := []option.RequestOption{option.WithAPIKey(cfg.APIKey)}
-	if cfg.BaseURL != "" {
-		opts = append(opts, option.WithBaseURL(cfg.BaseURL))
+	if baseURL != "" {
+		opts = append(opts, option.WithBaseURL(baseURL))
 	}
 	for key, value := range httputil.CloneHeaders(cfg.Headers) {
 		opts = append(opts, option.WithHeader(key, value))
 	}
+	client := openai.NewClient(opts...)
+	if cfg.Ark {
+		client = newArkClient(opts)
+	}
 	return &Provider{
-		client:       openai.NewClient(opts...),
+		client:       client,
 		defaultModel: cfg.DefaultModel,
 		debug:        cfg.Debug,
-		officialAPI:  modelcompat.IsOfficialOpenAIBase(cfg.BaseURL),
+		officialAPI:  !cfg.Ark && modelcompat.IsOfficialOpenAIBase(baseURL),
 		ark:          cfg.Ark,
 	}, nil
+}
+
+// newArkClient returns an SDK client for the Ark route that does not read the
+// SDK's OPENAI_* environment defaults. openai.NewClient applies
+// OPENAI_CUSTOM_HEADERS, OPENAI_ORG_ID, OPENAI_PROJECT_ID, OPENAI_ADMIN_KEY,
+// and OPENAI_BASE_URL to every request, so a process configured for another
+// gateway would send that gateway's credentials to Ark. The Ark request
+// carries only the Ark key, the explicit base, and Config.Headers.
+//
+// Client.Execute, the only method the provider calls, uses Options alone.
+func newArkClient(opts []option.RequestOption) openai.Client {
+	return openai.Client{Options: append([]option.RequestOption{option.WithHTTPClient(sdkDefaultHTTPClient())}, opts...)}
+}
+
+// sdkDefaultHTTPClient mirrors the openai-go SDK's default HTTP client, which
+// is set only through its environment defaults: http.DefaultTransport, cloned
+// with a response-header timeout when it is a plain *http.Transport.
+func sdkDefaultHTTPClient() *http.Client {
+	if t, ok := http.DefaultTransport.(*http.Transport); ok {
+		t = t.Clone()
+		t.ResponseHeaderTimeout = 10 * time.Minute
+		return &http.Client{Transport: t}
+	}
+	return &http.Client{Transport: http.DefaultTransport}
 }
 
 func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, error) {
