@@ -4,6 +4,7 @@ import (
 	"io"
 
 	"github.com/lyricat/goutils/structs"
+	"github.com/quailyquaily/uniai/chat"
 )
 
 type Options struct {
@@ -34,16 +35,27 @@ type Segment struct {
 	Text  string  `json:"text,omitempty"`
 }
 
-// Usage is reported by OpenAI transcription models. Type is "tokens"
-// (gpt-4o-transcribe family) or "duration" (whisper-1, billed by Seconds).
+// Usage is reported by OpenAI transcription and Realtime speech models. Type is
+// "tokens" (gpt-4o-transcribe family, Realtime speech) or "duration"
+// (whisper-1, billed by Seconds).
+//
+// InputTokens includes cached tokens; Cached*Tokens break them down. Output
+// details are set for speech, where the response carries audio and text.
 type Usage struct {
-	Type             string  `json:"type,omitempty"`
-	InputTokens      int     `json:"input_tokens,omitempty"`
-	InputTextTokens  int     `json:"input_text_tokens,omitempty"`
-	InputAudioTokens int     `json:"input_audio_tokens,omitempty"`
-	OutputTokens     int     `json:"output_tokens,omitempty"`
-	TotalTokens      int     `json:"total_tokens,omitempty"`
-	Seconds          float64 `json:"seconds,omitempty"`
+	Type              string  `json:"type,omitempty"`
+	InputTokens       int     `json:"input_tokens,omitempty"`
+	InputTextTokens   int     `json:"input_text_tokens,omitempty"`
+	InputAudioTokens  int     `json:"input_audio_tokens,omitempty"`
+	CachedInputTokens int     `json:"cached_input_tokens,omitempty"`
+	CachedTextTokens  int     `json:"cached_text_tokens,omitempty"`
+	CachedAudioTokens int     `json:"cached_audio_tokens,omitempty"`
+	OutputTokens      int     `json:"output_tokens,omitempty"`
+	OutputTextTokens  int     `json:"output_text_tokens,omitempty"`
+	OutputAudioTokens int     `json:"output_audio_tokens,omitempty"`
+	TotalTokens       int     `json:"total_tokens,omitempty"`
+	Seconds           float64 `json:"seconds,omitempty"`
+	// Cost is a local estimate from the pricing catalog, when a rule matches.
+	Cost *chat.UsageCost `json:"cost,omitempty"`
 }
 
 type Result struct {

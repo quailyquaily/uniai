@@ -7,6 +7,7 @@ export TEST_OPENAI_IMAGE_MODEL="gpt-image-2"
 export TEST_OPENAI_API_BASE=""
 export TEST_OPENAI_AUDIO_MODEL="gpt-4o-mini-transcribe"
 export TEST_OPENAI_AUDIO_FILEPATH=""
+export TEST_OPENAI_SPEECH_MODEL="gpt-realtime-2.1-mini"
 
 # OpenAI-compatible custom endpoint
 export TEST_OPENAI_CUSTOM_API_KEY=""

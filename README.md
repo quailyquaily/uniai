@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/quailyquaily/uniai.svg)](https://pkg.go.dev/github.com/quailyquaily/uniai)
 
-`uniai` is a small Go client that unifies chat, embeddings, image generation, audio transcription, reranking, and classification across multiple providers. It wraps provider-specific clients and normalizes request/response types.
+`uniai` is a small Go client that unifies chat, embeddings, image generation, audio transcription, speech synthesis, reranking, and classification across multiple providers. It wraps provider-specific clients and normalizes request/response types.
 
 ## Features
 
@@ -11,7 +11,7 @@
 - Live model discovery through `ListModels` for OpenAI-compatible APIs, Anthropic, Gemini, and Cloudflare Workers AI.
 - Multimodal chat input via `Message.Parts` (`text`, `image_url`, `image_base64`) with provider-aware validation.
 - Streaming support via callback — same `Chat()` signature, opt-in with `WithOnStream`.
-- Embedding, image, audio, rerank, and classify helpers with provider-specific options.
+- Embedding, image, audio transcription, speech synthesis, rerank, and classify helpers with provider-specific options.
 - Structured judgments with native TypeSafe/Jev and Chat emulation, including self-hosted Qwen (see [`docs/evaluate.md`](docs/evaluate.md)).
 - Optional OpenAI-compatible adapter to reuse the official `github.com/openai/openai-go/v3` request types.
 - Tool calling with emulation, to support models which do not natively support tool calling (see [`docs/tool_emulation.md`](docs/tool_emulation.md)).
@@ -694,9 +694,9 @@ go run ./cmd/evalbench --limit 18
 
 ## Cost estimation
 
-`uniai` ships an embedded default pricing catalog for common chat, image generation, and native Evaluate models. Evaluate emulation uses the actual Chat model's pricing.
+`uniai` ships an embedded default pricing catalog for common chat, image generation, audio (transcription and Realtime speech), and native Evaluate models. Evaluate emulation uses the actual Chat model's pricing.
 
-By default, `uniai` fills `Usage.Cost` on blocking chat results, final chat streaming events, and image generation results when the current model matches the embedded catalog. Under tool emulation, `Usage` and `Usage.Cost` are aggregated across the internal chat requests used to satisfy the single `Client.Chat()` call.
+By default, `uniai` fills `Usage.Cost` on blocking chat results, final chat streaming events, image generation results, transcription results, and speech usage when the current model matches the embedded catalog. Under tool emulation, `Usage` and `Usage.Cost` are aggregated across the internal chat requests used to satisfy the single `Client.Chat()` call.
 
 For models with long-context pricing tiers, `uniai` selects the tier from each upstream request's raw `input_tokens` count before any tool-emulation aggregation happens.
 
@@ -822,6 +822,68 @@ Uploads to `api.openai.com` are capped at 25 MB.
 such as `timestamp_granularities` (sent as `timestamp_granularities[]`).
 `verbose_json` (whisper-1, Groq) fills `Language`, `Duration`, and `Segments`.
 `Usage` reports tokens for gpt-4o-transcribe models and seconds for whisper-1.
+`Usage.Cost` is set when the pricing catalog has a rule for the model.
+
+## Speech (TTS)
+
+`client.Speech` reads text aloud. OpenAI shuts down `tts-1`, `tts-1-hd`, and
+`gpt-4o-mini-tts`, the models behind `/v1/audio/speech`, on 2027-01-06. Their
+replacement, `gpt-realtime-2.1-mini`, is served only by the Realtime API. So
+`uniai` synthesizes speech over a Realtime WebSocket session
+(`wss://.../v1/realtime`), not `/v1/audio/speech`. It uses `OpenAIAPIKey` and
+`OpenAIAPIBase`, so a compatible server must implement the Realtime API.
+
+```go
+resp, err := client.Speech(ctx,
+    uniai.WithSpeechModel("gpt-realtime-2.1-mini"),
+    uniai.WithSpeechInput("Hello from uniai."),
+    uniai.WithSpeechVoice("marin"),
+    uniai.WithSpeechInstructions("Speak calmly."), // delivery only
+    uniai.WithSpeechFormat(uniai.SpeechFormatWAV),  // wav (default), pcm, pcmu, pcma
+)
+if err != nil {
+    log.Fatal(err) // setup, auth, voice and model errors arrive here
+}
+defer resp.Audio.Close()
+w.Header().Set("Content-Type", resp.MIMEType)
+if _, err := io.Copy(w, resp.Audio); err != nil {
+    log.Print(err) // a response that failed mid-stream ends the copy with its error
+}
+log.Println(resp.Usage(), resp.Transcript())
+```
+
+- `Speech` returns when the first audio arrives. The rest streams through
+  `resp.Audio` without being held in memory. Keep `ctx` live until it has been
+  read, and close `resp.Audio` to stop early. `resp.Bytes()` reads the whole
+  clip instead.
+- `resp.Usage()` is nil until `resp.Audio` has been read to the end (or after
+  `resp.Wait()`). It then reports text and audio tokens, with `Cost` from the
+  pricing catalog. `resp.InputCharacters` counts the input's code points.
+- Formats: the Realtime API outputs 24 kHz 16-bit mono PCM or 8 kHz G.711. `wav`
+  wraps the PCM in a WAV header. While the audio streams, the header's length
+  fields are `0xFFFFFFFF`, the usual marker for an unknown length; `Bytes()`
+  fills in the real lengths. `mp3`, `opus`, `aac`, and `flac` are not available
+  and return `uniai.ErrUnsupportedSpeechFormat`, so transcode if you need them.
+- The Realtime API has no verbatim text-to-speech mode. `uniai` instructs the
+  model to read the input exactly as written and to treat it as text, not as a
+  request. This makes it a read-aloud request, not a guarantee, and text that
+  reads like instructions can still sway the model. `resp.Transcript()` returns
+  what the model said; compare it with the input when the wording matters.
+- Voices on OpenAI: `alloy`, `ash`, `ballad`, `coral`, `echo`, `sage`,
+  `shimmer`, `verse`, `marin`, `cedar`. `fable`, `nova`, and `onyx` from
+  `/audio/speech` are not available. Speed ranges from 0.25 to 1.5, not 4.0.
+  Out-of-range speeds are rejected for `api.openai.com` only.
+- `SpeechOptions.OpenAI` is merged into the Realtime `session` object, e.g.
+  `{"max_output_tokens": 4096}` or a custom voice
+  `{"audio": {"output": {"voice": {"id": "voice_..."}}}}`. Fields `uniai` sets
+  are rejected: `type`, `model`, `output_modalities`, `instructions`,
+  `audio.output.format`, and `audio.input.turn_detection`. So are the
+  `/audio/speech` fields `voice`, `speed`, `response_format`, and
+  `stream_format`. A voice or speed set both on the request and in the
+  options is an error.
+- Errors from the Realtime API are `*uniai.RealtimeError`. A response that ends
+  incomplete, for example at `max_output_tokens`, ends `resp.Audio` with one.
+- One session per call; a Realtime session lasts at most 60 minutes.
 
 ## Rerank
 
@@ -953,7 +1015,7 @@ GOCACHE=/tmp/go-build go test ./... -run TestOtherFeatures
 Integration tests are enabled by env vars. Common ones:
 
 - Chat: `TEST_OPENAI_API_KEY`, `TEST_OPENAI_MODEL`, `TEST_OPENAI_API_BASE`, `TEST_GROQ_API_KEY`, `TEST_GROQ_MODEL`, `TEST_META_API_KEY`, `TEST_META_MODEL`, `TEST_META_API_BASE`, `TEST_SAKANA_API_KEY`, `TEST_SAKANA_MODEL`
-- OpenAI audio: `TEST_OPENAI_API_KEY`, `TEST_OPENAI_API_BASE`, `TEST_OPENAI_AUDIO_MODEL`, `TEST_OPENAI_AUDIO_FILEPATH`
+- OpenAI audio: `TEST_OPENAI_API_KEY`, `TEST_OPENAI_API_BASE`, `TEST_OPENAI_AUDIO_MODEL`, `TEST_OPENAI_AUDIO_FILEPATH`, `TEST_OPENAI_SPEECH_MODEL`
 - Cloudflare chat/audio: `TEST_CLOUDFLARE_ACCOUNT_ID`, `TEST_CLOUDFLARE_API_TOKEN`, `TEST_CLOUDFLARE_TEXT_MODEL`, `TEST_CLOUDFLARE_AUDIO_MODEL`, `TEST_CLOUDFLARE_AUDIO_FILEPATH`, `TEST_CLOUDFLARE_API_BASE`
 - Embedding/image/rerank/classify: see `env.example.sh`
 

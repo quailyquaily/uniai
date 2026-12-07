@@ -1,6 +1,8 @@
 # Example pricing catalog for uniai.
 #
-# Checked on 2026-12-05: DeepSeek Flash and V4 Pro rates unchanged
+# Checked on 2026-12-07: added the `audio` section (Realtime speech and OpenAI
+# transcription rates); see the comment above it.
+# Previous refresh on 2026-12-05: DeepSeek Flash and V4 Pro rates unchanged
 # (https://api-docs.deepseek.com/quick_start/pricing); added the versioned
 # `deepseek-v4.1-flash` and `deepseek-v4.1-flash-1017` aliases.
 # Previous refresh on 2026-11-18: GPT-6.2 Astra and Sol standard rates, 30-minute
@@ -65,13 +67,14 @@
 # Sakana Fugu Ultra pricing added on 2026-06-22 from the public pricing page.
 # Prices may change later. Re-check the official pages before using this in production.
 #
-# This example includes chat token rates and image-generation token rates that
-# fit the current PricingCatalog schema.
+# This example includes chat token rates, image-generation token rates, and
+# audio (Realtime speech and transcription) rates that fit the current
+# PricingCatalog schema.
 # It does not encode:
 # - Batch / Flex / Priority / fast-mode variants
 # - tool invocation fees
 # - storage fees for cache/context caching
-# - audio specific token prices
+# - audio token prices of chat models (gpt-audio*)
 #
 # Sources used for this file:
 # - OpenAI: https://developers.openai.com/api/docs/pricing
@@ -314,6 +317,64 @@ image:
     image_input_usd_per_million: 2.00
     text_output_usd_per_million: 12.00
     output_usd_per_million: 120.00
+
+# Audio rules price Client.Speech (Realtime) and Client.Audio (transcription).
+# Checked on 2026-12-07 against https://developers.openai.com/api/docs/pricing,
+# the model pages under https://developers.openai.com/api/docs/models/ and
+# https://developers.openai.com/api/docs/deprecations.
+# - Realtime rates are per 1M tokens by modality. The speech request's
+#   instructions and input text bill as text input, the speech as audio output.
+# - gpt-4o-transcribe and gpt-4o-mini-transcribe publish one input rate for
+#   audio tokens and none for text, so text input uses the same rate.
+# - whisper-1 and gpt-transcribe publish per-minute prices only. They are priced
+#   when usage reports a duration; the transcription reference shows token usage
+#   for gpt-transcribe, which this catalog does not price.
+# - gpt-4o-transcribe-diarize returns duration usage, and its $0.006/minute is
+#   listed as an estimate, not a rate; only token usage is priced.
+# - Shutdowns: whisper-1 and the gpt-4o transcribe models on 2027-02-26,
+#   gpt-4o-mini-transcribe-2025-03-20 on 2027-01-20. tts-1, tts-1-hd and
+#   gpt-4o-mini-tts shut down on 2027-01-06 and are not used by uniai.
+audio:
+  - inference_provider: openai
+    model: gpt-realtime-2.1-mini
+    text_input_usd_per_million: 0.60
+    cached_text_input_usd_per_million: 0.06
+    audio_input_usd_per_million: 10.00
+    cached_audio_input_usd_per_million: 0.30
+    text_output_usd_per_million: 2.40
+    audio_output_usd_per_million: 20.00
+  - inference_provider: openai
+    model: gpt-realtime-2.1
+    text_input_usd_per_million: 4.00
+    cached_text_input_usd_per_million: 0.40
+    audio_input_usd_per_million: 32.00
+    cached_audio_input_usd_per_million: 0.40
+    text_output_usd_per_million: 24.00
+    audio_output_usd_per_million: 64.00
+  - inference_provider: openai
+    model: gpt-4o-transcribe
+    text_input_usd_per_million: 2.50
+    audio_input_usd_per_million: 2.50
+    text_output_usd_per_million: 10.00
+  - inference_provider: openai
+    model: gpt-4o-mini-transcribe
+    aliases:
+      - gpt-4o-mini-transcribe-2025-12-15
+      - gpt-4o-mini-transcribe-2025-03-20
+    text_input_usd_per_million: 1.25
+    audio_input_usd_per_million: 1.25
+    text_output_usd_per_million: 5.00
+  - inference_provider: openai
+    model: gpt-4o-transcribe-diarize
+    text_input_usd_per_million: 2.50
+    audio_input_usd_per_million: 2.50
+    text_output_usd_per_million: 10.00
+  - inference_provider: openai
+    model: whisper-1
+    usd_per_minute: 0.006
+  - inference_provider: openai
+    model: gpt-transcribe
+    usd_per_minute: 0.0045
 
 chat:
   # OpenAI

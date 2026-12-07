@@ -4,18 +4,18 @@ This document describes how `uniai` derives `Usage.Cost` from its embedded defau
 
 ## What This Feature Does
 
-`uniai` ships an embedded default pricing catalog for common chat, image generation, and native Evaluate models.
+`uniai` ships an embedded default pricing catalog for common chat, image generation, audio (transcription and Realtime speech), and native Evaluate models.
 
 By default, `uniai` calculates a local cost estimate from:
 
 - model
-- token usage attached to the `Client.Chat()`, `Client.Image()`, or `Client.Evaluate()` result
+- token or duration usage attached to the `Client.Chat()`, `Client.Image()`, `Client.Audio()`, `Client.Speech()`, or `Client.Evaluate()` result
 - the embedded default price table
 
 If you provide a `PricingCatalog` through `Config.Pricing`, `uniai` uses your override instead:
 
 - model
-- token usage attached to the `Client.Chat()`, `Client.Image()`, or `Client.Evaluate()` result
+- token or duration usage attached to the `Client.Chat()`, `Client.Image()`, `Client.Audio()`, `Client.Speech()`, or `Client.Evaluate()` result
 - your own price table
 
 When a rule matches:
@@ -23,6 +23,8 @@ When a rule matches:
 - blocking `Chat()` responses populate `resp.Usage.Cost`
 - the final streaming event populates `ev.Usage.Cost`
 - `Image()` responses populate `resp.Usage.Cost`
+- `Audio()` transcription responses populate `resp.Usage.Cost`
+- `Speech()` results populate `resp.Usage().Cost` once `resp.Audio` has been read to the end
 - `Evaluate()` responses populate `resp.Usage.Cost` when the applicable native or Chat rule and usage are available
 
 When no rule matches, `Usage.Cost` stays `nil`.
@@ -33,10 +35,10 @@ When tool emulation triggers, `Usage` and `Usage.Cost` are aggregated across the
 
 Current scope is intentionally narrow:
 
-- supported: chat, image generation, and Evaluate cost estimation
-- not supported: embeddings, audio, rerank, classify
+- supported: chat, image generation, audio transcription, Realtime speech, and Evaluate cost estimation
+- not supported: embeddings, rerank, classify, audio tokens of chat models
 - currency: USD only
-- price unit: USD per 1 million tokens
+- price unit: USD per 1 million tokens; audio rules may also price per minute of input audio
 
 `Usage.Cost` is a local derived value. It is not an upstream billing record.
 
@@ -51,6 +53,28 @@ cost or selecting an input-length tier. `CountTokens` estimates do not populate
 
 The latest catalog refresh is dated 2026-11-18. Model rates and official sources
 are recorded in [`pricing.example.yaml`](../pricing.example.yaml).
+
+The `audio` section was added on 2026-12-07 from the OpenAI pricing, model, and
+deprecation pages. `gpt-realtime-2.1-mini` costs $0.60 text input ($0.06
+cached), $10 audio input ($0.30 cached), $2.40 text output, and $20 audio output
+per million tokens; `gpt-realtime-2.1` costs $4 / $0.40, $32 / $0.40, $24, and
+$64. `gpt-4o-transcribe` (and `-diarize`) cost $2.50 input and $10 output, and
+`gpt-4o-mini-transcribe` $1.25 and $5. OpenAI publishes one input rate for these
+transcription models, so text and audio input use the same rate. `whisper-1`
+costs $0.006 per minute and `gpt-transcribe` $0.0045 per minute.
+
+Limits of the audio entries:
+
+- `gpt-transcribe` is priced only when usage reports a duration. The
+  transcription reference shows it returning token usage, which stays unpriced.
+- `gpt-4o-transcribe-diarize` returns duration usage. OpenAI lists only an
+  estimated $0.006 per minute for it, not a billed rate, so that usage stays
+  unpriced.
+- Realtime speech costs include the read-aloud instructions `uniai` sends as
+  text input. Audio output runs at about 1 token per 50 ms, per OpenAI's
+  latency and cost guide.
+- `tts-1`, `tts-1-hd`, and `gpt-4o-mini-tts` have no entries. `uniai` does not
+  call `/v1/audio/speech`, and these models shut down on 2027-01-06.
 
 GPT-6 Sol and Luna include standard input, output, cache-read, and cache-write
 rates, with higher rates for requests above 272,000 input tokens. Claude Opus
@@ -147,12 +171,14 @@ Relevant types and functions:
 - `uniai.ChatPricingRule`
 - `uniai.ChatPricingRates`
 - `uniai.ImagePricingRule`
+- `uniai.AudioPricingRule`
 - `uniai.EvaluationPricingRule`
 - `uniai.DefaultPricingCatalog()`
 - `uniai.ParsePricingYAML([]byte)`
 - `uniai.WithInferenceProvider(...)`
 - `(*uniai.PricingCatalog).EstimateChatCostWithInferenceProvider(...)`
 - `(*uniai.PricingCatalog).EstimateImageCostWithInferenceProvider(...)`
+- `(*uniai.PricingCatalog).EstimateAudioCostWithInferenceProvider(...)`
 - `(*uniai.PricingCatalog).EstimateEvaluateCost(provider, model, usage)`
 - `Config.Pricing`
 
@@ -344,6 +370,19 @@ Each `image` entry supports these fields:
 
 All prices must be non-negative.
 
+Each `audio` entry prices transcription (`Client.Audio`) and Realtime speech
+(`Client.Speech`) and supports these fields:
+
+- `inference_provider`, `model`, `aliases`: as for chat rules; the provider hint is the audio request's provider (`openai`)
+- `text_input_usd_per_million`: text input token price (Realtime instructions and input text, transcription prompts)
+- `audio_input_usd_per_million`: audio input token price
+- `cached_text_input_usd_per_million`, `cached_audio_input_usd_per_million`: optional cached input prices
+- `text_output_usd_per_million`: text output token price (transcripts, Realtime text tokens)
+- `audio_output_usd_per_million`: audio output token price (Realtime speech)
+- `usd_per_minute`: optional price for usage reported as audio duration (`usage.type: duration`)
+
+All prices must be non-negative.
+
 ## Matching Rules
 
 Matching is conservative:
@@ -495,6 +534,20 @@ All prices above are divided by `1_000_000`.
 
 If an image generation response reports no output detail split, `uniai` applies `output_usd_per_million` to all output tokens. If it reports only `input_tokens` without a text/image detail split, `uniai` treats those input tokens as prompt text tokens. Edit/reference-image calls should use provider detail fields when available so image input and cached input tokens can be priced separately.
 
+For a matched audio rule and token usage:
+
+- text input cost = `(input_text_tokens - cached_text_tokens) * text_input_price`
+- audio input cost = `(input_audio_tokens - cached_audio_tokens) * audio_input_price`
+- cached input cost = `cached_text_tokens * cached_text_input_price + cached_audio_tokens * cached_audio_input_price`
+- output cost = `output_text_tokens * text_output_price + output_audio_tokens * audio_output_price`
+
+All prices above are divided by `1_000_000`. Input tokens without a text/audio
+split are priced only when the text and audio input rates are equal. Output
+tokens without a split are priced as text only when the rule has no separate
+audio output rate. Otherwise the cost stays `nil`.
+
+For duration usage, cost = `seconds / 60 * usd_per_minute`, reported as input.
+
 ## End-To-End Example
 
 ```go
@@ -595,6 +648,9 @@ chat:
 - usage contains cache-creation tokens but the matched rule has no suitable cache-creation price
 - image usage contains cached text or image input tokens but the matched image rule lacks the corresponding cached-input rate
 - image usage has no input or output token counts
+- audio usage reports a duration but the matched rule has no `usd_per_minute`, or reports tokens but the rule has only `usd_per_minute`
+- audio usage has cached tokens without the matching cached rate, or tokens without a modality split that the rule prices differently
+- a `Speech()` result is asked for `Usage()` before `resp.Audio` was read to the end
 - you explicitly pass an empty `Config.Pricing`, such as `&uniai.PricingCatalog{}`
 
 YAML parsing fails when:

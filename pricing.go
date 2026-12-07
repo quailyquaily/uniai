@@ -14,6 +14,7 @@ import (
 type PricingCatalog struct {
 	Chat     []ChatPricingRule       `json:"chat,omitempty" yaml:"chat,omitempty"`
 	Image    []ImagePricingRule      `json:"image,omitempty" yaml:"image,omitempty"`
+	Audio    []AudioPricingRule      `json:"audio,omitempty" yaml:"audio,omitempty"`
 	Evaluate []EvaluationPricingRule `json:"evaluate,omitempty" yaml:"evaluate,omitempty"`
 }
 
@@ -146,6 +147,12 @@ func (c *PricingCatalog) Clone() *PricingCatalog {
 			out.Image[i] = cloneImagePricingRule(c.Image[i])
 		}
 	}
+	if len(c.Audio) > 0 {
+		out.Audio = make([]AudioPricingRule, len(c.Audio))
+		for i := range c.Audio {
+			out.Audio[i] = cloneAudioPricingRule(c.Audio[i])
+		}
+	}
 	if len(c.Evaluate) > 0 {
 		out.Evaluate = append([]EvaluationPricingRule(nil), c.Evaluate...)
 		for i := range out.Evaluate {
@@ -175,6 +182,14 @@ func (c *PricingCatalog) Validate() error {
 		return err
 	}
 	if err := validateUniqueImagePricingRuleModels(c.Image); err != nil {
+		return err
+	}
+	for i, rule := range c.Audio {
+		if err := validateAudioPricingRule(rule); err != nil {
+			return fmt.Errorf("audio[%d]: %w", i, err)
+		}
+	}
+	if err := validateUniqueAudioPricingRuleModels(c.Audio); err != nil {
 		return err
 	}
 	seen := make(map[string]int)

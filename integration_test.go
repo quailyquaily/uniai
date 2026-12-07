@@ -215,6 +215,34 @@ func TestOtherFeatures(t *testing.T) {
 
 	})
 
+	t.Run("speech", func(t *testing.T) {
+		key, model := env("TEST_OPENAI_API_KEY"), env("TEST_OPENAI_SPEECH_MODEL")
+		if key == "" || model == "" {
+			t.Skip("TEST_OPENAI_API_KEY or TEST_OPENAI_SPEECH_MODEL not set")
+		}
+		client := New(Config{OpenAIAPIKey: key, OpenAIAPIBase: env("TEST_OPENAI_API_BASE")})
+		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+		defer cancel()
+
+		input := "Hello from uniai."
+		resp, err := client.Speech(ctx,
+			WithSpeechModel(model),
+			WithSpeechInput(input),
+			WithSpeechVoice("marin"),
+		)
+		if err != nil {
+			t.Fatalf("speech failed: %v", err)
+		}
+		data, err := resp.Bytes()
+		if err != nil {
+			t.Fatalf("read speech: %v", err)
+		}
+		fmt.Printf("\n\nSpeech: %d bytes %s, transcript %q, usage %+v\n\n", len(data), resp.MIMEType, resp.Transcript(), resp.Usage())
+		if len(data) <= 44 || resp.Usage() == nil {
+			t.Fatalf("expected wav audio and usage, got %d bytes, usage %v", len(data), resp.Usage())
+		}
+	})
+
 	t.Run("rerank", func(t *testing.T) {
 		cfg, ok := pickJinaConfig()
 		if !ok {

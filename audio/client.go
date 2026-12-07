@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode/utf8"
 
+	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/internal/providers/cloudflare"
 	"github.com/quailyquaily/uniai/internal/providers/openai"
 )
@@ -21,6 +23,10 @@ type Config struct {
 	CloudflareAccountID string
 	CloudflareAPIToken  string
 	CloudflareAPIBase   string
+
+	// EstimateCost, when set, prices transcription and speech usage. The
+	// provider is the one the request was routed to.
+	EstimateCost func(provider, model string, usage Usage) (*chat.UsageCost, bool)
 }
 
 type Client struct {
@@ -84,7 +90,77 @@ func (c *Client) Create(ctx context.Context, opts ...Option) (*Result, error) {
 	if err := json.Unmarshal(respData, &out); err != nil {
 		return nil, err
 	}
+	if out.Usage != nil && out.Usage.Cost == nil && c.cfg.EstimateCost != nil {
+		if cost, ok := c.cfg.EstimateCost(provider, req.Model, *out.Usage); ok {
+			out.Usage.Cost = cost
+		}
+	}
 	return &out, nil
+}
+
+// Speech synthesizes Input. OpenAI requests run over the Realtime API, so
+// Model must be a Realtime model such as "gpt-realtime-2.1-mini".
+//
+// Speech returns once the first audio arrives; setup, authentication and
+// model errors are returned here. The rest of the clip streams through
+// SpeechResult.Audio, and ctx must stay live until it has been read.
+func (c *Client) Speech(ctx context.Context, opts ...SpeechOption) (*SpeechResult, error) {
+	req := BuildSpeechRequest(opts...)
+	provider := req.Provider
+	if provider == "" {
+		provider = "openai"
+	}
+	format := strings.ToLower(strings.TrimSpace(req.Format))
+	if format == "" {
+		format = SpeechFormatWAV
+	}
+
+	switch provider {
+	case "openai":
+		spec, ok := speechFormats[format]
+		if !ok {
+			return nil, fmt.Errorf("%w: %q; openai realtime speech supports wav, pcm, pcmu and pcma", ErrUnsupportedSpeechFormat, req.Format)
+		}
+		stream, err := openai.Speak(ctx, c.cfg.OpenAIAPIKey, c.cfg.OpenAIAPIBase, openai.SpeechParams{
+			Model:        req.Model,
+			Input:        req.Input,
+			Voice:        req.Voice,
+			Instructions: req.Instructions,
+			Format:       spec.realtime,
+			Speed:        req.Speed,
+			Options:      req.Options.OpenAI,
+		})
+		if err != nil {
+			return nil, err
+		}
+		result := &SpeechResult{
+			Audio:           stream.Audio,
+			Format:          format,
+			MIMEType:        spec.mimeType,
+			SampleRate:      spec.sampleRate,
+			Model:           stream.Model,
+			InputCharacters: utf8.RuneCountInString(req.Input),
+			stream:          stream,
+		}
+		if spec.wav {
+			result.Audio = withPrefix(wavStreamHeader(spec.sampleRate, 1, 16), stream.Audio)
+		}
+		if c.cfg.EstimateCost != nil {
+			reported, requested := stream.Model, req.Model
+			result.cost = func(usage Usage) (*chat.UsageCost, bool) {
+				if cost, ok := c.cfg.EstimateCost(provider, reported, usage); ok {
+					return cost, true
+				}
+				if requested != reported {
+					return c.cfg.EstimateCost(provider, requested, usage)
+				}
+				return nil, false
+			}
+		}
+		return result, nil
+	default:
+		return nil, fmt.Errorf("speech is not supported for provider: %s", provider)
+	}
 }
 
 func requestAudioBytes(req *Request) ([]byte, error) {

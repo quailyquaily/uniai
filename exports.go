@@ -239,6 +239,35 @@ func WithAudioReader(r io.Reader, filename, mimeType string) AudioOption {
 	return audio.WithAudioReader(r, filename, mimeType)
 }
 
+// Speech re-exports
+type (
+	SpeechOption  = audio.SpeechOption
+	SpeechRequest = audio.SpeechRequest
+	SpeechResult  = audio.SpeechResult
+	SpeechOptions = audio.SpeechOptions
+	RealtimeError = audio.RealtimeError
+)
+
+const (
+	SpeechFormatWAV  = audio.SpeechFormatWAV
+	SpeechFormatPCM  = audio.SpeechFormatPCM
+	SpeechFormatPCMU = audio.SpeechFormatPCMU
+	SpeechFormatPCMA = audio.SpeechFormatPCMA
+)
+
+var ErrUnsupportedSpeechFormat = audio.ErrUnsupportedSpeechFormat
+
+func WithSpeechProvider(provider string) SpeechOption { return audio.WithSpeechProvider(provider) }
+func WithSpeechModel(model string) SpeechOption       { return audio.WithSpeechModel(model) }
+func WithSpeechInput(input string) SpeechOption       { return audio.WithSpeechInput(input) }
+func WithSpeechVoice(voice string) SpeechOption       { return audio.WithSpeechVoice(voice) }
+func WithSpeechFormat(format string) SpeechOption     { return audio.WithSpeechFormat(format) }
+func WithSpeechSpeed(speed float64) SpeechOption      { return audio.WithSpeechSpeed(speed) }
+func WithSpeechInstructions(instructions string) SpeechOption {
+	return audio.WithSpeechInstructions(instructions)
+}
+func WithSpeechOptions(opts audio.SpeechOptions) SpeechOption { return audio.WithSpeechOptions(opts) }
+
 // Rerank re-exports
 type (
 	RerankOption = rerank.Option

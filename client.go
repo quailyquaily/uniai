@@ -33,6 +33,10 @@ type Client struct {
 
 func New(cfg Config) *Client {
 	cfg = cfg.withDefaults()
+	var estimateAudioCost func(provider, model string, usage audio.Usage) (*chat.UsageCost, bool)
+	if pricing := cfg.Pricing; pricing != nil {
+		estimateAudioCost = pricing.EstimateAudioCostWithInferenceProvider
+	}
 	return &Client{
 		cfg: cfg,
 		embeddingClient: embedding.New(embedding.Config{
@@ -68,6 +72,7 @@ func New(cfg Config) *Client {
 			CloudflareAccountID: cfg.CloudflareAccountID,
 			CloudflareAPIToken:  cfg.CloudflareAPIToken,
 			CloudflareAPIBase:   cfg.CloudflareAPIBase,
+			EstimateCost:        estimateAudioCost,
 		}),
 	}
 }
@@ -415,6 +420,16 @@ func (c *Client) Audio(ctx context.Context, opts ...audio.Option) (*audio.Result
 		return nil, fmt.Errorf("audio client not configured")
 	}
 	return c.audioClient.Create(ctx, opts...)
+}
+
+// Speech synthesizes text. OpenAI requests run over the Realtime API with a
+// Realtime model such as "gpt-realtime-2.1-mini"; see audio.Client.Speech.
+// Read resp.Audio to the end, then resp.Usage() carries the usage and cost.
+func (c *Client) Speech(ctx context.Context, opts ...audio.SpeechOption) (*audio.SpeechResult, error) {
+	if c.audioClient == nil {
+		return nil, fmt.Errorf("audio client not configured")
+	}
+	return c.audioClient.Speech(ctx, opts...)
 }
 
 func (c *Client) Rerank(ctx context.Context, opts ...rerank.Option) (*rerank.Result, error) {
