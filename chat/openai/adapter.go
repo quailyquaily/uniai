@@ -392,28 +392,50 @@ func replayFieldsFromAssistantParam(msg *openai.ChatCompletionAssistantMessagePa
 // ToOpenAIResponse converts a uniai result into a non-streaming OpenAI Chat
 // Completions response.
 //
-// The assistant message keeps the replay fields of the result's assistant
-// turn, reasoning_content and opaque encrypted_content (for example Ark's
-// encrypted thinking), as SDK extra fields: they are in Message.RawJSON() and
-// Message.JSON.ExtraFields. Use AssistantMessageParam to send the message
-// back on the next turn with those fields intact. A plain json.Marshal of the
-// SDK response struct does not write extra fields.
+// A multi-choice Chat Completions result (Result.Choices, from n > 1) becomes
+// one SDK choice per choice, each with its own content, tool calls, replay
+// fields, and finish reason. Any other result, including a Responses turn
+// whose several assistant messages form one answer, becomes a single choice
+// with Result.Text, Result.ToolCalls, and Result.FinishReason.
+//
+// Each assistant message keeps its replay fields, reasoning_content and opaque
+// encrypted_content (for example Ark's encrypted thinking), as SDK extra
+// fields: they are in Message.RawJSON() and Message.JSON.ExtraFields. Use
+// AssistantMessageParam to send the message back on the next turn with those
+// fields intact. A plain json.Marshal of the SDK response struct does not
+// write extra fields.
 func ToOpenAIResponse(result *chat.Result, model string) openai.ChatCompletion {
 	if result == nil {
 		result = &chat.Result{}
 	}
-	msg := toOpenAIAssistantMessage(result)
+	var choices []openai.ChatCompletionChoice
+	if len(result.Choices) > 1 {
+		choices = make([]openai.ChatCompletionChoice, 0, len(result.Choices))
+		for _, choice := range result.Choices {
+			text := choice.Message.Content
+			if joined, err := chat.MessageText(choice.Message); err == nil && joined != "" {
+				text = joined
+			}
+			choices = append(choices, openai.ChatCompletionChoice{
+				Index:        int64(choice.Index),
+				Message:      toOpenAIAssistantMessage(text, choice.Message.ToolCalls, &choice.Message),
+				FinishReason: finishReasonOr(choice.FinishReason, choice.Message.ToolCalls),
+			})
+		}
+	} else {
+		choices = []openai.ChatCompletionChoice{{
+			Index:        0,
+			Message:      toOpenAIAssistantMessage(result.Text, result.ToolCalls, replayMessage(result)),
+			FinishReason: finishReason(result),
+		}}
+	}
 
 	resp := openai.ChatCompletion{
 		ID:      result.ID,
 		Object:  constant.ValueOf[constant.ChatCompletion](),
 		Created: time.Now().Unix(),
 		Model:   model,
-		Choices: []openai.ChatCompletionChoice{{
-			Index:        0,
-			Message:      msg,
-			FinishReason: finishReason(result),
-		}},
+		Choices: choices,
 		Usage: openai.CompletionUsage{
 			PromptTokens:     int64(result.Usage.InputTokens),
 			CompletionTokens: int64(result.Usage.OutputTokens),
@@ -430,22 +452,9 @@ func ToOpenAIResponse(result *chat.Result, model string) openai.ChatCompletion {
 }
 
 // toOpenAIAssistantMessage builds the SDK message by decoding JSON, as a real
-// response would be, so that replay fields land in its extra fields.
-//
-// With one assistant message, the message uses Result.Text and
-// Result.ToolCalls. With several (n > 1 choices), those concatenate every
-// choice, so the content, tool calls, and replay fields all come from the one
-// message replayMessage selects; a replayed ciphertext then always matches the
-// content it was produced with.
-func toOpenAIAssistantMessage(result *chat.Result) openai.ChatCompletionMessage {
-	replay := replayMessage(result)
-	text, calls := result.Text, result.ToolCalls
-	if replay != nil && assistantMessageCount(result) > 1 {
-		text, calls = replay.Content, replay.ToolCalls
-		if joined, err := chat.MessageText(*replay); err == nil {
-			text = joined
-		}
-	}
+// response would be, so that replay fields from replay land in its extra
+// fields.
+func toOpenAIAssistantMessage(text string, calls []chat.ToolCall, replay *chat.Message) openai.ChatCompletionMessage {
 	payload := map[string]any{
 		"role":    "assistant",
 		"content": text,
@@ -484,21 +493,12 @@ func toOpenAIAssistantMessage(result *chat.Result) openai.ChatCompletionMessage 
 	return msg
 }
 
-func assistantMessageCount(result *chat.Result) int {
-	n := 0
-	for _, msg := range result.Messages {
-		if msg.Role == chat.RoleAssistant {
-			n++
-		}
-	}
-	return n
-}
-
 // replayMessage returns the assistant message whose replay fields belong to
-// the single choice ToOpenAIResponse builds: the one carrying the result's
-// tool calls, else the first assistant message.
+// a single-choice result: the one carrying the result's tool calls, else the
+// first assistant message with replay fields, else the first assistant
+// message.
 func replayMessage(result *chat.Result) *chat.Message {
-	var first *chat.Message
+	var first, withReplay *chat.Message
 	for i := range result.Messages {
 		msg := &result.Messages[i]
 		if msg.Role != chat.RoleAssistant {
@@ -510,6 +510,12 @@ func replayMessage(result *chat.Result) *chat.Message {
 		if first == nil {
 			first = msg
 		}
+		if withReplay == nil && (msg.ReasoningContent != "" || msg.EncryptedContent != "") {
+			withReplay = msg
+		}
+	}
+	if withReplay != nil {
+		return withReplay
 	}
 	return first
 }
@@ -542,10 +548,14 @@ func AssistantMessageParam(msg openai.ChatCompletionMessage) openai.ChatCompleti
 }
 
 func finishReason(result *chat.Result) string {
-	if result != nil && result.FinishReason != "" {
-		return result.FinishReason
+	return finishReasonOr(result.FinishReason, result.ToolCalls)
+}
+
+func finishReasonOr(reason string, calls []chat.ToolCall) string {
+	if reason != "" {
+		return reason
 	}
-	if result != nil && len(result.ToolCalls) > 0 {
+	if len(calls) > 0 {
 		return "tool_calls"
 	}
 	return "stop"

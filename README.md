@@ -492,11 +492,18 @@ event. BytePlus describes each `encrypted_content` value as a complete
 ciphertext, so when a stream carries more than one, the last non-empty value
 replaces the earlier ones; values are never concatenated. Streamed reasoning,
 ciphertext, and tool calls are kept per `choice.index`, so with `n > 1` each
-choice's message holds only its own replay fields; stream events are emitted
-for choice 0 only, because `StreamEvent` has no choice index.
+choice's message holds only its own content and replay fields, including a
+choice restored from a frame the SDK accumulator dropped (for example after a
+changed chunk id); stream events are emitted for choice 0 only, because
+`StreamEvent` has no choice index. A multi-choice result also lists each
+choice, with its message and finish reason, in `Result.Choices`.
 `chat.AssistantReplayMessages` and the request builder send both fields back on
 the assistant turn. The `chat/openai` adapter's `CreateChatCompletion` and
-`ToOpenAIResponse` keep both fields as extra fields on the returned SDK message
+`ToOpenAIResponse` return one SDK choice per choice of a multi-choice
+(`n > 1`) result, each with its own message, replay fields, and finish reason,
+and one choice with the full text and tool calls otherwise (a Responses turn
+with several assistant messages is one answer). They keep both fields as
+extra fields on the returned SDK message
 (`Message.RawJSON()`, `Message.JSON.ExtraFields`); pass the message through
 `AssistantMessageParam` from `chat/openai`, not the SDK's `ToParam`, to replay
 them on the next turn. A plain `json.Marshal` of the SDK response struct does

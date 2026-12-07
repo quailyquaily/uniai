@@ -122,3 +122,95 @@ func TestCreateChatCompletionKeepsOneChoicePerMessage(t *testing.T) {
 		t.Fatalf("message mixes choices: %+v", fields)
 	}
 }
+
+// A Responses turn can return several assistant messages for one answer. The
+// adapter returns one choice with all of the text and the tool calls.
+func TestCreateChatCompletionKeepsWholeResponsesTurn(t *testing.T) {
+	for _, tt := range []struct {
+		name, output, wantContent, wantFinish string
+		wantCalls                             int
+	}{
+		{
+			name: "two text messages",
+			output: `{"type":"message","id":"m1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"A","annotations":[]}]},
+				{"type":"message","id":"m2","role":"assistant","status":"completed","content":[{"type":"output_text","text":"B","annotations":[]}]}`,
+			wantContent: "AB", wantFinish: "stop",
+		},
+		{
+			name: "text and function call",
+			output: `{"type":"message","id":"m1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"A","annotations":[]}]},
+				{"type":"function_call","id":"fc1","call_id":"call_1","name":"get_weather","arguments":"{}","status":"completed"}`,
+			wantContent: "A", wantFinish: "tool_calls", wantCalls: 1,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/v1/responses" {
+					t.Errorf("unexpected path: %s", r.URL.Path)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"id":"resp_1","object":"response","created_at":0,"status":"completed","model":"gpt-4.1","output":[` + tt.output + `]}`))
+			}))
+			defer server.Close()
+
+			client := New(uniai.New(uniai.Config{Provider: "openai_resp", OpenAIAPIKey: "k", OpenAIAPIBase: server.URL + "/v1"}))
+			resp, err := client.CreateChatCompletion(context.Background(), openai.ChatCompletionNewParams{
+				Model:    "gpt-4.1",
+				Messages: []openai.ChatCompletionMessageParamUnion{openai.UserMessage("hi")},
+				Tools:    []openai.ChatCompletionToolUnionParam{openai.ChatCompletionFunctionTool(openai.FunctionDefinitionParam{Name: "get_weather"})},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(resp.Choices) != 1 {
+				t.Fatalf("choices = %d, want 1", len(resp.Choices))
+			}
+			choice := resp.Choices[0]
+			if choice.Message.Content != tt.wantContent || len(choice.Message.ToolCalls) != tt.wantCalls || choice.FinishReason != tt.wantFinish {
+				t.Fatalf("content %q, %d tool calls, finish %q; want %q, %d, %q",
+					choice.Message.Content, len(choice.Message.ToolCalls), choice.FinishReason, tt.wantContent, tt.wantCalls, tt.wantFinish)
+			}
+		})
+	}
+}
+
+// With n > 1, each Chat Completions choice keeps its own message, replay
+// fields, and finish reason, so a caller that dispatches on the finish reason
+// finds the tool call on the choice that made it.
+func TestCreateChatCompletionKeepsFinishReasonWithItsChoice(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"021","object":"chat.completion","created":0,"model":"seed-2-0-lite-260428","choices":[
+			{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"A","encrypted_content":"eA"}},
+			{"index":1,"finish_reason":"tool_calls","message":{"role":"assistant","content":"","encrypted_content":"eB",
+				"tool_calls":[{"id":"call_1","type":"function","function":{"name":"get_weather","arguments":"{}"}}]}}]}`))
+	}))
+	defer server.Close()
+
+	client := New(uniai.New(uniai.Config{Provider: "ark", OpenAIAPIKey: "ark-key", OpenAIAPIBase: server.URL + "/api/v3"}))
+	resp, err := client.CreateChatCompletion(context.Background(), openai.ChatCompletionNewParams{
+		Model:    "seed-2-0-lite-260428",
+		Messages: []openai.ChatCompletionMessageParamUnion{openai.UserMessage("hi")},
+		Tools:    []openai.ChatCompletionToolUnionParam{openai.ChatCompletionFunctionTool(openai.FunctionDefinitionParam{Name: "get_weather"})},
+		N:        openai.Int(2),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, choice := range resp.Choices {
+		var fields struct {
+			EncryptedContent string `json:"encrypted_content"`
+		}
+		_ = json.Unmarshal([]byte(choice.Message.RawJSON()), &fields)
+		hasCall := len(choice.Message.ToolCalls) > 0
+		if hasCall != (choice.FinishReason == "tool_calls") {
+			t.Fatalf("choice %d: finish %q with %d tool calls", choice.Index, choice.FinishReason, len(choice.Message.ToolCalls))
+		}
+		if want := map[bool]string{false: "eA", true: "eB"}[hasCall]; fields.EncryptedContent != want {
+			t.Fatalf("choice %d: ciphertext %q, want %q", choice.Index, fields.EncryptedContent, want)
+		}
+	}
+	if len(resp.Choices) != 2 || resp.Choices[0].Message.Content != "A" || resp.Choices[1].FinishReason != "tool_calls" {
+		t.Fatalf("choices: %#v", resp.Choices)
+	}
+}

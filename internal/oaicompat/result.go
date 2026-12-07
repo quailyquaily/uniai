@@ -18,64 +18,57 @@ func ChatCompletionToResult(resp *openai.ChatCompletion) *chat.Result {
 }
 
 // chatCompletionToResult converts resp. streamed holds the stream parser's
-// per-choice state, keyed by choice index; when a choice has one, its tool
-// calls and replay fields take precedence over what the SDK accumulator kept.
+// per-choice state, keyed by choice index; when a choice has one, its content,
+// tool calls, replay fields, and finish reason take precedence over what the
+// SDK accumulator kept, because the accumulator drops whole frames it cannot
+// merge (for example after a changed chunk id).
 func chatCompletionToResult(resp *openai.ChatCompletion, streamed map[int64]*streamChoiceState) *chat.Result {
 	if resp == nil {
 		return &chat.Result{Warnings: []string{"response is nil"}}
 	}
-	text := ""
-	parts := make([]chat.Part, 0, 1)
-	messages := make([]chat.Message, 0, len(resp.Choices))
-	var toolCalls []chat.ToolCall
+	choices := make([]chat.Choice, 0, len(resp.Choices))
 	used := map[int64]bool{}
-	for _, choice := range resp.Choices {
-		messageToolCalls := ToToolCalls(choice.Message.ToolCalls)
+	for i, choice := range resp.Choices {
+		index := choice.Index
+		if streamed != nil {
+			// The accumulator places each choice at its index and leaves
+			// zero-valued padding, whose Index is 0, for indexes it never saw.
+			index = int64(i)
+		}
+		toolCalls := ToToolCalls(choice.Message.ToolCalls)
 		replay := replayFieldsFromRawJSON(choice.Message.RawJSON())
-		if state := streamed[choice.Index]; state != nil && !used[choice.Index] {
-			used[choice.Index] = true
-			messageToolCalls = mergeStreamToolCalls(choice.Message.ToolCalls, state.toolCalls.calls)
+		content, refusal, finish := choice.Message.Content, choice.Message.Refusal, choice.FinishReason
+		if state := streamed[index]; state != nil && !used[index] {
+			used[index] = true
+			toolCalls = mergeStreamToolCalls(choice.Message.ToolCalls, state.toolCalls.calls)
 			replay = state.replayFields()
+			content, refusal = state.content.String(), state.refusal.String()
+			if state.finishReason != "" {
+				finish = state.finishReason
+			}
 		}
-		content := choice.Message.Content
-		if normalized, ok := jsonoutput.NormalizeSingleJSONContent(content); ok {
-			content = normalized
-		}
-		text += content
-		if len(messageToolCalls) > 0 && len(toolCalls) == 0 {
-			toolCalls = messageToolCalls
-		}
-		message := chat.Message{
-			Role:             chat.RoleAssistant,
-			Content:          content,
-			ToolCalls:        messageToolCalls,
-			ReasoningContent: replay.ReasoningContent,
-			EncryptedContent: replay.EncryptedContent,
-		}
-		if message.Content != "" || len(message.ToolCalls) > 0 || message.ReasoningContent != "" || message.EncryptedContent != "" {
-			messages = append(messages, message)
-		}
+		choices = append(choices, newChoice(int(index), content, refusal, finish, toolCalls, replay))
 	}
-	// The SDK accumulator drops frames it cannot merge (for example a changed
-	// chunk id); keep the stream parser's state for choices it never saw.
+	// Restore the choices the SDK accumulator never saw.
 	for _, index := range slices.Sorted(maps.Keys(streamed)) {
 		if used[index] {
 			continue
 		}
 		state := streamed[index]
-		message := chat.Message{
-			Role:             chat.RoleAssistant,
-			ToolCalls:        state.toolCalls.toolCalls(),
-			ReasoningContent: state.reasoningContent.String(),
-			EncryptedContent: state.encryptedContent,
-		}
-		if len(message.ToolCalls) == 0 {
-			message.ToolCalls = nil
-		}
+		choices = append(choices, newChoice(int(index), state.content.String(), state.refusal.String(), state.finishReason, state.toolCalls.toolCalls(), state.replayFields()))
+	}
+
+	text := ""
+	parts := make([]chat.Part, 0, 1)
+	messages := make([]chat.Message, 0, len(choices))
+	var toolCalls []chat.ToolCall
+	for _, choice := range choices {
+		message := choice.Message
+		text += message.Content
 		if len(message.ToolCalls) > 0 && len(toolCalls) == 0 {
 			toolCalls = message.ToolCalls
 		}
-		if len(message.ToolCalls) > 0 || message.ReasoningContent != "" || message.EncryptedContent != "" {
+		if message.Content != "" || len(message.ToolCalls) > 0 || message.ReasoningContent != "" || message.EncryptedContent != "" {
 			messages = append(messages, message)
 		}
 	}
@@ -84,19 +77,16 @@ func chatCompletionToResult(resp *openai.ChatCompletion, streamed map[int64]*str
 	}
 
 	finishReason := ""
-	if len(resp.Choices) > 0 {
-		finishReason = string(resp.Choices[0].FinishReason)
-		if finishReason == "function_call" {
-			finishReason = "tool_calls"
-		}
+	if len(choices) > 0 {
+		finishReason = choices[0].FinishReason
 	}
-	for _, choice := range resp.Choices {
-		if choice.Message.Refusal != "" {
+	for _, choice := range choices {
+		if choice.FinishReason == "content_filter" {
 			finishReason = "content_filter"
 			break
 		}
 	}
-	return &chat.Result{
+	result := &chat.Result{
 		FinishReason: finishReason,
 		Text:         text,
 		Parts:        parts,
@@ -105,6 +95,38 @@ func chatCompletionToResult(resp *openai.ChatCompletion, streamed map[int64]*str
 		ToolCalls:    toolCalls,
 		Usage:        ChatCompletionUsageToChatUsage(resp.Usage),
 		Raw:          resp,
+	}
+	if len(choices) > 1 {
+		result.Choices = choices
+	}
+	return result
+}
+
+// newChoice builds one choice's message with its own content, tool calls,
+// replay fields, and normalized finish reason.
+func newChoice(index int, content, refusal, finish string, toolCalls []chat.ToolCall, replay replayFields) chat.Choice {
+	if normalized, ok := jsonoutput.NormalizeSingleJSONContent(content); ok {
+		content = normalized
+	}
+	if len(toolCalls) == 0 {
+		toolCalls = nil
+	}
+	switch {
+	case refusal != "":
+		finish = "content_filter"
+	case finish == "function_call":
+		finish = "tool_calls"
+	}
+	return chat.Choice{
+		Index: index,
+		Message: chat.Message{
+			Role:             chat.RoleAssistant,
+			Content:          content,
+			ToolCalls:        toolCalls,
+			ReasoningContent: replay.ReasoningContent,
+			EncryptedContent: replay.EncryptedContent,
+		},
+		FinishReason: finish,
 	}
 }
 

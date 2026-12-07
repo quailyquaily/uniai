@@ -246,7 +246,25 @@ type Result struct {
 
 	// FinishReason is stop, length, tool_calls, or content_filter when the
 	// provider reports a normalized termination reason. Empty means unavailable.
+	// For a multi-choice result it is choice 0's; see Choices.
 	FinishReason string `json:"finish_reason,omitempty"`
+
+	// Choices holds every choice, in response order, when an
+	// OpenAI-compatible Chat Completions response returned more than one
+	// (n > 1). Text concatenates the choices, ToolCalls are the first choice's
+	// that has any, and Messages holds one message per non-empty choice, so
+	// read Choices to keep one choice's content, tool calls, replay fields,
+	// and finish reason together. It is empty for single-choice results and
+	// for APIs such as Responses, whose several assistant messages form one
+	// answer.
+	Choices []Choice `json:"choices,omitempty"`
+}
+
+// Choice is one choice of a multi-choice Chat Completions result.
+type Choice struct {
+	Index        int     `json:"index"`
+	Message      Message `json:"message"`
+	FinishReason string  `json:"finish_reason,omitempty"`
 }
 
 type ReasoningResult struct {

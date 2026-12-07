@@ -95,6 +95,12 @@ func ChatStreamFromResponse(resp *http.Response, reasoningDetails bool, onStream
 			// events from several choices would interleave in one stream.
 			emit := onStream != nil && choice.Index == 0
 
+			state.content.WriteString(choice.Delta.Content)
+			state.refusal.WriteString(choice.Delta.Refusal)
+			if choice.FinishReason != "" {
+				state.finishReason = choice.FinishReason
+			}
+
 			replay := replayFieldsFromRawJSON(choice.Delta.RawJSON())
 			// Each encrypted_content value is a complete ciphertext, so a later
 			// one replaces an earlier one instead of being appended. It is
@@ -275,10 +281,14 @@ func (acc *streamToolCallAccumulator) toolCalls() []chat.ToolCall {
 	return out
 }
 
-// streamChoiceState is what the stream parser accumulates for one choice
-// beyond the SDK accumulator: reasoning text, the latest ciphertext, and tool
+// streamChoiceState is what the stream parser accumulates for one choice from
+// every frame, including the ones the SDK accumulator drops: content, refusal,
+// reasoning text, the latest ciphertext, the last finish reason, and tool
 // calls with tolerant name and index handling.
 type streamChoiceState struct {
+	content          strings.Builder
+	refusal          strings.Builder
+	finishReason     string
 	reasoningContent strings.Builder
 	encryptedContent string
 	toolCalls        streamToolCallAccumulator

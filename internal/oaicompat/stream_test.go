@@ -495,6 +495,38 @@ func TestChatStreamKeepsChoiceStateTheAccumulatorDropped(t *testing.T) {
 	}
 }
 
+// A choice restored from a frame the SDK accumulator dropped keeps its own
+// text with its ciphertext, and an appended content frame for a choice the
+// accumulator did record is kept too.
+func TestChatStreamKeepsContentTheAccumulatorDropped(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		writeSSE(t, w, `{"id":"a","object":"chat.completion.chunk","created":0,"model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"A"},"finish_reason":null}]}`)
+		writeSSE(t, w, `{"id":"b","object":"chat.completion.chunk","created":0,"model":"m","choices":[{"index":1,"delta":{"role":"assistant","content":"B","encrypted_content":"eB"},"finish_reason":"stop"}]}`)
+		writeSSE(t, w, `{"id":"b","object":"chat.completion.chunk","created":0,"model":"m","choices":[{"index":0,"delta":{"content":"2"},"finish_reason":"length"}]}`)
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	client := openai.NewClient(option.WithAPIKey("k"), option.WithBaseURL(server.URL+"/v1"))
+	result, err := ChatStream(context.Background(), &client, openai.ChatCompletionNewParams{Model: "m"}, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Messages) != 2 {
+		t.Fatalf("messages: %#v", result.Messages)
+	}
+	if msg := result.Messages[0]; msg.Content != "A2" {
+		t.Fatalf("choice 0 lost a dropped frame's text: %#v", msg)
+	}
+	if msg := result.Messages[1]; msg.Content != "B" || msg.EncryptedContent != "eB" {
+		t.Fatalf("restored choice lost its text: %#v", msg)
+	}
+	if result.Text != "A2B" || result.FinishReason != "length" {
+		t.Fatalf("text = %q, finish = %q", result.Text, result.FinishReason)
+	}
+}
+
 // A tool call carried only by a frame the SDK accumulator drops is merged in
 // by its tool-call index; the calls the accumulator kept stay in place.
 func TestChatStreamKeepsToolCallTheAccumulatorDropped(t *testing.T) {
@@ -541,5 +573,32 @@ func TestMergeStreamToolCallsByIndex(t *testing.T) {
 	}
 	if !reflect.DeepEqual(ids, []string{"c0", "c1", "c2"}) || !reflect.DeepEqual(names, []string{"f0", "f1", "f2"}) {
 		t.Fatalf("merged = %#v", got)
+	}
+}
+
+// A multi-choice result lists each choice with its own message and finish
+// reason; a single-choice result has no Choices.
+func TestChatCompletionToResultListsChoices(t *testing.T) {
+	var resp openai.ChatCompletion
+	if err := json.Unmarshal([]byte(`{"id":"x","object":"chat.completion","created":0,"model":"m","choices":[
+		{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"A"}},
+		{"index":1,"finish_reason":"tool_calls","message":{"role":"assistant","content":"","encrypted_content":"eB",
+			"tool_calls":[{"id":"call_1","type":"function","function":{"name":"f","arguments":"{}"}}]}}]}`), &resp); err != nil {
+		t.Fatal(err)
+	}
+	result := ChatCompletionToResult(&resp)
+	if len(result.Choices) != 2 {
+		t.Fatalf("choices: %#v", result.Choices)
+	}
+	if c := result.Choices[0]; c.Index != 0 || c.FinishReason != "stop" || c.Message.Content != "A" || len(c.Message.ToolCalls) != 0 {
+		t.Fatalf("choice 0: %#v", c)
+	}
+	if c := result.Choices[1]; c.Index != 1 || c.FinishReason != "tool_calls" || c.Message.EncryptedContent != "eB" || len(c.Message.ToolCalls) != 1 {
+		t.Fatalf("choice 1: %#v", c)
+	}
+
+	resp.Choices = resp.Choices[:1]
+	if result := ChatCompletionToResult(&resp); result.Choices != nil {
+		t.Fatalf("single choice listed: %#v", result.Choices)
 	}
 }
