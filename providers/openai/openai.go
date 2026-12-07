@@ -25,6 +25,11 @@ type Config struct {
 	DefaultModel string
 	Headers      map[string]string
 	Debug        bool
+	// Ark marks the Volcengine Ark / BytePlus ModelArk route. The Seed
+	// parameter rules (thinking toggle, unsupported sampling fields, stop with
+	// thinking) and the prompt_cache_options refusal apply only on this route;
+	// an OpenAI-compatible gateway serving the same model IDs is left as is.
+	Ark bool
 }
 
 type Provider struct {
@@ -35,6 +40,15 @@ type Provider struct {
 	// calls are refused on Chat Completions only there; a compatible gateway
 	// is trusted to route them.
 	officialAPI bool
+	ark         bool
+}
+
+// chatRoute describes where Chat Completions requests are sent.
+type chatRoute struct {
+	// officialAPI is true for api.openai.com.
+	officialAPI bool
+	// ark is true for Volcengine Ark / BytePlus ModelArk.
+	ark bool
 }
 
 func New(cfg Config) (*Provider, error) {
@@ -54,12 +68,13 @@ func New(cfg Config) (*Provider, error) {
 		defaultModel: cfg.DefaultModel,
 		debug:        cfg.Debug,
 		officialAPI:  modelcompat.IsOfficialOpenAIBase(cfg.BaseURL),
+		ark:          cfg.Ark,
 	}, nil
 }
 
 func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, error) {
 	debugFn := req.Options.DebugFn
-	params, err := buildParamsForBase(req, p.defaultModel, p.officialAPI)
+	params, err := buildChatParams(req, p.defaultModel, chatRoute{officialAPI: p.officialAPI, ark: p.ark})
 	if err != nil {
 		return nil, err
 	}
@@ -132,6 +147,12 @@ func buildParams(req *chat.Request, defaultModel string) (openai.ChatCompletionN
 // api.openai.com and not for an OpenAI-compatible gateway, which exposes
 // GPT-6 model IDs over Chat Completions and translates upstream itself.
 func buildParamsForBase(req *chat.Request, defaultModel string, officialAPI bool) (openai.ChatCompletionNewParams, error) {
+	return buildChatParams(req, defaultModel, chatRoute{officialAPI: officialAPI})
+}
+
+// buildChatParams builds Chat Completions parameters for route.
+func buildChatParams(req *chat.Request, defaultModel string, route chatRoute) (openai.ChatCompletionNewParams, error) {
+	officialAPI := route.officialAPI
 	model := req.Model
 	if model == "" {
 		model = defaultModel
@@ -210,6 +231,11 @@ func buildParamsForBase(req *chat.Request, defaultModel string, officialAPI bool
 	}
 
 	openAIOptions := req.Options.OpenAI
+	if route.ark && openAIOptions.HasKey("prompt_cache_options") {
+		// Ark has no prompt_cache_options; its context cache is a separate API
+		// that uniai does not support.
+		return openai.ChatCompletionNewParams{}, fmt.Errorf("ark provider does not support prompt_cache_options")
+	}
 	if openAIOptions.HasKey("prompt_cache_options") && modelcompat.OpenAIRejectsPromptCacheOptions(model) {
 		return openai.ChatCompletionNewParams{}, fmt.Errorf("openai model %q does not support prompt_cache_options; use prompt_cache_retention", model)
 	}
@@ -227,27 +253,34 @@ func buildParamsForBase(req *chat.Request, defaultModel string, officialAPI bool
 	if officialAPI && len(params.Tools) > 0 && modelcompat.IsGPT6(model) && params.ReasoningEffort != "none" {
 		return openai.ChatCompletionNewParams{}, fmt.Errorf("openai model %q requires the Responses API for tool calling with reasoning; use provider openai_resp or reasoning effort none", model)
 	}
-	applyModelParameterOverlay(&params, openAIOptions.HasKey("prompt_cache_options"))
+	if route.ark && modelcompat.ArkSeedUsesThinkingMode(model) && len(params.Stop.OfStringArray) > 0 && params.ReasoningEffort != "none" {
+		// Ark accepts stop on these models only with thinking disabled. Thinking
+		// is on unless reasoning effort is none, which becomes
+		// thinking.type=disabled below.
+		return openai.ChatCompletionNewParams{}, fmt.Errorf("ark model %q supports stop only with thinking disabled; set reasoning effort none", model)
+	}
+	applyModelParameterOverlay(&params, openAIOptions.HasKey("prompt_cache_options"), route)
 
 	return params, nil
 }
 
-func applyModelParameterOverlay(params *openai.ChatCompletionNewParams, hasPromptCacheOptions bool) {
+func applyModelParameterOverlay(params *openai.ChatCompletionNewParams, hasPromptCacheOptions bool, route chatRoute) {
 	if params == nil {
 		return
 	}
 	model := string(params.Model)
-	if (modelcompat.DeepSeekUsesThinkingMode(model) || modelcompat.ArkSeedUsesThinkingMode(model)) && params.ReasoningEffort == "none" {
+	arkSeedThinking := route.ark && modelcompat.ArkSeedUsesThinkingMode(model)
+	if (modelcompat.DeepSeekUsesThinkingMode(model) || arkSeedThinking) && params.ReasoningEffort == "none" {
 		params.SetExtraFields(map[string]any{"thinking": map[string]string{"type": "disabled"}})
 		params.ReasoningEffort = ""
 	}
 	// Runs after public and raw options are merged, so neither can send the
-	// fields these Seed models do not support.
-	if modelcompat.ArkSeedDropsPenalties(model) {
+	// fields these Seed models do not support on Ark.
+	if route.ark && modelcompat.ArkSeedDropsPenalties(model) {
 		params.PresencePenalty = param.Opt[float64]{}
 		params.FrequencyPenalty = param.Opt[float64]{}
 	}
-	if modelcompat.ArkSeedDropsLogprobs(model) {
+	if route.ark && modelcompat.ArkSeedDropsLogprobs(model) {
 		params.Logprobs = param.Opt[bool]{}
 		params.TopLogprobs = param.Opt[int64]{}
 		params.LogitBias = nil

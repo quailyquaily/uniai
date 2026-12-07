@@ -224,3 +224,30 @@ func TestOpenAIProviderResolvesDotSegmentBase(t *testing.T) {
 		})
 	}
 }
+
+// Options Ark cannot honour are refused before any request is sent.
+func TestClientChatArkRefusesUnsupportedOptionsLocally(t *testing.T) {
+	for _, tt := range []struct {
+		name, wantErr string
+		opts          []chat.Option
+	}{
+		{"explicit prompt cache", "prompt_cache_options", []chat.Option{chat.WithOpenAIOptions(map[string]any{"prompt_cache_options": map[string]any{"mode": "explicit", "ttl": "30m"}})}},
+		{"stop while thinking", "stop only with thinking disabled", []chat.Option{chat.WithStop("END")}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := 0
+			useArkTestTransport(t, func(r *http.Request) (*http.Response, error) {
+				calls++
+				return nil, errors.New("unexpected request")
+			})
+			client := New(Config{Provider: "ark", OpenAIAPIKey: "ark-key", OpenAIModel: "seed-2-0-lite-260428"})
+			_, err := client.Chat(context.Background(), append([]chat.Option{chat.WithMessages(chat.User("hi"))}, tt.opts...)...)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("expected %q error, got %v", tt.wantErr, err)
+			}
+			if calls != 0 {
+				t.Fatalf("%d requests sent, want 0", calls)
+			}
+		})
+	}
+}

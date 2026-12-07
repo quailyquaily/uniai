@@ -234,6 +234,7 @@ func (c *Client) chatOnce(ctx context.Context, providerName string, req *chat.Re
 			DefaultModel: c.cfg.OpenAIModel,
 			Headers:      c.cfg.ChatHeaders,
 			Debug:        c.cfg.Debug,
+			Ark:          providerName == "ark",
 		})
 		if err != nil {
 			return nil, err

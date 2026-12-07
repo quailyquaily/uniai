@@ -460,7 +460,19 @@ unchanged as `reasoning_effort` without local validation. BytePlus documents
 them per model (for Seed 2.0, `none` maps to `minimal`, which turns reasoning
 off). Unlisted models, non-thinking models, and Ark endpoint IDs (`ep-...`) get
 no `thinking` field, so `none` is sent as `reasoning_effort: "none"` and the API
-decides.
+decides. The Seed rules in this section (the thinking toggle, `stop`, and the
+dropped sampling fields) apply only on the `ark` provider. The `openai` provider
+with a custom `OpenAIAPIBase` (a gateway serving the same model IDs) sends these
+fields as the caller set them.
+
+`stop`: Volcengine's
+[Chat API reference](https://docs.volcengine.com/docs/82379/1494384) (checked
+2026-12-08) says deep-thinking models other than the DeepSeek-V4, Kimi, and GLM
+series accept `stop` only when thinking is disabled. For a listed thinking
+model, `WithStop` or `WithStopWords` is therefore refused locally unless the
+effective reasoning effort (raw options override public ones) is `none`, which
+sends `thinking: {"type": "disabled"}`. Non-thinking models, unlisted models,
+and endpoint IDs send `stop` unchanged.
 
 Reasoning replay: `reasoning_content` is returned in
 `Result.Messages[i].ReasoningContent` (and streamed as reasoning deltas). When a
@@ -481,16 +493,24 @@ the assistant turn. The `chat/openai` adapter's `CreateChatCompletion` and
 them on the next turn. A plain `json.Marshal` of the SDK response struct does
 not write extra fields. Ark's guides say that in multi-turn tool calls the encrypted content must be passed
 back unchanged: it takes priority over `reasoning_content`, and omitting it
-degrades inference quality. Whether Ark streams `encrypted_content` in
-`delta` chunks is not documented.
+degrades inference quality. When streaming, BytePlus describes the order as:
+the reasoning summary (`delta.reasoning_content`) ends, then a standalone chunk
+carries `choices[].delta.encrypted_content` (its content and summary may be
+empty), then the answer content follows. The stream parser does not depend on
+that order.
 `prompt_tokens_details.cached_tokens` is reported as
 `Usage.Cache.CachedInputTokens`.
 
-Output tokens use `max_tokens`. Whether Ark prefers `max_completion_tokens` has
-not been checked, so Ark is not on the `max_completion_tokens` list.
+Output tokens use `max_tokens`. On Seed models, Volcengine's Chat API reference
+(checked 2026-12-08) says `max_tokens` caps only the answer, not the chain of
+thought, while `max_completion_tokens` caps answer plus reasoning; the two
+cannot be sent together. So `WithMaxTokens(100)` on `seed-2-0-lite-260428`
+sends `max_tokens: 100`, and total generation (with reasoning) can exceed 100
+tokens. `uniai` has no option that sends `max_completion_tokens` to Ark, so
+reasoning length is not capped.
 
-Unsupported sampling fields are removed from the final request after public
-and raw options are merged, so neither route can send them. Volcengine's
+Unsupported sampling fields are removed from the final `ark` request after
+public and raw options are merged, so neither kind of option can send them. Volcengine's
 [Chat API reference](https://docs.volcengine.com/docs/82379/1494384) (checked
 2026-12-08) says:
 
@@ -528,7 +548,8 @@ Not supported yet:
   as the DeepSeek or Kimi overlays) match or suit Ark's IDs has not been checked.
 - The Ark Responses API.
 - Explicit (session or prefix) context caching. Implicit cache hits are still
-  reported in usage.
+  reported in usage. Raw `prompt_cache_options` (in any mode) is refused
+  locally on `ark`, and no request is sent.
 - Ark image, embedding, and video endpoints.
 
 Passing local tests does not show that the upstream API accepts these

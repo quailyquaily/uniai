@@ -18,7 +18,7 @@ import (
 // parameters the way the ark provider does.
 func buildArkParams(t *testing.T, req *chat.Request) string {
 	t.Helper()
-	params, err := buildParamsForBase(req, "", false)
+	params, err := buildChatParams(req, "", chatRoute{ark: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func TestArkRejectsExplicitCacheControl(t *testing.T) {
 		Model:    "doubao-seed-2-1-pro-260915",
 		Messages: []chat.Message{chat.UserParts(chat.WithPartCacheControl(chat.TextPart("hello"), chat.CacheTTL5m()))},
 	}
-	if _, err := buildParamsForBase(req, "", false); err == nil || !strings.Contains(err.Error(), "explicit cache control") {
+	if _, err := buildChatParams(req, "", chatRoute{ark: true}); err == nil || !strings.Contains(err.Error(), "explicit cache control") {
 		t.Fatalf("expected explicit cache control error, got %v", err)
 	}
 }
@@ -220,11 +220,11 @@ func assertArkEncryptedReplay(t *testing.T, result *chat.Result) {
 
 	messages := append([]chat.Message{chat.User("Weather in Beijing?")}, chat.AssistantReplayMessages(result)...)
 	messages = append(messages, chat.ToolResult("call_ark_1", `{"temp_c":3}`))
-	params, err := buildParamsForBase(&chat.Request{
+	params, err := buildChatParams(&chat.Request{
 		Model:    "seed-2-0-lite-260428",
 		Messages: messages,
 		Tools:    []chat.Tool{chat.FunctionTool("get_weather", "", nil)},
-	}, "", false)
+	}, "", chatRoute{ark: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +308,7 @@ func TestArkStreamToolCallTurnRoundTripsEncryptedContent(t *testing.T) {
 	}))
 	defer server.Close()
 
-	p, err := New(Config{APIKey: "ark-key", BaseURL: server.URL + "/api/v3"})
+	p, err := New(Config{APIKey: "ark-key", BaseURL: server.URL + "/api/v3", Ark: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,6 +395,97 @@ func TestArkSeedDropsUnsupportedSamplingFields(t *testing.T) {
 					t.Errorf("caller options modified: %#v", req.Options)
 				}
 			})
+		}
+	}
+}
+
+// The Seed rules belong to the Ark route. An OpenAI-compatible gateway that
+// serves the same model ID gets the fields as the caller set them.
+func TestArkSeedRulesOnlyOnArkRoute(t *testing.T) {
+	none := chat.ReasoningEffortNone
+	frequency := 0.5
+	req := &chat.Request{
+		Model:    "seed-2-0-lite-260428",
+		Messages: []chat.Message{chat.User("hello")},
+		Options: chat.Options{
+			ReasoningEffort:  &none,
+			FrequencyPenalty: &frequency,
+			Stop:             []string{"END"},
+			OpenAI:           structs.JSONMap{"logprobs": true, "prompt_cache_options": map[string]any{"mode": "explicit", "ttl": "30m"}},
+		},
+	}
+	for _, officialAPI := range []bool{false, true} {
+		params, err := buildChatParams(req, "", chatRoute{officialAPI: officialAPI})
+		if err != nil {
+			t.Fatalf("officialAPI=%v: %v", officialAPI, err)
+		}
+		data, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, field := range []string{`"reasoning_effort":"none"`, `"frequency_penalty":0.5`, `"logprobs":true`, `"stop":["END"]`} {
+			if !strings.Contains(string(data), field) {
+				t.Errorf("officialAPI=%v: missing %s: %s", officialAPI, field, data)
+			}
+		}
+		if strings.Contains(string(data), `"thinking"`) {
+			t.Errorf("officialAPI=%v: unexpected thinking field: %s", officialAPI, data)
+		}
+	}
+}
+
+// Ark accepts stop on deep-thinking models only with thinking disabled.
+func TestArkSeedStopRequiresThinkingDisabled(t *testing.T) {
+	none, high := chat.ReasoningEffortNone, chat.ReasoningEffortHigh
+	for _, tt := range []struct {
+		name, model string
+		effort      *chat.ReasoningEffort
+		rawEffort   string
+		wantErr     bool
+	}{
+		{"default thinking", "seed-2-0-lite-260428", nil, "", true},
+		{"high effort", "doubao-seed-2-1-pro-260915", &high, "", true},
+		{"raw high effort", "seed-2-0-lite-260428", nil, "high", true},
+		{"thinking disabled", "seed-2-0-lite-260428", &none, "", false},
+		{"raw thinking disabled", "seed-2-0-lite-260428", nil, "none", false},
+		// Raw options override public ones, so raw high re-enables thinking.
+		{"raw high over public none", "seed-2-0-lite-260428", &none, "high", true},
+		{"non-thinking model", "doubao-seed-character-251128", nil, "", false},
+		{"endpoint id", "ep-20261207123456-abcde", nil, "", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := &chat.Request{Model: tt.model, Messages: []chat.Message{chat.User("hello")}, Options: chat.Options{ReasoningEffort: tt.effort, Stop: []string{"END"}}}
+			if tt.rawEffort != "" {
+				req.Options.OpenAI = structs.JSONMap{"reasoning_effort": tt.rawEffort}
+			}
+			params, err := buildChatParams(req, "", chatRoute{ark: true})
+			if tt.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "stop only with thinking disabled") {
+					t.Fatalf("expected stop/thinking error, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, _ := json.Marshal(params)
+			if !strings.Contains(string(data), `"stop":["END"]`) {
+				t.Fatalf("stop not sent: %s", data)
+			}
+		})
+	}
+}
+
+// Ark has no prompt_cache_options, in any mode.
+func TestArkRejectsPromptCacheOptions(t *testing.T) {
+	for _, mode := range []string{"explicit", "implicit"} {
+		req := &chat.Request{
+			Model:    "seed-2-0-lite-260428",
+			Messages: []chat.Message{chat.User("hello")},
+			Options:  chat.Options{OpenAI: structs.JSONMap{"prompt_cache_options": map[string]any{"mode": mode, "ttl": "30m"}}},
+		}
+		if _, err := buildChatParams(req, "", chatRoute{ark: true}); err == nil || !strings.Contains(err.Error(), "prompt_cache_options") {
+			t.Fatalf("%s: expected prompt_cache_options error, got %v", mode, err)
 		}
 	}
 }
