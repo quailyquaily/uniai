@@ -119,6 +119,45 @@ func ArkSeedUsesThinkingMode(model string) bool {
 	return arkSeedThinkingModels[Normalize(model)]
 }
 
+// arkSeedNoPenaltyModels lists the Ark / ModelArk IDs of the Doubao-Seed-2.0
+// and later series. Volcengine's Chat API reference says of both
+// frequency_penalty and presence_penalty: "Doubao-Seed-2.0 及后续系列 ... 都不支持该参数"
+// (https://docs.volcengine.com/docs/82379/1494384, checked 2026-12-08). The
+// rule names the series, so the set holds only IDs that belong to it by their
+// model list entry: doubao-seed-evolving and the character and translation
+// models are not named and are left out. The BytePlus regional IDs are the
+// same series; BytePlus's own Chat API page could not be read to confirm.
+var arkSeedNoPenaltyModels = map[string]bool{
+	"doubao-seed-2-1-pro-260915":   true,
+	"doubao-seed-2-1-lite-260915":  true,
+	"doubao-seed-2-1-turbo-260628": true,
+	"doubao-seed-2-1-pro-260628":   true,
+	"doubao-seed-2-0-pro-260215":   true,
+	"doubao-seed-2-0-lite-260428":  true,
+	"doubao-seed-2-0-mini-260428":  true,
+	"dola-seed-2-1-turbo-260628":   true,
+	"seed-2-0-pro-260328":          true,
+	"seed-2-0-lite-260428":         true,
+	"seed-2-0-mini-260428":         true,
+	"seed-2-0-code-preview-260328": true,
+}
+
+// ArkSeedDropsPenalties reports whether model rejects frequency_penalty and
+// presence_penalty on Ark Chat Completions.
+func ArkSeedDropsPenalties(model string) bool {
+	return arkSeedNoPenaltyModels[Normalize(model)]
+}
+
+// ArkSeedDropsLogprobs reports whether model rejects logprobs, top_logprobs,
+// and logit_bias on Ark Chat Completions. Volcengine's Chat API reference says
+// deep-thinking models (capability tag 深度思考 on the model list) do not
+// support them (https://docs.volcengine.com/docs/82379/1494384, checked
+// 2026-12-08). That is the set behind ArkSeedUsesThinkingMode, and the rule
+// holds whether thinking is enabled or disabled for the request.
+func ArkSeedDropsLogprobs(model string) bool {
+	return arkSeedThinkingModels[Normalize(model)]
+}
+
 func AnthropicDropsSamplingParameters(model string) bool {
 	model = Normalize(model)
 	return strings.Contains(model, "fable-5") ||

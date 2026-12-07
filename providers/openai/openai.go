@@ -241,6 +241,17 @@ func applyModelParameterOverlay(params *openai.ChatCompletionNewParams, hasPromp
 		params.SetExtraFields(map[string]any{"thinking": map[string]string{"type": "disabled"}})
 		params.ReasoningEffort = ""
 	}
+	// Runs after public and raw options are merged, so neither can send the
+	// fields these Seed models do not support.
+	if modelcompat.ArkSeedDropsPenalties(model) {
+		params.PresencePenalty = param.Opt[float64]{}
+		params.FrequencyPenalty = param.Opt[float64]{}
+	}
+	if modelcompat.ArkSeedDropsLogprobs(model) {
+		params.Logprobs = param.Opt[bool]{}
+		params.TopLogprobs = param.Opt[int64]{}
+		params.LogitBias = nil
+	}
 	if modelcompat.KimiUsesFixedSampling(model) {
 		params.Temperature = param.Opt[float64]{}
 		params.TopP = param.Opt[float64]{}

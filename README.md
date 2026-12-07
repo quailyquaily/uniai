@@ -487,6 +487,25 @@ degrades inference quality. Whether Ark streams `encrypted_content` in
 Output tokens use `max_tokens`. Whether Ark prefers `max_completion_tokens` has
 not been checked, so Ark is not on the `max_completion_tokens` list.
 
+Unsupported sampling fields are removed from the final request after public
+and raw options are merged, so neither route can send them. Volcengine's
+[Chat API reference](https://docs.volcengine.com/docs/82379/1494384) (checked
+2026-12-08) says:
+
+- `frequency_penalty` and `presence_penalty` are not supported by the
+  Doubao-Seed-2.0 and later series. They are dropped for the Seed 2.0 / 2.1
+  IDs in the table above and the BytePlus regional IDs, not for
+  `doubao-seed-evolving` or the character and translation models.
+- `logprobs`, `top_logprobs`, and `logit_bias` are not supported by
+  deep-thinking models. They are dropped for every model with deep thinking
+  above, whether or not thinking is disabled for the request.
+
+The page does not say whether Ark rejects or ignores these fields; dropping
+them follows the library's handling of other fixed-sampling models. BytePlus's
+own Chat API page could not be read, so the regional IDs follow the Volcengine
+series rule. `doubao-seed-2-0-pro-260215` also fixes `temperature` (1.0) and
+`top_p` (0.95) and ignores sent values; they are still forwarded.
+
 `ListModels("ark")` calls `GET {base}/models` with the same Bearer key
 ([Volcengine](https://docs.volcengine.com/docs/ark/models-api),
 [BytePlus](https://docs.byteplus.com/en/docs/modelark/models-api), checked

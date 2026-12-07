@@ -336,3 +336,65 @@ func TestArkStreamToolCallTurnRoundTripsEncryptedContent(t *testing.T) {
 	}
 	assertArkEncryptedReplay(t, result)
 }
+
+// Seed 2.0+ models do not support frequency_penalty or presence_penalty, and
+// deep-thinking models do not support logprobs, top_logprobs, or logit_bias.
+// Public and raw options are merged first, then the fields are removed from
+// the final body; other models keep them, and the caller's options are not
+// modified.
+func TestArkSeedDropsUnsupportedSamplingFields(t *testing.T) {
+	penalties := []string{`"frequency_penalty"`, `"presence_penalty"`}
+	logprobs := []string{`"logprobs"`, `"top_logprobs"`, `"logit_bias"`}
+	for _, tt := range []struct {
+		model                     string
+		dropPenalties, dropLogits bool
+	}{
+		{"seed-2-0-lite-260428", true, true},
+		{"seed-2-0-code-preview-260328", true, true},
+		{"dola-seed-2-1-turbo-260628", true, true},
+		{"doubao-seed-2-1-pro-260915", true, true},
+		{"Doubao-Seed-2.0-Lite-260428", true, true},
+		// Deep thinking, but not named in the Seed 2.0+ penalty rule.
+		{"doubao-seed-character-260628", false, true},
+		{"doubao-seed-evolving", false, true},
+		// Neither rule applies.
+		{"doubao-seed-character-251128", false, false},
+		{"ep-20261207123456-abcde", false, false},
+	} {
+		for _, effort := range []chat.ReasoningEffort{"", chat.ReasoningEffortNone} {
+			t.Run(tt.model+"/"+string(effort), func(t *testing.T) {
+				frequency, presence := 0.5, 0.25
+				req := &chat.Request{
+					Model:    tt.model,
+					Messages: []chat.Message{chat.User("hello")},
+					Options: chat.Options{
+						FrequencyPenalty: &frequency,
+						PresencePenalty:  &presence,
+						OpenAI: structs.JSONMap{
+							"logprobs":     true,
+							"top_logprobs": 3,
+							"logit_bias":   map[string]any{"50256": -100},
+						},
+					},
+				}
+				if effort != "" {
+					req.Options.ReasoningEffort = &effort
+				}
+				data := buildArkParams(t, req)
+				for _, field := range penalties {
+					if strings.Contains(data, field) == tt.dropPenalties {
+						t.Errorf("%s present=%v, want drop=%v: %s", field, !tt.dropPenalties, tt.dropPenalties, data)
+					}
+				}
+				for _, field := range logprobs {
+					if strings.Contains(data, field) == tt.dropLogits {
+						t.Errorf("%s present=%v, want drop=%v: %s", field, !tt.dropLogits, tt.dropLogits, data)
+					}
+				}
+				if *req.Options.FrequencyPenalty != 0.5 || *req.Options.PresencePenalty != 0.25 || req.Options.OpenAI["logprobs"] != true || req.Options.OpenAI["logit_bias"] == nil {
+					t.Errorf("caller options modified: %#v", req.Options)
+				}
+			})
+		}
+	}
+}
