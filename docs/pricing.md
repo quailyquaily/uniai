@@ -207,10 +207,11 @@ Prices are USD per million tokens. Limits of the local estimate:
   the `ark` provider, `Client.Chat` therefore makes no estimate
   (`Usage.Cost` stays nil, on the result and on the stream's done event) when
   raw `service_tier` is set to anything other than `default` or `auto`, or
-  when a non-streaming or final result reports such a `service_tier`. A
-  streamed request without a raw `service_tier` can still be estimated on its
-  done event before the returned tier is known. Compute tier costs from
-  `Usage` yourself. `PricingCatalog.EstimateChatCost` does not see the tier
+  when the response reports such a `service_tier`: the blocking response, or
+  any received stream frame (read before the done event's estimate). Each
+  internal request of tool emulation is checked the same way, so an emulated
+  call on a non-standard tier also has no `Usage.Cost`. Compute tier costs
+  from `Usage` yourself. `PricingCatalog.EstimateChatCost` does not see the tier
   and always applies the standard rule.
 
 Still unpriced:

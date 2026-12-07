@@ -109,6 +109,9 @@ func (c *Client) Chat(ctx context.Context, opts ...chat.Option) (*chat.Result, e
 		}
 	}
 	if len(req.Tools) > 0 && mode == chat.ToolsEmulationForce {
+		if err := c.validateEmulatedCacheControl(providerName, req); err != nil {
+			return nil, err
+		}
 		resp, err := c.chatWithToolEmulation(ctx, providerName, req, nil, userOnStream)
 		c.annotateChatResultCost(providerName, req, resp)
 		chat.EnsureResultParts(resp)
@@ -139,12 +142,30 @@ func (c *Client) Chat(ctx context.Context, opts ...chat.Option) (*chat.Result, e
 	return resp, err
 }
 
+// validateEmulatedCacheControl refuses explicit cache controls that forced
+// tool emulation would otherwise drop. Emulation never sends tool
+// definitions, so a cache mark on a tool cannot be honoured on any provider.
+// OpenAI-compatible providers also check the original message parts here,
+// before emulation rewrites the request.
+func (c *Client) validateEmulatedCacheControl(providerName string, req *chat.Request) error {
+	for _, tool := range req.Tools {
+		if tool.CacheControl != nil {
+			return fmt.Errorf("%s provider does not support explicit cache control on tools with forced tool emulation", providerName)
+		}
+	}
+	switch providerName {
+	case "openai", "deepseek", "xai", "groq", "meta", "ark":
+		return openai.ValidateCacheControl(req, c.cfg.OpenAIModel)
+	}
+	return nil
+}
+
 func (c *Client) annotateChatResultCost(providerName string, req *chat.Request, resp *chat.Result) {
-	if resp == nil || resp.Usage.Cost != nil || c.cfg.Pricing == nil || arkServiceTierUnpriced(providerName, req, resp) {
+	if resp == nil || resp.Usage.Cost != nil || c.cfg.Pricing == nil {
 		return
 	}
 	model := c.resolveChatCostModel(providerName, req, resp)
-	if cost, ok := c.estimateChatUsageCost(providerName, req, model, resp.Usage); ok {
+	if cost, ok := c.estimateChatUsageCost(providerName, req, model, resp.Usage, resp.Raw); ok {
 		resp.Usage.Cost = cost
 	}
 }
@@ -155,9 +176,9 @@ func (c *Client) wrapChatStreamCost(providerName string, req *chat.Request, onSt
 	}
 	model := c.resolveChatRequestedModel(providerName, req)
 	return func(ev chat.StreamEvent) error {
-		if ev.Done && ev.Usage != nil && ev.Usage.Cost == nil && c.cfg.Pricing != nil && !arkServiceTierUnpriced(providerName, req, nil) {
+		if ev.Done && ev.Usage != nil && ev.Usage.Cost == nil && c.cfg.Pricing != nil {
 			usage := *ev.Usage
-			if cost, ok := c.estimateChatUsageCost(providerName, req, model, usage); ok {
+			if cost, ok := c.estimateChatUsageCost(providerName, req, model, usage, ev.Raw); ok {
 				usage.Cost = cost
 				ev.Usage = &usage
 			}
@@ -166,12 +187,18 @@ func (c *Client) wrapChatStreamCost(providerName string, req *chat.Request, onSt
 	}
 }
 
-func (c *Client) estimateChatUsageCost(providerName string, req *chat.Request, model string, usage chat.Usage) (*chat.UsageCost, bool) {
+// estimateChatUsageCost prices usage from one provider response. raw is that
+// response (Result.Raw or StreamEvent.Raw); it and req decide whether the
+// request ran on a tier the catalog prices.
+func (c *Client) estimateChatUsageCost(providerName string, req *chat.Request, model string, usage chat.Usage, raw any) (*chat.UsageCost, bool) {
 	if c.cfg.Pricing == nil {
 		return nil, false
 	}
 	if usage.Cost != nil {
 		return usage.Cost, true
+	}
+	if arkServiceTierUnpriced(providerName, req, raw) {
+		return nil, false
 	}
 	if model == "" {
 		model = c.resolveChatRequestedModel(providerName, req)

@@ -244,6 +244,10 @@ func TestClientChatArkRefusesUnsupportedOptionsLocally(t *testing.T) {
 		{"explicit prompt cache", "prompt_cache_options", []chat.Option{chat.WithOpenAIOptions(map[string]any{"prompt_cache_options": map[string]any{"mode": "explicit", "ttl": "30m"}})}},
 		{"stop while thinking", "stop only with thinking disabled", []chat.Option{chat.WithStop("END")}},
 		{"stop with raw low over public minimal", "stop only with thinking disabled", []chat.Option{chat.WithStop("END"), chat.WithReasoningEffort(chat.ReasoningEffortMinimal), chat.WithOpenAIOptions(map[string]any{"reasoning_effort": "low"})}},
+		{"cached tool with forced emulation", "cache control on tools", []chat.Option{
+			chat.WithTools([]chat.Tool{chat.WithToolCacheControl(chat.FunctionTool("get_weather", "", []byte(`{"type":"object"}`)), chat.CacheTTL5m())}),
+			chat.WithToolsEmulationMode(chat.ToolsEmulationForce),
+		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			calls := 0

@@ -2,6 +2,7 @@ package uniai
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -168,6 +169,7 @@ func TestClientChatArkSkipsEstimateOffStandardTier(t *testing.T) {
 		{"returned fast", "", "fast", false, false},
 		{"streamed standard", "", "default", true, true},
 		{"streamed fast", "fast", "fast", true, false},
+		{"streamed returned fast", "", "fast", true, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -217,6 +219,53 @@ func TestClientChatArkSkipsEstimateOffStandardTier(t *testing.T) {
 				if got := doneUsage.Cost != nil; got != tt.wantCost {
 					t.Fatalf("stream cost present = %v, want %v", got, tt.wantCost)
 				}
+			}
+		})
+	}
+}
+
+// Forced tool emulation prices each internal request, so each one is checked
+// for the service tier: on fast, the emulated tool call has no estimate.
+func TestClientChatArkEmulationSkipsEstimateOffStandardTier(t *testing.T) {
+	for _, tt := range []struct {
+		name, requestTier, responseTier string
+		wantCost                        bool
+	}{
+		{"standard", "", "default", true},
+		{"requested fast", "fast", "fast", false},
+		{"returned fast", "", "fast", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				decision, _ := json.Marshal("JSON_BEGIN\n{\"tools\":[{\"tool\":\"get_weather\",\"arguments\":{}}]}\nJSON_END")
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprintf(w, `{"id":"x","object":"chat.completion","created":0,"model":"seed-2-0-lite-260428","service_tier":%q,
+					"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":%s}}],
+					"usage":{"prompt_tokens":1000,"completion_tokens":100,"total_tokens":1100}}`, tt.responseTier, decision)
+			}))
+			defer server.Close()
+
+			client := New(Config{Provider: "ark", OpenAIAPIKey: "k", OpenAIAPIBase: server.URL + "/api/v3", OpenAIModel: "seed-2-0-lite-260428", Pricing: DefaultPricingCatalog()})
+			opts := []chat.Option{
+				chat.WithMessages(chat.User("weather?")),
+				chat.WithTools([]chat.Tool{chat.FunctionTool("get_weather", "", []byte(`{"type":"object"}`))}),
+				chat.WithToolsEmulationMode(chat.ToolsEmulationForce),
+			}
+			if tt.requestTier != "" {
+				opts = append(opts, chat.WithOpenAIOptions(map[string]any{"service_tier": tt.requestTier}))
+			}
+			resp, err := client.Chat(context.Background(), opts...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(resp.ToolCalls) != 1 {
+				t.Fatalf("tool calls: %#v", resp.ToolCalls)
+			}
+			if got := resp.Usage.Cost != nil; got != tt.wantCost {
+				t.Fatalf("cost present = %v, want %v (%#v)", got, tt.wantCost, resp.Usage.Cost)
+			}
+			if tt.wantCost {
+				assertNearlyEqual(t, resp.Usage.Cost.Total, 0.00045)
 			}
 		})
 	}

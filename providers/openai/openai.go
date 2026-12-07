@@ -207,14 +207,8 @@ func buildChatParams(req *chat.Request, defaultModel string, route chatRoute) (o
 	if req.Options.ReasoningBudget != nil {
 		return openai.ChatCompletionNewParams{}, fmt.Errorf("openai provider does not support reasoning budget tokens; use reasoning effort")
 	}
-	var cacheControlErr error
-	if modelcompat.OpenAIUsesPromptCacheOptions(model) {
-		cacheControlErr = chat.ValidatePromptCacheControl(req, "openai")
-	} else {
-		cacheControlErr = chat.ValidateNoScopedCacheControl(req, "openai")
-	}
-	if cacheControlErr != nil {
-		return openai.ChatCompletionNewParams{}, cacheControlErr
+	if err := validateCacheControl(req, model); err != nil {
+		return openai.ChatCompletionNewParams{}, err
 	}
 
 	messages, err := oaicompat.ToMessages(req.Messages, model)
@@ -307,6 +301,26 @@ func buildChatParams(req *chat.Request, defaultModel string, route chatRoute) (o
 	applyModelParameterOverlay(&params, openAIOptions.HasKey("prompt_cache_options"), route)
 
 	return params, nil
+}
+
+// ValidateCacheControl reports whether req's explicit cache controls (on
+// message parts and tools) are supported for its model, defaultModel when
+// req.Model is empty. Chat applies the same check; callers that rewrite a
+// request before sending it, such as tool emulation, use it to refuse the
+// original settings instead of dropping them.
+func ValidateCacheControl(req *chat.Request, defaultModel string) error {
+	model := req.Model
+	if model == "" {
+		model = defaultModel
+	}
+	return validateCacheControl(req, model)
+}
+
+func validateCacheControl(req *chat.Request, model string) error {
+	if modelcompat.OpenAIUsesPromptCacheOptions(model) {
+		return chat.ValidatePromptCacheControl(req, "openai")
+	}
+	return chat.ValidateNoScopedCacheControl(req, "openai")
 }
 
 func applyModelParameterOverlay(params *openai.ChatCompletionNewParams, hasPromptCacheOptions bool, route chatRoute) {
