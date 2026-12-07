@@ -912,7 +912,11 @@ resp, err := client.Speech(ctx,
 
 - Requests go to the TTS 3.0 HTTP streaming API:
   `POST {DoubaoSpeechAPIBase}/api/v3/text-to-speech/{voice_id}/streaming` with
-  `X-Api-Key` and a random `X-Request-Id`. The response is a stream of JSON
+  `X-Api-Key` and a random `X-Request-Id`. An empty or blank
+  `DoubaoSpeechAPIKey` fails before any request. The base may have a path
+  prefix but no query or fragment. Redirects are followed only when they keep
+  the base's scheme and host (including port) and carry no URL credentials, so
+  the key and text are never resent to another origin. The response is a stream of JSON
   lines (`ready`, `audio`, `alignment`, `final`); the base64 audio chunks are
   decoded and streamed through `resp.Audio` in order.
 - Mapping: `Voice` is the voice ID in the path and is required (the API supports
@@ -934,13 +938,23 @@ resp, err := client.Speech(ctx,
   exclusive with `text`), `model_id`, `output_format.format`,
   `voice_settings.speed`, and `voice_settings.instructions`. The caller's map is
   never modified.
-- For the official host only, `uniai` checks the documented limits before
-  sending: input up to 10,000 characters (counted as code points), speed and
-  volume 0.5 to 2.0, pitch -12 to 12. Other hosts get the values as is.
+- For the official host only (`https://voice.cn-beijing.volces.com`, also
+  with an explicit `:443`, any letter case, or a trailing dot), `uniai` checks
+  the documented limits on the merged body before sending: input up to 10,000
+  characters (counted as code points), speed and volume 0.5 to 2.0, pitch an
+  integer from -12 to 12, `silence_duration` 0 to 30000 ms,
+  `output_format.sample_rate` one of 8000, 16000, 22050, 24000, 32000, 44100,
+  48000 for mp3 and pcm and only 48000 for ogg_opus, and
+  `output_format.bit_rate` 64000 or 160000 for mp3 and ogg_opus, absent for
+  pcm, and only 64000 for mp3 at 8000 Hz. Other hosts get the values as is.
 - Errors are `*uniai.DoubaoSpeechError` with the HTTP status, `type`, `code`,
   `message`, `param`, and `request_id`. HTTP errors and an `error` event before
   the first audio are returned from `Speech`; a later `error` event, or a
-  stream that ends without `final`, ends `resp.Audio` with that error.
+  stream that ends without `final`, ends `resp.Audio` with that error. The
+  stream ends normally only on a `final` event with `is_final: true` and the
+  reason `TTS_STREAM_FINAL_REASON_CLOSED` (a missing reason is accepted); any
+  other `final` event is an error. A stream that ends normally before any audio
+  is also an error from `Speech`, never an empty clip.
 - The TTS 3.0 events report no usage and no transcript, so `resp.Usage()` stays
   nil and `resp.Transcript()` is empty. `resp.InputCharacters` is always set.
   Doubao Speech is unpriced in the catalog; see
