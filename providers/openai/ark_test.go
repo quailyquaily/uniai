@@ -436,7 +436,7 @@ func TestArkSeedRulesOnlyOnArkRoute(t *testing.T) {
 
 // Ark accepts stop on deep-thinking models only with thinking disabled.
 func TestArkSeedStopRequiresThinkingDisabled(t *testing.T) {
-	none, high := chat.ReasoningEffortNone, chat.ReasoningEffortHigh
+	none, high, minimal := chat.ReasoningEffortNone, chat.ReasoningEffortHigh, chat.ReasoningEffortMinimal
 	for _, tt := range []struct {
 		name, model string
 		effort      *chat.ReasoningEffort
@@ -450,6 +450,12 @@ func TestArkSeedStopRequiresThinkingDisabled(t *testing.T) {
 		{"raw thinking disabled", "seed-2-0-lite-260428", nil, "none", false},
 		// Raw options override public ones, so raw high re-enables thinking.
 		{"raw high over public none", "seed-2-0-lite-260428", &none, "high", true},
+		// Ark turns thinking off for minimal on these models.
+		{"minimal effort", "seed-2-0-lite-260428", &minimal, "", false},
+		{"minimal effort on seed 2.1", "doubao-seed-2-1-pro-260915", &minimal, "", false},
+		{"raw minimal effort", "seed-2-0-lite-260428", nil, "minimal", false},
+		{"raw minimal over public high", "seed-2-0-lite-260428", &high, "minimal", false},
+		{"raw low over public minimal", "seed-2-0-lite-260428", &minimal, "low", true},
 		{"non-thinking model", "doubao-seed-character-251128", nil, "", false},
 		{"endpoint id", "ep-20261207123456-abcde", nil, "", false},
 	} {
@@ -472,6 +478,9 @@ func TestArkSeedStopRequiresThinkingDisabled(t *testing.T) {
 			if !strings.Contains(string(data), `"stop":["END"]`) {
 				t.Fatalf("stop not sent: %s", data)
 			}
+			if effort := string(params.ReasoningEffort); effort == "minimal" && strings.Contains(string(data), `"thinking"`) {
+				t.Fatalf("minimal must be sent as reasoning_effort, not a thinking field: %s", data)
+			}
 		})
 	}
 }
@@ -487,5 +496,45 @@ func TestArkRejectsPromptCacheOptions(t *testing.T) {
 		if _, err := buildChatParams(req, "", chatRoute{ark: true}); err == nil || !strings.Contains(err.Error(), "prompt_cache_options") {
 			t.Fatalf("%s: expected prompt_cache_options error, got %v", mode, err)
 		}
+	}
+}
+
+// WithMaxCompletionTokens keeps OpenAI's answer-plus-reasoning meaning on Ark
+// by sending max_completion_tokens alone. Other routes send the model's usual
+// field, as WithMaxTokens does.
+func TestArkMaxCompletionTokens(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		route         chatRoute
+		model         string
+		opts          []chat.Option
+		want, without string
+	}{
+		{"ark completion tokens", chatRoute{ark: true}, "seed-2-0-lite-260428", []chat.Option{chat.WithMaxCompletionTokens(100)}, "max_completion_tokens", "max_tokens"},
+		{"ark endpoint id", chatRoute{ark: true}, "ep-20261207123456-abcde", []chat.Option{chat.WithMaxCompletionTokens(100)}, "max_completion_tokens", "max_tokens"},
+		{"ark max tokens", chatRoute{ark: true}, "seed-2-0-lite-260428", []chat.Option{chat.WithMaxTokens(100)}, "max_tokens", "max_completion_tokens"},
+		{"ark last option wins", chatRoute{ark: true}, "seed-2-0-lite-260428", []chat.Option{chat.WithMaxCompletionTokens(50), chat.WithMaxTokens(100)}, "max_tokens", "max_completion_tokens"},
+		{"gateway keeps max_tokens", chatRoute{}, "seed-2-0-lite-260428", []chat.Option{chat.WithMaxCompletionTokens(100)}, "max_tokens", "max_completion_tokens"},
+		{"openai gpt", chatRoute{officialAPI: true}, "gpt-4.1", []chat.Option{chat.WithMaxCompletionTokens(100)}, "max_completion_tokens", "max_tokens"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req, err := chat.BuildRequest(append([]chat.Option{chat.WithModel(tt.model), chat.WithMessages(chat.User("hi"))}, tt.opts...)...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			params, err := buildChatParams(req, "", tt.route)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, _ := json.Marshal(params)
+			var body map[string]any
+			_ = json.Unmarshal(data, &body)
+			if body[tt.want] != float64(100) {
+				t.Fatalf("%s = %v: %s", tt.want, body[tt.want], data)
+			}
+			if _, ok := body[tt.without]; ok {
+				t.Fatalf("%s also sent: %s", tt.without, data)
+			}
+		})
 	}
 }

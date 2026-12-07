@@ -479,9 +479,15 @@ fields as the caller set them.
 2026-12-08) says deep-thinking models other than the DeepSeek-V4, Kimi, and GLM
 series accept `stop` only when thinking is disabled. For a listed thinking
 model, `WithStop` or `WithStopWords` is therefore refused locally unless the
-effective reasoning effort (raw options override public ones) is `none`, which
-sends `thinking: {"type": "disabled"}`. Non-thinking models, unlisted models,
-and endpoint IDs send `stop` unchanged.
+effective reasoning effort (raw options override public ones) turns thinking
+off: `none`, which sends `thinking: {"type": "disabled"}`, or `minimal`, which
+is sent as `reasoning_effort: "minimal"`. The
+[deep thinking guide](https://docs.volcengine.com/docs/82379/1449737) (updated
+2026-12-07, checked 2026-12-08) says `minimal` turns thinking off on every
+listed Doubao Seed model and `none` maps to `minimal`. The BytePlus regional
+IDs are assumed to follow the same rule; BytePlus's guide body could not be
+read on 2026-12-08. Non-thinking models, unlisted models, and endpoint IDs
+send `stop` unchanged.
 
 Reasoning replay: `reasoning_content` is returned in
 `Result.Messages[i].ReasoningContent` (and streamed as reasoning deltas). When a
@@ -522,8 +528,13 @@ Output tokens use `max_tokens`. On Seed models, Volcengine's Chat API reference
 thought, while `max_completion_tokens` caps answer plus reasoning; the two
 cannot be sent together. So `WithMaxTokens(100)` on `seed-2-0-lite-260428`
 sends `max_tokens: 100`, and total generation (with reasoning) can exceed 100
-tokens. `uniai` has no option that sends `max_completion_tokens` to Ark, so
-reasoning length is not capped.
+tokens. `WithMaxCompletionTokens(100)` sends `max_completion_tokens: 100`
+alone on `ark`, capping answer plus reasoning (range 1 to 65536 per the
+reference; not validated locally), for any model ID; Ark decides for models
+whose support the docs do not list. The `chat/openai` adapter maps the SDK's
+`MaxCompletionTokens` to `WithMaxCompletionTokens` and `MaxTokens` to
+`WithMaxTokens`. Other providers treat `WithMaxCompletionTokens` as
+`WithMaxTokens`.
 
 Unsupported sampling fields are removed from the final `ark` request after
 public and raw options are merged, so neither kind of option can send them. Volcengine's

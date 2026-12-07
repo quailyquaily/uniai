@@ -235,7 +235,10 @@ func buildChatParams(req *chat.Request, defaultModel string, route chatRoute) (o
 	}
 	if req.Options.MaxTokens != nil {
 		maxTokens := int64(*req.Options.MaxTokens)
-		if useMaxCompletionTokens(model) {
+		if useMaxCompletionTokens(model) || (route.ark && req.Options.MaxTokensIncludeReasoning) {
+			// On Ark, max_tokens caps only the answer on Seed models;
+			// max_completion_tokens caps answer plus reasoning, and the two
+			// cannot be sent together.
 			params.MaxCompletionTokens = openai.Int(maxTokens)
 		} else {
 			params.MaxTokens = openai.Int(maxTokens)
@@ -294,11 +297,12 @@ func buildChatParams(req *chat.Request, defaultModel string, route chatRoute) (o
 	if officialAPI && len(params.Tools) > 0 && modelcompat.IsGPT6(model) && params.ReasoningEffort != "none" {
 		return openai.ChatCompletionNewParams{}, fmt.Errorf("openai model %q requires the Responses API for tool calling with reasoning; use provider openai_resp or reasoning effort none", model)
 	}
-	if route.ark && modelcompat.ArkSeedUsesThinkingMode(model) && len(params.Stop.OfStringArray) > 0 && params.ReasoningEffort != "none" {
-		// Ark accepts stop on these models only with thinking disabled. Thinking
-		// is on unless reasoning effort is none, which becomes
-		// thinking.type=disabled below.
-		return openai.ChatCompletionNewParams{}, fmt.Errorf("ark model %q supports stop only with thinking disabled; set reasoning effort none", model)
+	if route.ark && modelcompat.ArkSeedUsesThinkingMode(model) && len(params.Stop.OfStringArray) > 0 && !modelcompat.ArkSeedThinkingDisabled(string(params.ReasoningEffort)) {
+		// Ark accepts stop on these models only with thinking disabled. The
+		// effective effort (raw options override public ones) decides: none
+		// becomes thinking.type=disabled below, and Ark turns thinking off for
+		// minimal itself.
+		return openai.ChatCompletionNewParams{}, fmt.Errorf("ark model %q supports stop only with thinking disabled; set reasoning effort none or minimal", model)
 	}
 	applyModelParameterOverlay(&params, openAIOptions.HasKey("prompt_cache_options"), route)
 

@@ -119,6 +119,19 @@ func ArkSeedUsesThinkingMode(model string) bool {
 	return arkSeedThinkingModels[Normalize(model)]
 }
 
+// ArkSeedThinkingDisabled reports whether reasoning effort turns thinking off
+// for a model in the ArkSeedUsesThinkingMode set. Volcengine's deep thinking
+// guide (https://docs.volcengine.com/docs/82379/1449737, updated 2026-12-07,
+// checked 2026-12-08) says, for every Doubao Seed model in that set, that
+// minimal turns thinking off and none maps to minimal; the ark provider sends
+// none as thinking.type=disabled. Other efforts, and no effort (the model's
+// default), keep thinking on. The BytePlus regional IDs follow the same rule;
+// BytePlus's guide maps none to minimal for Seed 2.0, but its body could not
+// be read on 2026-12-08 to confirm the table per ID.
+func ArkSeedThinkingDisabled(effort string) bool {
+	return effort == "none" || effort == "minimal"
+}
+
 // arkSeedNoPenaltyModels lists the Ark / ModelArk IDs of the Doubao-Seed-2.0
 // and later series. Volcengine's Chat API reference says of both
 // frequency_penalty and presence_penalty: "Doubao-Seed-2.0 及后续系列 ... 都不支持该参数"

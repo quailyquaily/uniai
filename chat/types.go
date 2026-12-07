@@ -113,24 +113,31 @@ func ToolChoiceFunction(name string) ToolChoice {
 }
 
 type Options struct {
-	Temperature        *float64           `json:"temperature,omitempty"`
-	TopP               *float64           `json:"top_p,omitempty"`
-	MaxTokens          *int               `json:"max_tokens,omitempty"`
-	Stop               []string           `json:"stop,omitempty"`
-	PresencePenalty    *float64           `json:"presence_penalty,omitempty"`
-	FrequencyPenalty   *float64           `json:"frequency_penalty,omitempty"`
-	User               *string            `json:"user,omitempty"`
-	ReasoningEffort    *ReasoningEffort   `json:"reasoning_effort,omitempty"`
-	ReasoningBudget    *int               `json:"reasoning_budget_tokens,omitempty"`
-	ReasoningDetails   bool               `json:"reasoning_details,omitempty"`
-	OpenAI             structs.JSONMap    `json:"openai_options,omitempty"`
-	Azure              structs.JSONMap    `json:"azure_options,omitempty"`
-	Anthropic          structs.JSONMap    `json:"anthropic_options,omitempty"`
-	Bedrock            structs.JSONMap    `json:"bedrock_options,omitempty"`
-	Cloudflare         structs.JSONMap    `json:"cloudflare_options,omitempty"`
-	ToolsEmulationMode ToolsEmulationMode `json:"tools_emulation_mode,omitempty"`
-	OnStream           OnStreamFunc       `json:"-"`
-	DebugFn            DebugFn            `json:"-"`
+	Temperature *float64 `json:"temperature,omitempty"`
+	TopP        *float64 `json:"top_p,omitempty"`
+	MaxTokens   *int     `json:"max_tokens,omitempty"`
+	// MaxTokensIncludeReasoning marks MaxTokens as a cap on answer plus
+	// reasoning tokens, the meaning of OpenAI's max_completion_tokens. It is
+	// set by WithMaxCompletionTokens and cleared by WithMaxTokens. Only the ark
+	// provider reads it: it sends max_completion_tokens instead of max_tokens,
+	// which there caps the answer alone. Other providers send MaxTokens as
+	// before.
+	MaxTokensIncludeReasoning bool               `json:"max_tokens_include_reasoning,omitempty"`
+	Stop                      []string           `json:"stop,omitempty"`
+	PresencePenalty           *float64           `json:"presence_penalty,omitempty"`
+	FrequencyPenalty          *float64           `json:"frequency_penalty,omitempty"`
+	User                      *string            `json:"user,omitempty"`
+	ReasoningEffort           *ReasoningEffort   `json:"reasoning_effort,omitempty"`
+	ReasoningBudget           *int               `json:"reasoning_budget_tokens,omitempty"`
+	ReasoningDetails          bool               `json:"reasoning_details,omitempty"`
+	OpenAI                    structs.JSONMap    `json:"openai_options,omitempty"`
+	Azure                     structs.JSONMap    `json:"azure_options,omitempty"`
+	Anthropic                 structs.JSONMap    `json:"anthropic_options,omitempty"`
+	Bedrock                   structs.JSONMap    `json:"bedrock_options,omitempty"`
+	Cloudflare                structs.JSONMap    `json:"cloudflare_options,omitempty"`
+	ToolsEmulationMode        ToolsEmulationMode `json:"tools_emulation_mode,omitempty"`
+	OnStream                  OnStreamFunc       `json:"-"`
+	DebugFn                   DebugFn            `json:"-"`
 }
 
 type Request struct {
@@ -398,8 +405,25 @@ func WithTopP(v float64) Option {
 	return func(r *Request) { r.Options.TopP = &v }
 }
 
+// WithMaxTokens sets the output token limit, using each provider's usual
+// field. On ark Seed models that field, max_tokens, caps the answer and not
+// the reasoning; see WithMaxCompletionTokens.
 func WithMaxTokens(v int) Option {
-	return func(r *Request) { r.Options.MaxTokens = &v }
+	return func(r *Request) {
+		r.Options.MaxTokens = &v
+		r.Options.MaxTokensIncludeReasoning = false
+	}
+}
+
+// WithMaxCompletionTokens sets an output token limit that counts reasoning
+// tokens, as OpenAI's max_completion_tokens does. It sets MaxTokens and
+// MaxTokensIncludeReasoning: the ark provider sends max_completion_tokens,
+// and other providers treat it as WithMaxTokens.
+func WithMaxCompletionTokens(v int) Option {
+	return func(r *Request) {
+		r.Options.MaxTokens = &v
+		r.Options.MaxTokensIncludeReasoning = true
+	}
 }
 
 func WithStop(stop string) Option {

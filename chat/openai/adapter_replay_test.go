@@ -214,3 +214,41 @@ func TestCreateChatCompletionKeepsFinishReasonWithItsChoice(t *testing.T) {
 		t.Fatalf("choices: %#v", resp.Choices)
 	}
 }
+
+// OpenAI's max_completion_tokens caps answer plus reasoning. On Ark Seed
+// models max_tokens caps only the answer, so the field is sent as
+// max_completion_tokens; max_tokens stays max_tokens.
+func TestCreateChatCompletionKeepsMaxCompletionTokensOnArk(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		params        openai.ChatCompletionNewParams
+		want, without string
+	}{
+		{"max_completion_tokens", openai.ChatCompletionNewParams{MaxCompletionTokens: openai.Int(100)}, "max_completion_tokens", "max_tokens"},
+		{"max_tokens", openai.ChatCompletionNewParams{MaxTokens: openai.Int(100)}, "max_tokens", "max_completion_tokens"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var body map[string]any
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"id":"x","object":"chat.completion","created":0,"model":"seed-2-0-lite-260428","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}]}`))
+			}))
+			defer server.Close()
+
+			client := New(uniai.New(uniai.Config{Provider: "ark", OpenAIAPIKey: "ark-key", OpenAIAPIBase: server.URL + "/api/v3"}))
+			params := tt.params
+			params.Model = "seed-2-0-lite-260428"
+			params.Messages = []openai.ChatCompletionMessageParamUnion{openai.UserMessage("hi")}
+			if _, err := client.CreateChatCompletion(context.Background(), params); err != nil {
+				t.Fatal(err)
+			}
+			if body[tt.want] != float64(100) {
+				t.Fatalf("%s not sent: %v", tt.want, body)
+			}
+			if _, ok := body[tt.without]; ok {
+				t.Fatalf("%s sent with %s: %v", tt.without, tt.want, body)
+			}
+		})
+	}
+}

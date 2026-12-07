@@ -243,6 +243,7 @@ func TestClientChatArkRefusesUnsupportedOptionsLocally(t *testing.T) {
 	}{
 		{"explicit prompt cache", "prompt_cache_options", []chat.Option{chat.WithOpenAIOptions(map[string]any{"prompt_cache_options": map[string]any{"mode": "explicit", "ttl": "30m"}})}},
 		{"stop while thinking", "stop only with thinking disabled", []chat.Option{chat.WithStop("END")}},
+		{"stop with raw low over public minimal", "stop only with thinking disabled", []chat.Option{chat.WithStop("END"), chat.WithReasoningEffort(chat.ReasoningEffortMinimal), chat.WithOpenAIOptions(map[string]any{"reasoning_effort": "low"})}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			calls := 0
@@ -257,6 +258,35 @@ func TestClientChatArkRefusesUnsupportedOptionsLocally(t *testing.T) {
 			}
 			if calls != 0 {
 				t.Fatalf("%d requests sent, want 0", calls)
+			}
+		})
+	}
+}
+
+// minimal turns thinking off on Ark Seed models, so stop is sent with it, from
+// the public option or the raw one.
+func TestClientChatArkSendsStopWithMinimalEffort(t *testing.T) {
+	for name, opts := range map[string][]chat.Option{
+		"public": {chat.WithReasoningEffort(chat.ReasoningEffortMinimal)},
+		"raw":    {chat.WithOpenAIOptions(map[string]any{"reasoning_effort": "minimal"})},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var body map[string]any
+			useArkTestTransport(t, func(r *http.Request) (*http.Response, error) {
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				resp := `{"id":"x","object":"chat.completion","created":0,"model":"seed-2-0-lite-260428",
+					"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}]}`
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(resp)), Request: r}, nil
+			})
+			client := New(Config{Provider: "ark", OpenAIAPIKey: "ark-key", OpenAIModel: "seed-2-0-lite-260428"})
+			if _, err := client.Chat(context.Background(), append([]chat.Option{chat.WithMessages(chat.User("hi")), chat.WithStop("END")}, opts...)...); err != nil {
+				t.Fatal(err)
+			}
+			if body["reasoning_effort"] != "minimal" || body["thinking"] != nil {
+				t.Fatalf("effort not sent as minimal: %v", body)
+			}
+			if stop, _ := body["stop"].([]any); len(stop) != 1 || stop[0] != "END" {
+				t.Fatalf("stop = %v", body["stop"])
 			}
 		})
 	}

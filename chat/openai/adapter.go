@@ -62,7 +62,9 @@ func ToChatOptions(req openai.ChatCompletionNewParams) ([]chat.Option, error) {
 		opts = append(opts, chat.WithTopP(req.TopP.Value))
 	}
 	if req.MaxCompletionTokens.Valid() {
-		opts = append(opts, chat.WithMaxTokens(int(req.MaxCompletionTokens.Value)))
+		// Keeps the answer-plus-reasoning meaning where a provider has a
+		// separate field for it (ark).
+		opts = append(opts, chat.WithMaxCompletionTokens(int(req.MaxCompletionTokens.Value)))
 	} else if req.MaxTokens.Valid() {
 		opts = append(opts, chat.WithMaxTokens(int(req.MaxTokens.Value)))
 	}
