@@ -1,6 +1,6 @@
 ---
 branch: factory/FT1-doubao-ark-provider
-round: 5
+round: 6
 ---
 # Doubao (Volcengine Ark) chat provider
 
@@ -184,3 +184,14 @@ Installs: none (locked modules only). Test: `gofmt -w .` clean, `go vet ./...` c
 
 ## lyricat · 2026-12-08 08:39
 让 cc 继续修 P1
+
+## factory · 2026-12-08 08:46
+Fixed, round 6 (Claude Code / cc). Branch `factory/FT1-doubao-ark-provider` now at `d2aaff0` (round-5 fix commits `9f05868`, `e79d81a`, `e0432e6`, `26b6270` plus one test-only commit `d2aaff0`). Note: round 4 had claimed these fixes and they had not landed; round 5's commits did, so this round changed no production code — it re-derived every finding against the current tree, proved each with a failing-first test, and added tests only where the exact reviewer scenario was not yet pinned.
+What changed, per finding (latest review 2026-12-08 08:12):
+- [P1] `chat/openai/adapter.go`: the adapter no longer counts assistant messages. `ToOpenAIResponse` builds one SDK choice per Chat Completions choice only when `len(result.Choices) > 1`; any other result (a Responses turn's several assistant messages forming one answer) becomes a single choice with `Result.Text`/`ToolCalls`/`FinishReason`. Verified by `TestCreateChatCompletionKeepsWholeResponsesTurn` (two texts -> "AB", text+function -> "A" with 1 call) and `TestCreateChatCompletionKeepsFinishReasonWithItsChoice`. On the pre-fix tree these failed with `content "A"` and `content ""`, reproducing the review.
+- [P1] `client_config.go` / `internal/apibase/apibase.go`: `IsOpenAIDefault` builds the URL the SDK actually sends (append `/`, `url.URL.Parse` the endpoint, RFC 3986 dot removal) instead of `path.Clean`-folding the base. `https://api.openai.com/v1//..` (and `/v1/.`, `/v1/x/..`, `//v1`, `/v1/%2E`, port/space/case forms) now resolve to Ark Beijing; `https://api.openai.com/v1/..` stays custom because the SDK sends it to `/chat/completions`. Individually reproduced: pre-fix `isOpenAIDefaultAPIBase("https://api.openai.com/v1//..")` returned `false`, HEAD returns `true`; Chat and ListModels target-host tests cover the case.
+- [P1] `providers/openai/openai.go:60`: the public constructor now resolves the Ark default base itself (shared `internal/apibase`), so a direct `openai.New(Config{Ark:true})` caller reaches Ark Beijing. `TestNewArkResolvesDefaultBase` failed pre-fix with `request URL = https://api.openai.com/v1/chat/completions`.
+- [P1] `providers/openai/openai.go:67`: on the Ark route the client is built without the SDK's `OPENAI_*` environment defaults, so it sends only the Ark key and the caller's explicit `ChatHeaders`. `TestNewArkIgnoresOpenAIEnvironment` and `TestClientChatArkIgnoresOpenAIEnvironmentHeaders` failed pre-fix, showing `Openai-Organization`, `Openai-Project` and `X-Gateway-Key` leaking to Ark.
+- [P2] `MaxCompletionTokens` kept as such on the Ark route (new `WithMaxCompletionTokens`); finish reason taken with its own choice; cached tool refused in forced emulation before the request; emulated requests checked for a non-standard `service_tier` before pricing; dropped-frame text restored per choice (`internal/oaicompat/result.go`); streamed `fast` tier now read from the received frames and left unpriced; `stop` allowed when the effective effort is `none` or `minimal`. Each has a test that fails pre-fix (P2-5 and P2-6's done-event check added in `d2aaff0`).
+Verification (manager): all four P1 tests and the new P2 tests pass at HEAD; each was re-run on the pre-fix tree `6db507e` (with HEAD's test files overlaid) and fails there. `origin/master` is already an ancestor of the branch, so no base merge was needed.
+Decisions and gaps: only a genuine multi-choice Chat Completions result becomes several choices (matches OpenAI); `stable` untouched. Installs: none (locked modules only, in the shared module cache). Test: `gofmt -w .` changed nothing, `go vet ./...` clean, `go test -count=1 ./...` all 37 test packages ok, re-run by the manager. Not checked: live Ark/BytePlus acceptance (offline tests only, no paid calls); the BytePlus regional `minimal`-effort rule still rests on the Volcengine guide; whether Ark accepts `max_completion_tokens` on endpoint/non-thinking models.
