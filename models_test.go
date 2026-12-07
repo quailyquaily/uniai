@@ -343,6 +343,9 @@ func TestListModelsArk(t *testing.T) {
 		{"openai default base with slash", "ark", DefaultOpenAIAPIBase + "/", "https://ark.cn-beijing.volces.com/api/v3/models", false},
 		{"openai default base with port", "ark", "https://api.openai.com:443/v1", "https://ark.cn-beijing.volces.com/api/v3/models", false},
 		{"openai default base with port and case", "doubao", "HTTPS://Api.OpenAI.com:443/v1/", "https://ark.cn-beijing.volces.com/api/v3/models", false},
+		{"openai default base with dot segment", "ark", "https://api.openai.com/v1/.", "https://ark.cn-beijing.volces.com/api/v3/models", false},
+		{"openai default base with dot-dot segment", "ark", "https://api.openai.com/v1/x/..", "https://ark.cn-beijing.volces.com/api/v3/models", false},
+		{"openai default base with repeated slashes", "doubao", "https://api.openai.com//v1//.", "https://ark.cn-beijing.volces.com/api/v3/models", false},
 		{"byteplus region", "ark", "https://ark.ap-southeast.bytepluses.com/api/v3/", "https://ark.ap-southeast.bytepluses.com/api/v3/models", true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

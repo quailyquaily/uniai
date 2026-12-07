@@ -27,9 +27,13 @@ func TestConfigArkResolvesAPIBase(t *testing.T) {
 		{"openai default base with explicit port", "ark", "https://api.openai.com:443/v1", arkAPIBase},
 		{"openai default base with case and dot", "ark", " HTTPS://API.OpenAI.com.:443/v1/ ", arkAPIBase},
 		{"openai default base with query", "ark", "https://api.openai.com/v1?x=1", arkAPIBase},
+		{"openai default base with dot segment", "ark", "https://api.openai.com/v1/.", arkAPIBase},
+		{"openai default base with dot-dot segment", "ark", "https://api.openai.com/v1/x/..", arkAPIBase},
+		{"openai default base with repeated slashes", "ark", "https://api.openai.com//v1//", arkAPIBase},
 		// A different scheme, port, or path is another endpoint.
 		{"openai other port", "ark", "https://api.openai.com:8443/v1", "https://api.openai.com:8443/v1"},
 		{"openai other path", "ark", "https://api.openai.com/v2", "https://api.openai.com/v2"},
+		{"openai parent path", "ark", "https://api.openai.com/v1/..", "https://api.openai.com/v1/.."},
 		{"openai plain http", "ark", "http://api.openai.com/v1", "http://api.openai.com/v1"},
 		{"byteplus region", "ark", byteplus, byteplus},
 		{"doubao alias", "doubao", "", arkAPIBase},
@@ -150,6 +154,15 @@ var arkOpenAIDefaultBaseSpellings = []string{
 	"https://api.openai.com:443/v1/",
 	"HTTPS://API.OPENAI.COM/v1",
 	"https://api.openai.com.:443/v1",
+	// The SDK removes dot segments when it resolves the endpoint, so these
+	// send to https://api.openai.com/v1/chat/completions as well.
+	DefaultOpenAIAPIBase + "/.",
+	DefaultOpenAIAPIBase + "/./",
+	DefaultOpenAIAPIBase + "/x/..",
+	DefaultOpenAIAPIBase + "/%2E",
+	// Repeated slashes are sent as written, but a server may fold them.
+	"https://api.openai.com//v1",
+	"https://api.openai.com/v1//.",
 }
 
 // A configured base that reaches the OpenAI default service, however it is
@@ -176,6 +189,37 @@ func TestClientChatArkIgnoresOpenAIDefaultBaseWithTrailingSlash(t *testing.T) {
 			}
 			if len(hosts) != 1 || hosts[0] != "ark.cn-beijing.volces.com" {
 				t.Fatalf("request hosts = %v, want ark.cn-beijing.volces.com", hosts)
+			}
+		})
+	}
+}
+
+// The SDK resolves the endpoint against the base with dot segments removed, so
+// "/v1/." is the OpenAI default endpoint. This pins the behaviour that
+// normalizeAPIBasePath mirrors.
+func TestOpenAIProviderResolvesDotSegmentBase(t *testing.T) {
+	for base, want := range map[string]string{
+		DefaultOpenAIAPIBase + "/.":    "/v1/chat/completions",
+		DefaultOpenAIAPIBase + "/x/..": "/v1/chat/completions",
+		DefaultOpenAIAPIBase + "/..":   "/chat/completions",
+	} {
+		t.Run(base, func(t *testing.T) {
+			var got []string
+			useArkTestTransport(t, func(r *http.Request) (*http.Response, error) {
+				got = append(got, r.URL.Host+r.URL.Path)
+				body := `{"id":"x","object":"chat.completion","created":0,"model":"gpt-4.1",
+					"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}]}`
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+			})
+			client := New(Config{Provider: "openai", OpenAIAPIKey: "openai-key", OpenAIAPIBase: base, OpenAIModel: "gpt-4.1"})
+			if _, err := client.Chat(context.Background(), chat.WithMessages(chat.User("hi"))); err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 || got[0] != "api.openai.com"+want {
+				t.Fatalf("requests = %v, want api.openai.com%s", got, want)
+			}
+			if isOpenAIDefaultAPIBase(base) != (want == "/v1/chat/completions") {
+				t.Fatalf("isOpenAIDefaultAPIBase(%q) disagrees with the SDK path %s", base, want)
 			}
 		})
 	}

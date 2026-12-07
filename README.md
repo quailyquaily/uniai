@@ -408,8 +408,10 @@ for this update.
 `OpenAIAPIBase`, or any value that reaches the same service as the OpenAI
 default base, selects Beijing, so an Ark key is never sent to OpenAI. The
 comparison parses the URL and matches scheme, host (case-insensitive),
-effective port, and path (ignoring trailing slashes), so
-`https://api.openai.com:443/v1/` also selects Beijing. Any other value is used
+effective port, and path after removing `.`/`..` segments, repeated slashes,
+and trailing slashes (the OpenAI SDK removes dot segments when it builds the
+request URL), so `https://api.openai.com:443/v1/` and
+`https://api.openai.com/v1/.` also select Beijing. Any other value is used
 as-is, for example BytePlus ModelArk at
 `https://ark.ap-southeast.bytepluses.com/api/v3`.
 

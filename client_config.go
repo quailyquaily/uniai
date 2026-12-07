@@ -2,6 +2,7 @@ package uniai
 
 import (
 	"net/url"
+	"path"
 	"strings"
 )
 
@@ -123,9 +124,9 @@ func resolveArkAPIBase(openAIAPIBase string) string {
 
 // isOpenAIDefaultAPIBase reports whether base reaches the same service as
 // DefaultOpenAIAPIBase. The URLs are parsed and compared by scheme, host
-// (case-insensitive, ignoring a trailing dot), effective port, and path
-// (ignoring trailing slashes), so "https://API.openai.com:443/v1/" matches.
-// User info, query, and fragment do not change the destination and are
+// (case-insensitive, ignoring a trailing dot), effective port, and normalized
+// path, so "https://API.openai.com:443/v1/" and "https://api.openai.com/v1/."
+// match. User info, query, and fragment do not change the destination and are
 // ignored.
 func isOpenAIDefaultAPIBase(base string) bool {
 	got, ok := parseAPIBaseEndpoint(base)
@@ -160,6 +161,26 @@ func parseAPIBaseEndpoint(base string) (apiBaseEndpoint, bool) {
 		scheme: scheme,
 		host:   host,
 		port:   strings.TrimLeft(port, "0"),
-		path:   strings.TrimRight(u.EscapedPath(), "/"),
+		path:   normalizeAPIBasePath(u.Path),
 	}, true
+}
+
+// normalizeAPIBasePath returns the decoded base path with dot segments,
+// repeated slashes, and trailing slashes removed.
+//
+// The openai-go SDK does not send the base path verbatim: option.WithBaseURL
+// appends "/" and each request resolves its endpoint against that base with
+// url.URL.Parse, which removes "." and ".." segments (RFC 3986 section 5.2).
+// "https://api.openai.com/v1/." therefore sends to
+// "https://api.openai.com/v1/chat/completions", and "/v1/x/.." does the same.
+// path.Clean applies the same dot-segment rules. It also folds repeated
+// slashes and percent-encoded characters (the decoded path is used), which the
+// SDK sends as written but a server may normalize; counting those spellings as
+// the OpenAI default only keeps the Ark key on Ark.
+func normalizeAPIBasePath(p string) string {
+	p = path.Clean("/" + p)
+	if p == "/" {
+		return ""
+	}
+	return p
 }
