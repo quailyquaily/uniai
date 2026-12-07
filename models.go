@@ -61,9 +61,12 @@ func (c *Client) ListModels(ctx context.Context, provider string) ([]ModelInfo, 
 	case "sakana":
 		base = resolveSakanaAPIBase(base)
 	case "ark":
-		// No API-key, OpenAI-compatible /models endpoint could be confirmed
-		// against Ark's documentation, so do not send the key to a guessed path.
-		return nil, fmt.Errorf("ListModels is not supported for provider %q: Volcengine Ark has no confirmed OpenAI-compatible /models endpoint", provider)
+		// GET {base}/models with Authorization: Bearer <API key> returns
+		// {"object":"list","data":[...]} without pagination, on Volcengine Ark
+		// (https://docs.volcengine.com/docs/ark/models-api) and BytePlus ModelArk
+		// (https://docs.byteplus.com/en/docs/modelark/models-api), checked
+		// 2026-12-08.
+		base = resolveArkAPIBase(base)
 	case "anthropic":
 		base, key, format = c.cfg.AnthropicAPIBase, c.cfg.AnthropicAPIKey, provider
 		headers.Set("x-api-key", key)

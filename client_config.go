@@ -1,5 +1,7 @@
 package uniai
 
+import "strings"
+
 const (
 	deepseekAPIBase = "https://api.deepseek.com"
 	xaiAPIBase      = "https://api.x.ai/v1"
@@ -106,9 +108,12 @@ func resolveMetaAPIBase(openAIAPIBase string) string {
 }
 
 // resolveArkAPIBase returns the Ark Beijing base unless OpenAIAPIBase names
-// another endpoint, such as the BytePlus ModelArk region.
+// another endpoint, such as the BytePlus ModelArk region. The OpenAI default
+// is recognized with or without trailing slashes, so an Ark key is never sent
+// to api.openai.com.
 func resolveArkAPIBase(openAIAPIBase string) string {
-	if openAIAPIBase == "" || openAIAPIBase == DefaultOpenAIAPIBase {
+	trimmed := strings.TrimRight(strings.TrimSpace(openAIAPIBase), "/")
+	if trimmed == "" || trimmed == DefaultOpenAIAPIBase {
 		return arkAPIBase
 	}
 	return openAIAPIBase

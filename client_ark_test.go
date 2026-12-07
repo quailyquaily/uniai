@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/evaluate"
+	"github.com/quailyquaily/uniai/internal/httputil"
 )
 
 func TestConfigArkResolvesAPIBase(t *testing.T) {
@@ -19,6 +22,8 @@ func TestConfigArkResolvesAPIBase(t *testing.T) {
 	}{
 		{"default", "ark", "", arkAPIBase},
 		{"openai default base", "ark", DefaultOpenAIAPIBase, arkAPIBase},
+		{"openai default base with trailing slash", "ark", DefaultOpenAIAPIBase + "/", arkAPIBase},
+		{"openai default base with trailing slashes", "doubao", DefaultOpenAIAPIBase + "//", arkAPIBase},
 		{"byteplus region", "ark", byteplus, byteplus},
 		{"doubao alias", "doubao", "", arkAPIBase},
 		{"doubao alias with region", "doubao", byteplus, byteplus},
@@ -112,6 +117,45 @@ func TestEvaluateAcceptsArkChatEmulation(t *testing.T) {
 			}
 			if calls != 1 {
 				t.Fatalf("expected one Chat Completions call, got %d", calls)
+			}
+		})
+	}
+}
+
+// useArkTestTransport routes every default-client request through fn, so tests
+// can assert the final request URL without network access.
+func useArkTestTransport(t *testing.T, fn rootRoundTripFunc) {
+	t.Helper()
+	original, originalTransport := httputil.DefaultClient, http.DefaultTransport
+	httputil.DefaultClient = &http.Client{Transport: fn}
+	http.DefaultTransport = fn
+	t.Cleanup(func() { httputil.DefaultClient = original; http.DefaultTransport = originalTransport })
+}
+
+// A configured OpenAI default base, with or without a trailing slash, must not
+// send the Ark key to api.openai.com.
+func TestClientChatArkIgnoresOpenAIDefaultBaseWithTrailingSlash(t *testing.T) {
+	for _, base := range []string{"", DefaultOpenAIAPIBase, DefaultOpenAIAPIBase + "/", DefaultOpenAIAPIBase + "//"} {
+		t.Run(base, func(t *testing.T) {
+			var hosts []string
+			useArkTestTransport(t, func(r *http.Request) (*http.Response, error) {
+				hosts = append(hosts, r.URL.Host)
+				if r.URL.Path != "/api/v3/chat/completions" {
+					t.Errorf("unexpected path: %s", r.URL.Path)
+				}
+				if got := r.Header.Get("Authorization"); got != "Bearer ark-key" {
+					t.Errorf("unexpected auth: %q", got)
+				}
+				body := `{"id":"x","object":"chat.completion","created":0,"model":"doubao-seed-2-1-pro-260915",
+					"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}]}`
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+			})
+			client := New(Config{Provider: "ark", OpenAIAPIKey: "ark-key", OpenAIAPIBase: base, OpenAIModel: "doubao-seed-2-1-pro-260915"})
+			if _, err := client.Chat(context.Background(), chat.WithMessages(chat.User("hi"))); err != nil {
+				t.Fatal(err)
+			}
+			if len(hosts) != 1 || hosts[0] != "ark.cn-beijing.volces.com" {
+				t.Fatalf("request hosts = %v, want ark.cn-beijing.volces.com", hosts)
 			}
 		})
 	}
