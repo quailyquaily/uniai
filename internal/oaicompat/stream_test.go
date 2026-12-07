@@ -383,3 +383,113 @@ func writeSSE(t *testing.T, w http.ResponseWriter, data string) {
 		t.Fatalf("write sse: %v", err)
 	}
 }
+
+// Two choices arrive interleaved: in separate frames, out of order, and
+// together in one frame. Reasoning, ciphertext, and tool calls stay with their
+// own choice index, and a later full ciphertext replaces an earlier one.
+func TestChatStreamKeepsInterleavedChoicesApart(t *testing.T) {
+	frame := func(choices string) string {
+		return `{"id":"chatcmpl_n2","object":"chat.completion.chunk","created":0,"model":"seed-test","choices":[` + choices + `]}`
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, data := range []string{
+			frame(`{"index":1,"delta":{"role":"assistant","reasoning_content":"B1 ","encrypted_content":"enc-B"}}`),
+			frame(`{"index":0,"delta":{"role":"assistant","reasoning_content":"A1 ","encrypted_content":"enc-A-stale"}}`),
+			frame(`{"index":1,"delta":{"reasoning_content":"B2","content":"beta"}},{"index":0,"delta":{"reasoning_content":"A2","content":"alpha"}}`),
+			frame(`{"index":0,"delta":{"encrypted_content":"enc-A-final","tool_calls":[{"index":0,"id":"call_a","type":"function","function":{"name":"get_a","arguments":"{\"a\":"}}]}}`),
+			frame(`{"index":1,"delta":{"tool_calls":[{"index":0,"id":"call_b","type":"function","function":{"name":"get_b","arguments":"{\"b\":2}"}}]}}`),
+			frame(`{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"1}"}}]},"finish_reason":"tool_calls"},{"index":1,"delta":{},"finish_reason":"tool_calls"}`),
+		} {
+			writeSSE(t, w, data)
+		}
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	client := openai.NewClient(option.WithAPIKey("test-key"), option.WithBaseURL(server.URL+"/v1"))
+	var deltas, reasoning []string
+	var toolDeltas []chat.ToolCallDelta
+	result, err := ChatStream(context.Background(), &client, openai.ChatCompletionNewParams{Model: "seed-test"}, true, func(ev chat.StreamEvent) error {
+		if ev.Delta != "" {
+			deltas = append(deltas, ev.Delta)
+		}
+		if ev.ReasoningDelta != nil {
+			reasoning = append(reasoning, ev.ReasoningDelta.Delta)
+		}
+		if ev.ToolCallDelta != nil {
+			toolDeltas = append(toolDeltas, *ev.ToolCallDelta)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Stream events carry no choice index, so only choice 0 is emitted.
+	if strings.Join(deltas, "|") != "alpha" || strings.Join(reasoning, "") != "A1 A2" || len(toolDeltas) != 2 || toolDeltas[0].ID != "call_a" {
+		t.Fatalf("events mixed choices: deltas=%q reasoning=%q tools=%#v", deltas, reasoning, toolDeltas)
+	}
+	if len(result.Messages) != 2 {
+		t.Fatalf("expected one message per choice, got %#v", result.Messages)
+	}
+	for i, want := range []struct {
+		content, reasoning, encrypted, callID, name, args string
+	}{
+		{"alpha", "A1 A2", "enc-A-final", "call_a", "get_a", `{"a":1}`},
+		{"beta", "B1 B2", "enc-B", "call_b", "get_b", `{"b":2}`},
+	} {
+		msg := result.Messages[i]
+		if msg.Content != want.content || msg.ReasoningContent != want.reasoning || msg.EncryptedContent != want.encrypted {
+			t.Errorf("choice %d replay fields: %#v", i, msg)
+		}
+		if len(msg.ToolCalls) != 1 || msg.ToolCalls[0].ID != want.callID || msg.ToolCalls[0].Function.Name != want.name || msg.ToolCalls[0].Function.Arguments != want.args {
+			t.Errorf("choice %d tool calls: %#v", i, msg.ToolCalls)
+		}
+	}
+	if len(result.ToolCalls) != 1 || result.ToolCalls[0].ID != "call_a" {
+		t.Fatalf("top-level tool calls should be the first choice's: %#v", result.ToolCalls)
+	}
+	if result.Reasoning == nil || len(result.Reasoning.Blocks) != 2 || result.Reasoning.Blocks[1].Text != "B1 B2" {
+		t.Fatalf("reasoning blocks: %#v", result.Reasoning)
+	}
+
+	// Replaying choice 1 sends only its own ciphertext.
+	messages, err := ToMessages([]chat.Message{result.Messages[1]}, "seed-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(messages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"encrypted_content":"enc-B"`) || strings.Contains(string(data), "enc-A") || !strings.Contains(string(data), `"reasoning_content":"B1 B2"`) {
+		t.Fatalf("choice 1 replay mixed ciphertexts: %s", data)
+	}
+}
+
+// The SDK accumulator rejects a frame whose id changed; the stream parser's
+// state for a choice it never recorded is still returned.
+func TestChatStreamKeepsChoiceStateTheAccumulatorDropped(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		writeSSE(t, w, `{"id":"a","object":"chat.completion.chunk","created":0,"model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"hi"},"finish_reason":"stop"}]}`)
+		writeSSE(t, w, `{"id":"b","object":"chat.completion.chunk","created":0,"model":"m","choices":[{"index":1,"delta":{"encrypted_content":"enc-1","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"f","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`)
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	client := openai.NewClient(option.WithAPIKey("k"), option.WithBaseURL(server.URL+"/v1"))
+	result, err := ChatStream(context.Background(), &client, openai.ChatCompletionNewParams{Model: "m"}, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Messages) != 2 || result.Messages[0].Content != "hi" || result.Messages[0].EncryptedContent != "" {
+		t.Fatalf("messages: %#v", result.Messages)
+	}
+	if msg := result.Messages[1]; msg.EncryptedContent != "enc-1" || len(msg.ToolCalls) != 1 || msg.ToolCalls[0].ID != "call_1" {
+		t.Fatalf("dropped choice state lost: %#v", msg)
+	}
+	if len(result.ToolCalls) != 1 || result.ToolCalls[0].ID != "call_1" {
+		t.Fatalf("tool calls: %#v", result.ToolCalls)
+	}
+}

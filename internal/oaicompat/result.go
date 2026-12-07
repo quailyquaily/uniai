@@ -2,6 +2,8 @@ package oaicompat
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 
 	openai "github.com/openai/openai-go/v3"
@@ -12,6 +14,13 @@ import (
 // ChatCompletionToResult converts an OpenAI-compatible Chat Completions response
 // into the unified chat result while preserving assistant message replay fields.
 func ChatCompletionToResult(resp *openai.ChatCompletion) *chat.Result {
+	return chatCompletionToResult(resp, nil)
+}
+
+// chatCompletionToResult converts resp. streamed holds the stream parser's
+// per-choice state, keyed by choice index; when a choice has one, its tool
+// calls and replay fields take precedence over what the SDK accumulator kept.
+func chatCompletionToResult(resp *openai.ChatCompletion, streamed map[int64]*streamChoiceState) *chat.Result {
 	if resp == nil {
 		return &chat.Result{Warnings: []string{"response is nil"}}
 	}
@@ -19,8 +28,15 @@ func ChatCompletionToResult(resp *openai.ChatCompletion) *chat.Result {
 	parts := make([]chat.Part, 0, 1)
 	messages := make([]chat.Message, 0, len(resp.Choices))
 	var toolCalls []chat.ToolCall
+	used := map[int64]bool{}
 	for _, choice := range resp.Choices {
 		messageToolCalls := ToToolCalls(choice.Message.ToolCalls)
+		replay := replayFieldsFromRawJSON(choice.Message.RawJSON())
+		if state := streamed[choice.Index]; state != nil && !used[choice.Index] {
+			used[choice.Index] = true
+			messageToolCalls = mergeStreamToolCalls(messageToolCalls, state.toolCalls.toolCalls())
+			replay = state.replayFields()
+		}
 		content := choice.Message.Content
 		if normalized, ok := jsonoutput.NormalizeSingleJSONContent(content); ok {
 			content = normalized
@@ -29,7 +45,6 @@ func ChatCompletionToResult(resp *openai.ChatCompletion) *chat.Result {
 		if len(messageToolCalls) > 0 && len(toolCalls) == 0 {
 			toolCalls = messageToolCalls
 		}
-		replay := replayFieldsFromRawJSON(choice.Message.RawJSON())
 		message := chat.Message{
 			Role:             chat.RoleAssistant,
 			Content:          content,
@@ -38,6 +53,29 @@ func ChatCompletionToResult(resp *openai.ChatCompletion) *chat.Result {
 			EncryptedContent: replay.EncryptedContent,
 		}
 		if message.Content != "" || len(message.ToolCalls) > 0 || message.ReasoningContent != "" || message.EncryptedContent != "" {
+			messages = append(messages, message)
+		}
+	}
+	// The SDK accumulator drops frames it cannot merge (for example a changed
+	// chunk id); keep the stream parser's state for choices it never saw.
+	for _, index := range slices.Sorted(maps.Keys(streamed)) {
+		if used[index] {
+			continue
+		}
+		state := streamed[index]
+		message := chat.Message{
+			Role:             chat.RoleAssistant,
+			ToolCalls:        state.toolCalls.toolCalls(),
+			ReasoningContent: state.reasoningContent.String(),
+			EncryptedContent: state.encryptedContent,
+		}
+		if len(message.ToolCalls) == 0 {
+			message.ToolCalls = nil
+		}
+		if len(message.ToolCalls) > 0 && len(toolCalls) == 0 {
+			toolCalls = message.ToolCalls
+		}
+		if len(message.ToolCalls) > 0 || message.ReasoningContent != "" || message.EncryptedContent != "" {
 			messages = append(messages, message)
 		}
 	}
@@ -88,30 +126,6 @@ func replayFieldsFromRawJSON(raw string) replayFields {
 		return replayFields{}
 	}
 	return payload
-}
-
-func applyReplayFieldsToResult(result *chat.Result, fields replayFields) {
-	if result == nil || (fields.ReasoningContent == "" && fields.EncryptedContent == "") {
-		return
-	}
-	for i := range result.Messages {
-		if result.Messages[i].Role == chat.RoleAssistant {
-			if fields.ReasoningContent != "" {
-				result.Messages[i].ReasoningContent = fields.ReasoningContent
-			}
-			if fields.EncryptedContent != "" {
-				result.Messages[i].EncryptedContent = fields.EncryptedContent
-			}
-			return
-		}
-	}
-	result.Messages = append(result.Messages, chat.Message{
-		Role:             chat.RoleAssistant,
-		Content:          result.Text,
-		ToolCalls:        chat.CloneToolCalls(result.ToolCalls),
-		ReasoningContent: fields.ReasoningContent,
-		EncryptedContent: fields.EncryptedContent,
-	})
 }
 
 // ApplyReasoningDetails normalizes preserved OpenAI-compatible

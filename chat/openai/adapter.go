@@ -391,27 +391,18 @@ func replayFieldsFromAssistantParam(msg *openai.ChatCompletionAssistantMessagePa
 
 // ToOpenAIResponse converts a uniai result into a non-streaming OpenAI Chat
 // Completions response.
+//
+// The assistant message keeps the replay fields of the result's assistant
+// turn, reasoning_content and opaque encrypted_content (for example Ark's
+// encrypted thinking), as SDK extra fields: they are in Message.RawJSON() and
+// Message.JSON.ExtraFields. Use AssistantMessageParam to send the message
+// back on the next turn with those fields intact. A plain json.Marshal of the
+// SDK response struct does not write extra fields.
 func ToOpenAIResponse(result *chat.Result, model string) openai.ChatCompletion {
 	if result == nil {
 		result = &chat.Result{}
 	}
-	msg := openai.ChatCompletionMessage{
-		Role:    constant.ValueOf[constant.Assistant](),
-		Content: result.Text,
-	}
-	if len(result.ToolCalls) > 0 {
-		msg.ToolCalls = make([]openai.ChatCompletionMessageToolCallUnion, 0, len(result.ToolCalls))
-		for _, tc := range result.ToolCalls {
-			msg.ToolCalls = append(msg.ToolCalls, openai.ChatCompletionMessageToolCallUnion{
-				ID:   tc.ID,
-				Type: "function",
-				Function: openai.ChatCompletionMessageFunctionToolCallFunction{
-					Name:      tc.Function.Name,
-					Arguments: tc.Function.Arguments,
-				},
-			})
-		}
-	}
+	msg := toOpenAIAssistantMessage(result)
 
 	resp := openai.ChatCompletion{
 		ID:      result.ID,
@@ -436,6 +427,94 @@ func ToOpenAIResponse(result *chat.Result, model string) openai.ChatCompletion {
 		resp.Model = result.Model
 	}
 	return resp
+}
+
+// toOpenAIAssistantMessage builds the SDK message by decoding JSON, as a real
+// response would be, so that replay fields land in its extra fields.
+func toOpenAIAssistantMessage(result *chat.Result) openai.ChatCompletionMessage {
+	payload := map[string]any{
+		"role":    "assistant",
+		"content": result.Text,
+	}
+	if len(result.ToolCalls) > 0 {
+		toolCalls := make([]map[string]any, 0, len(result.ToolCalls))
+		for _, tc := range result.ToolCalls {
+			toolCalls = append(toolCalls, map[string]any{
+				"id":   tc.ID,
+				"type": "function",
+				"function": map[string]any{
+					"name":      tc.Function.Name,
+					"arguments": tc.Function.Arguments,
+				},
+			})
+		}
+		payload["tool_calls"] = toolCalls
+	}
+	if replay := replayMessage(result); replay != nil {
+		if replay.ReasoningContent != "" {
+			payload["reasoning_content"] = replay.ReasoningContent
+		}
+		if replay.EncryptedContent != "" {
+			payload["encrypted_content"] = replay.EncryptedContent
+		}
+	}
+	var msg openai.ChatCompletionMessage
+	data, err := json.Marshal(payload)
+	if err == nil {
+		err = json.Unmarshal(data, &msg)
+	}
+	if err != nil {
+		// Strings and maps of strings always encode; keep a usable message.
+		msg = openai.ChatCompletionMessage{Role: constant.ValueOf[constant.Assistant](), Content: result.Text}
+	}
+	return msg
+}
+
+// replayMessage returns the assistant message whose replay fields belong to
+// the single choice ToOpenAIResponse builds: the one carrying the result's
+// tool calls, else the first assistant message.
+func replayMessage(result *chat.Result) *chat.Message {
+	var first *chat.Message
+	for i := range result.Messages {
+		msg := &result.Messages[i]
+		if msg.Role != chat.RoleAssistant {
+			continue
+		}
+		if len(result.ToolCalls) > 0 && len(msg.ToolCalls) > 0 && msg.ToolCalls[0].ID == result.ToolCalls[0].ID {
+			return msg
+		}
+		if first == nil {
+			first = msg
+		}
+	}
+	return first
+}
+
+// AssistantMessageParam converts an assistant message from a Chat Completions
+// response into a request message for the next turn. Unlike the SDK's
+// ToParam, it keeps the reasoning_content and encrypted_content extra fields,
+// which providers such as Ark require to be replayed unchanged on tool-call
+// turns.
+func AssistantMessageParam(msg openai.ChatCompletionMessage) openai.ChatCompletionMessageParamUnion {
+	param := msg.ToAssistantMessageParam()
+	var replay struct {
+		ReasoningContent string `json:"reasoning_content"`
+		EncryptedContent string `json:"encrypted_content"`
+	}
+	if raw := msg.RawJSON(); raw != "" {
+		_ = json.Unmarshal([]byte(raw), &replay)
+	}
+	extra := map[string]any{}
+	if replay.ReasoningContent != "" {
+		extra["reasoning_content"] = replay.ReasoningContent
+	}
+	if replay.EncryptedContent != "" {
+		extra["encrypted_content"] = replay.EncryptedContent
+	}
+	if len(extra) > 0 {
+		param.SetExtraFields(extra)
+	}
+	return openai.ChatCompletionMessageParamUnion{OfAssistant: &param}
 }
 
 func finishReason(result *chat.Result) string {

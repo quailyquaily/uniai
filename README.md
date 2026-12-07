@@ -465,9 +465,19 @@ Reasoning replay: `reasoning_content` is returned in
 model returns a thinking summary, Ark puts the summary in `reasoning_content`
 and the encrypted thinking in `message.encrypted_content`. That value is kept
 verbatim in `Result.Messages[i].EncryptedContent`. It is not emitted as a stream
-event; streamed pieces are concatenated in order. `chat.AssistantReplayMessages`
-and the request builder send both fields back on the assistant turn. Ark's
-guides say that in multi-turn tool calls the encrypted content must be passed
+event. BytePlus describes each `encrypted_content` value as a complete
+ciphertext, so when a stream carries more than one, the last non-empty value
+replaces the earlier ones; values are never concatenated. Streamed reasoning,
+ciphertext, and tool calls are kept per `choice.index`, so with `n > 1` each
+choice's message holds only its own replay fields; stream events are emitted
+for choice 0 only, because `StreamEvent` has no choice index.
+`chat.AssistantReplayMessages` and the request builder send both fields back on
+the assistant turn. The `chat/openai` adapter's `CreateChatCompletion` and
+`ToOpenAIResponse` keep both fields as extra fields on the returned SDK message
+(`Message.RawJSON()`, `Message.JSON.ExtraFields`); pass the message through
+`AssistantMessageParam` from `chat/openai`, not the SDK's `ToParam`, to replay
+them on the next turn. A plain `json.Marshal` of the SDK response struct does
+not write extra fields. Ark's guides say that in multi-turn tool calls the encrypted content must be passed
 back unchanged: it takes priority over `reasoning_content`, and omitting it
 degrades inference quality. Whether Ark streams `encrypted_content` in
 `delta` chunks is not documented.

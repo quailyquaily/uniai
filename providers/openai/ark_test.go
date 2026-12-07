@@ -292,10 +292,10 @@ func TestArkStreamToolCallTurnRoundTripsEncryptedContent(t *testing.T) {
 	chunks := []string{
 		`{"id":"021","object":"chat.completion.chunk","created":0,"model":"seed-2-0-lite-260428","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"Summary: "},"finish_reason":null}]}`,
 		`{"id":"021","object":"chat.completion.chunk","created":0,"model":"seed-2-0-lite-260428","choices":[{"index":0,"delta":{"reasoning_content":"call get_weather."},"finish_reason":null}]}`,
-		// How Ark splits encrypted_content across deltas is undocumented; the
-		// pieces are concatenated in order.
-		`{"id":"021","object":"chat.completion.chunk","created":0,"model":"seed-2-0-lite-260428","choices":[{"index":0,"delta":{"encrypted_content":"gAAAAB+enc/"},"finish_reason":null}]}`,
-		`{"id":"021","object":"chat.completion.chunk","created":0,"model":"seed-2-0-lite-260428","choices":[{"index":0,"delta":{"encrypted_content":"opaque==\u003cdo-not-touch\u003e"},"finish_reason":null}]}`,
+		// Each encrypted_content value is a complete ciphertext, so the later
+		// full value replaces the earlier one; only the second is replayed.
+		`{"id":"021","object":"chat.completion.chunk","created":0,"model":"seed-2-0-lite-260428","choices":[{"index":0,"delta":{"encrypted_content":"gAAAAB+stale/first=="},"finish_reason":null}]}`,
+		`{"id":"021","object":"chat.completion.chunk","created":0,"model":"seed-2-0-lite-260428","choices":[{"index":0,"delta":{"encrypted_content":"` + arkEncryptedThinking + `"},"finish_reason":null}]}`,
 		`{"id":"021","object":"chat.completion.chunk","created":0,"model":"seed-2-0-lite-260428","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_ark_1","type":"function","function":{"name":"get_weather","arguments":"{\"city\":"}}]},"finish_reason":null}]}`,
 		`{"id":"021","object":"chat.completion.chunk","created":0,"model":"seed-2-0-lite-260428","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"Beijing\"}"}}]},"finish_reason":"tool_calls"}]}`,
 	}
@@ -318,7 +318,7 @@ func TestArkStreamToolCallTurnRoundTripsEncryptedContent(t *testing.T) {
 		Messages: []chat.Message{chat.User("Weather in Beijing?")},
 		Tools:    []chat.Tool{chat.FunctionTool("get_weather", "", nil)},
 		Options: chat.Options{OnStream: func(ev chat.StreamEvent) error {
-			if strings.Contains(ev.Delta, "opaque") || (ev.ReasoningDelta != nil && strings.Contains(ev.ReasoningDelta.Delta, "opaque")) {
+			if strings.Contains(ev.Delta, "gAAAAB") || (ev.ReasoningDelta != nil && strings.Contains(ev.ReasoningDelta.Delta, "gAAAAB")) {
 				t.Errorf("encrypted content leaked into a display delta: %#v", ev)
 			}
 			events++
