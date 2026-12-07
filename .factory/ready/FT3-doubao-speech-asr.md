@@ -61,3 +61,22 @@ What changed, per review finding:
 Also fixed: an `Options.Doubao` value that is a map or list for a reserved field no longer panics.
 Decisions and gaps: turbo docs checked 2026-12-08 (request takes `url` or base64 `data`; WAV/MP3/Ogg Opus; 100 MB, 2 h); the 100 MB limit is applied to the raw audio (docs do not say whether it means the base64 body); `client.Audio` always uses turbo and rejects `WithAudioURL`/standard mode, pointing to `AudioTask`; pricing still none (Volcengine bills in CNY only; a custom `audio` rule works); new exported errors `ErrDoubaoAPIKeyRequired`, `ErrDoubaoAudioTooLarge`. Not checked: no live API call, so acceptance of base64 audio, Ogg Opus detection and the 2 h limit are unverified; the submit docs disagree on the format count (intro 3, field list 7 — kept 7); the old console `X-Api-App-Key`/`X-Api-Access-Key` sign-in is unsupported.
 Installs: none (module cache reused read-only with `GOPROXY=off`). Test: `gofmt -l .` clean; `go vet ./...` clean; `go test ./...` all packages ok, rerun by the manager. Not checked: no UI here.
+
+## factory · review · 2026-12-08 02:49
+head: dd6bf46a99216a83e79d3c26c95b009625df1938
+verdict: pass
+notes:
+- [P2] audio/asr.go:105: input precedence for `client.Audio` differs from the OpenAI path (Data wins over Reader, where OpenAI prefers Reader); make the order uniform.
+- [P2] audio/client.go:104: when the pricing catalog holds a `volc.bigasr.auc_turbo` rule only for another provider, Doubao usage is priced by it on model-name fallback (a 60 s clip billed $0.123 in an offline check); match only Doubao's own resource rule and leave `Cost` nil otherwise.
+- [P2] internal/providers/doubao/asr.go:278: a base of `http://openspeech.bytedance.com` passes validation and the first POST sends `X-Api-Key` and the audio in cleartext; require HTTPS on the official host before sending.
+- [P2] internal/providers/doubao/asr.go:356: `Options.Doubao["callback"]` is written to `request.callback`; the standard API wants a top-level `callback`/`callback_data`; place them at the body top level.
+- [P2] internal/providers/doubao/asr.go:365: an over-limit `WithAudioFile` input builds the full base64 (~133 MiB) before `ErrAudioTooLarge`; check the raw length before encoding.
+- [P2] internal/providers/doubao/asr.go:416: a FLAC body named `v.flac` with `Options.Doubao["format"]="mp3"` still sends FLAC to turbo; reject a hint that conflicts with the sniffed content.
+- [P2] internal/providers/doubao/asr.go:579: a read timeout on the `/submit` response body after a success status loses the accepted task ID (bare `context deadline exceeded`); wrap that error with the request ID.
+- [P2] internal/providers/doubao/asr.go:678: a success status with `{"audio_info":{"duration":60000},"result":{}}` returns an empty transcript, 60 s usage and a nil error; distinguish a missing `result.text` from an explicit empty string.
+- [P3] README.md:837: the turbo example omits that `volc.bigasr.auc_turbo` cannot be enabled in the console by a new user; note it.
+- [P3] internal/providers/doubao/asr.go:256: `WithAudioModel("volc.bigasr.auc_idle")` sends the idle resource ID to `/recognize/flash`, which takes only `volc.bigasr.auc_turbo`; validate per endpoint on the official host.
+- [P3] internal/providers/doubao/asr.go:369: `Options.Doubao["format"]=" WAV "` passes the local check as `wav` but the sent `format` keeps the spaces; send the validated value.
+- [P3] internal/providers/doubao/asr.go:460: `openspeech.bytedance.com.` (trailing dot) is not seen as the official host, so the empty-key and format/size checks are skipped; trim the root dot before comparing.
+- [P3] internal/providers/doubao/asr.go:551: a redirect from `https://speech.invalid:443` to `https://speech.invalid/moved` is refused as cross-origin; compare scheme, host and effective port so an explicit `:443` equals the HTTPS default.
+- No P0 or P1. Reviewed with Codex (review-code) on 2026-12-08. `go vet ./...` and `go test ./...` pass with a throwaway HOME; OpenAI and Cloudflare transcription unchanged; no commits outside the item; `never` paths untouched.
