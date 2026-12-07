@@ -1,6 +1,6 @@
 ---
 branch: factory/FT2-doubao-speech-tts
-round: 1
+round: 2
 ---
 # Doubao Speech text-to-speech
 
@@ -54,3 +54,13 @@ notes:
 - [P3] internal/providers/doubao/speech.go:219: with no `DoubaoSpeechAPIKey` configured the client still POSTs the body and an empty auth header to the official endpoint; fail with a config error before sending when the key is empty or all whitespace and this provider is selected.
 - [P3] internal/providers/doubao/speech.go:395: `speechURL` concatenates the path by string, so a base with a query (`/proxy?tenant=test`) puts the synthesis path into the query value; append to the parsed URL's path or reject a base with a query/fragment.
 - [P3] internal/providers/doubao/speech.go:400: `isOfficialSpeechBase` compares the raw string, so the official host with an explicit `:443` is not recognized as official and skips the local range checks; compare the normalized host and effective port.
+
+## factory · 2026-12-08 01:40
+Fixed, round 2. Branch `factory/FT2-doubao-speech-tts` at `cfc18ac`, two commits: `fix(audio): harden Doubao Speech redirects, stream end and option checks`, `docs: describe Doubao Speech redirect, stream-end and option checks`.
+What changed, per review finding:
+- [P1] each request now uses a copy of the HTTP client that only follows a redirect to the same scheme/host/port and no credentials in the URL, as `internal/tokencount/http.go` does; a 307/308 to another host is refused and the key and text no longer leave the origin, an HTTPS→HTTP downgrade is refused, same-origin redirects still go through the client's own policy. Tested (cross-origin 307/308 refused and never reach the target, same-origin keeps key and body).
+- [P2] a stream that ends before any audio (`ready`+`final`, or empty audio) is now an error returned synchronously from `Speech`, not an empty success.
+- [P2] a `final` event ends the stream successfully only when `is_final` is true; `is_final` false or missing is a stream error (from `Speech` before audio, else from `resp.Audio`). A `final` with an explicit reason other than `TTS_STREAM_FINAL_REASON_CLOSED` is an error.
+Optional findings also fixed: the package initializer uses a checked assertion and only tunes a real `*http.Transport` (no import-time panic if a wrapper is installed); on the official host the range checks now run after options are merged (pitch must be an integer −12..12, `silence_duration` 0..30000 ms, per-format sample-rate and bit-rate combinations for mp3/pcm/ogg_opus); an empty or blank API key fails before the first request; an API base with a query or fragment is rejected (`/proxy` path prefix still works); the official host is recognized with an explicit `:443`, any letter case, or a trailing dot.
+Decisions and gaps: the constraint values come from the TTS 3.0 HTTP streaming doc read on 2026-12-08 (last updated 2026-12-07). A `final` with `is_final: true` and no reason is accepted; the doc names no other reason value. The new offline tests were confirmed to fail with each fix reverted. Nothing was sent to the live service, so upstream acceptance is unconfirmed.
+Installs: none. Test: `gofmt -l .` clean; `go vet ./...` clean; `go test -count=1 ./...` all packages ok (38 test packages), `-race` ok on the three changed packages. Not checked: live Doubao Speech acceptance; no UI here. One temporary file was written outside `$TMPDIR` (`/tmp/tmp.cHnPfhWUUt/`, since removed) and is recorded in `outside`.
