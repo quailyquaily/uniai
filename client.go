@@ -72,6 +72,8 @@ func New(cfg Config) *Client {
 			CloudflareAccountID: cfg.CloudflareAccountID,
 			CloudflareAPIToken:  cfg.CloudflareAPIToken,
 			CloudflareAPIBase:   cfg.CloudflareAPIBase,
+			DoubaoSpeechAPIKey:  cfg.DoubaoSpeechAPIKey,
+			DoubaoSpeechAPIBase: cfg.DoubaoSpeechAPIBase,
 			EstimateCost:        estimateAudioCost,
 		}),
 	}
@@ -420,6 +422,16 @@ func (c *Client) Audio(ctx context.Context, opts ...audio.Option) (*audio.Result
 		return nil, fmt.Errorf("audio client not configured")
 	}
 	return c.audioClient.Create(ctx, opts...)
+}
+
+// AudioTask transcribes audio by URL (WithAudioURL) with a Doubao Speech
+// file recognition task. The standard mode polls until the task ends or ctx
+// is done; see audio.Client.Task.
+func (c *Client) AudioTask(ctx context.Context, opts ...audio.Option) (*audio.Result, error) {
+	if c.audioClient == nil {
+		return nil, fmt.Errorf("audio client not configured")
+	}
+	return c.audioClient.Task(ctx, opts...)
 }
 
 // Speech synthesizes text. OpenAI requests run over the Realtime API with a

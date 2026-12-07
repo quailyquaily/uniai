@@ -10,6 +10,12 @@ import (
 type Options struct {
 	OpenAI     structs.JSONMap `json:"openai_options,omitempty"`
 	Cloudflare structs.JSONMap `json:"cloudflare_options,omitempty"`
+	// Doubao fields are merged into the Doubao Speech "request" object
+	// (enable_itn, enable_punc, corpus, ...); format, codec, rate, bits,
+	// channel and language go to the "audio" object. uniai sets model_name
+	// and show_utterances, and the URL comes from WithAudioURL. The map is
+	// not modified.
+	Doubao structs.JSONMap `json:"doubao_options,omitempty"`
 }
 
 type Request struct {
@@ -24,9 +30,15 @@ type Request struct {
 	Reader io.Reader `json:"-"`
 	// Filename and MIMEType describe the input format (e.g. "voice.ogg",
 	// "audio/ogg"). OpenAI needs one of them, or sniffable content.
-	Filename string  `json:"filename,omitempty"`
-	MIMEType string  `json:"mime_type,omitempty"`
-	Options  Options `json:"options,omitempty"`
+	Filename string `json:"filename,omitempty"`
+	MIMEType string `json:"mime_type,omitempty"`
+	// URL is the audio location for providers that download it themselves
+	// (Doubao Speech, through Client.Task).
+	URL string `json:"url,omitempty"`
+	// DoubaoMode selects the Doubao Speech API: "standard" (default,
+	// asynchronous submit and query) or "turbo" (synchronous).
+	DoubaoMode string  `json:"doubao_mode,omitempty"`
+	Options    Options `json:"options,omitempty"`
 }
 
 type Segment struct {

@@ -69,6 +69,14 @@ export TEST_CLOUDFLARE_IMAGE_MODEL=""
 export TEST_CLOUDFLARE_AUDIO_MODEL=""
 export TEST_CLOUDFLARE_AUDIO_FILEPATH=""
 
+# Doubao Speech (豆包语音) file recognition via Client.AudioTask.
+# The API downloads the audio itself, so give a public URL (wav/mp3/ogg/...).
+# TEST_DOUBAO_SPEECH_MODE: empty or "standard" (async), or "turbo".
+export TEST_DOUBAO_SPEECH_API_KEY=""
+export TEST_DOUBAO_SPEECH_API_BASE=""
+export TEST_DOUBAO_SPEECH_AUDIO_URL=""
+export TEST_DOUBAO_SPEECH_MODE=""
+
 # Jina (embeddings/classify/rerank)
 export TEST_JINA_API_KEY=""
 export TEST_JINA_API_BASE=""

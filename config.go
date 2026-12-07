@@ -5,6 +5,7 @@ import (
 
 	"github.com/quailyquaily/uniai/evaluate"
 	"github.com/quailyquaily/uniai/internal/httputil"
+	"github.com/quailyquaily/uniai/internal/providers/doubao"
 	"github.com/quailyquaily/uniai/providers/anthropic"
 	"github.com/quailyquaily/uniai/subscription"
 	"github.com/quailyquaily/uniai/subscription/claude/claudecode"
@@ -77,6 +78,11 @@ type Config struct {
 	CloudflareAPIToken  string
 	CloudflareAPIBase   string
 
+	// Doubao Speech (豆包语音, Volcengine openspeech hosts). Not
+	// OpenAI-compatible; requests authenticate with X-Api-Key.
+	DoubaoSpeechAPIKey  string
+	DoubaoSpeechAPIBase string
+
 	// Embeddings / Images / Rerank / Classify
 	OpenAIEmbeddingModel      string
 	AzureOpenAIEmbeddingModel string
@@ -90,11 +96,12 @@ type Config struct {
 }
 
 const (
-	DefaultOpenAIAPIBase     = "https://api.openai.com/v1"
-	DefaultAnthropicAPIBase  = anthropic.DefaultAPIBase
-	DefaultJinaAPIBase       = "https://api.jina.ai"
-	DefaultGeminiAPIBase     = "https://generativelanguage.googleapis.com"
-	DefaultCloudflareAPIBase = "https://api.cloudflare.com/client/v4"
+	DefaultOpenAIAPIBase       = "https://api.openai.com/v1"
+	DefaultAnthropicAPIBase    = anthropic.DefaultAPIBase
+	DefaultJinaAPIBase         = "https://api.jina.ai"
+	DefaultGeminiAPIBase       = "https://generativelanguage.googleapis.com"
+	DefaultCloudflareAPIBase   = "https://api.cloudflare.com/client/v4"
+	DefaultDoubaoSpeechAPIBase = doubao.DefaultAPIBase
 )
 
 func (cfg Config) withDefaults() Config {
@@ -120,6 +127,9 @@ func (cfg Config) withDefaults() Config {
 	}
 	if cfg.CloudflareAPIBase == "" {
 		cfg.CloudflareAPIBase = DefaultCloudflareAPIBase
+	}
+	if cfg.DoubaoSpeechAPIBase == "" {
+		cfg.DoubaoSpeechAPIBase = DefaultDoubaoSpeechAPIBase
 	}
 	return cfg
 }

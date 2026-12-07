@@ -65,3 +65,12 @@ func TestConfigMetaPreservesCustomOpenAIAPIBase(t *testing.T) {
 		t.Fatalf("Meta API base = %q", cfg.APIBase)
 	}
 }
+
+func TestConfigDoubaoSpeechAPIBase(t *testing.T) {
+	if got := (Config{}).withDefaults().DoubaoSpeechAPIBase; got != "https://openspeech.bytedance.com" {
+		t.Fatalf("default DoubaoSpeechAPIBase = %q", got)
+	}
+	if got := (Config{DoubaoSpeechAPIBase: "http://proxy"}).withDefaults().DoubaoSpeechAPIBase; got != "http://proxy" {
+		t.Fatalf("custom DoubaoSpeechAPIBase = %q", got)
+	}
+}
