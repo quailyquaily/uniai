@@ -20,6 +20,9 @@ func (c *Client) Evaluate(ctx context.Context, req evaluate.Request) (*evaluate.
 	if req.Provider == "" {
 		req.Provider = "typesafe"
 	}
+	if req.Provider == arkProviderAlias {
+		req.Provider = "ark"
+	}
 	if req.Model == "" {
 		req.Model = c.cfg.EvaluateModel
 	}
@@ -64,7 +67,7 @@ func (c *Client) Evaluate(ctx context.Context, req evaluate.Request) (*evaluate.
 		return nil, fmt.Errorf("%w: provider %q has no native Evaluate path", evaluate.ErrUnsupported, req.Provider)
 	}
 	switch req.Provider {
-	case "openai", "deepseek", "xai", "groq", "meta", "openai_resp", "openai_codex", "xai_oauth", "sakana", "gemini", "azure", "anthropic", "claude_oauth", "bedrock", "cloudflare":
+	case "openai", "deepseek", "xai", "groq", "meta", "ark", "openai_resp", "openai_codex", "xai_oauth", "sakana", "gemini", "azure", "anthropic", "claude_oauth", "bedrock", "cloudflare":
 	default:
 		return nil, fmt.Errorf("%w: provider %q has no Chat emulation path", evaluate.ErrUnsupported, req.Provider)
 	}

@@ -157,6 +157,27 @@ func TestBuildClientConfigUsesReferencedEnvironmentKey(t *testing.T) {
 			},
 		},
 		{
+			name:     "ark",
+			provider: "ark",
+			assert: func(t *testing.T, cfg uniai.Config) {
+				if cfg.OpenAIAPIKey != "provider-secret" || cfg.OpenAIAPIBase != "https://example.test/v1" || cfg.Provider != "ark" {
+					t.Fatalf("unexpected Ark config: %#v", cfg)
+				}
+			},
+		},
+		{
+			name:     "doubao alias",
+			provider: "doubao",
+			assert: func(t *testing.T, cfg uniai.Config) {
+				if cfg.OpenAIAPIKey != "provider-secret" || cfg.OpenAIModel != "model" || cfg.Provider != "doubao" {
+					t.Fatalf("unexpected Doubao config: %#v", cfg)
+				}
+				if got := uniai.New(cfg).GetConfig().Provider; got != "ark" {
+					t.Fatalf("doubao resolved to %q, want ark", got)
+				}
+			},
+		},
+		{
 			name:     "openai codex",
 			provider: "openai_codex",
 			assert: func(t *testing.T, cfg uniai.Config) {

@@ -1,0 +1,118 @@
+package uniai
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/evaluate"
+)
+
+func TestConfigArkResolvesAPIBase(t *testing.T) {
+	const byteplus = "https://ark.ap-southeast.bytepluses.com/api/v3"
+	for _, tt := range []struct {
+		name, provider, base, want string
+	}{
+		{"default", "ark", "", arkAPIBase},
+		{"openai default base", "ark", DefaultOpenAIAPIBase, arkAPIBase},
+		{"byteplus region", "ark", byteplus, byteplus},
+		{"doubao alias", "doubao", "", arkAPIBase},
+		{"doubao alias with region", "doubao", byteplus, byteplus},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := New(Config{Provider: tt.provider, OpenAIAPIBase: tt.base, OpenAIModel: "doubao-seed-2-1-pro-260915"}).GetConfig()
+			if cfg.Provider != "ark" || cfg.APIBase != tt.want || cfg.Model != "doubao-seed-2-1-pro-260915" {
+				t.Fatalf("got %#v, want provider ark, base %q", cfg, tt.want)
+			}
+		})
+	}
+	if got := resolveArkAPIBase(""); got != "https://ark.cn-beijing.volces.com/api/v3" {
+		t.Fatalf("Ark default base = %q", got)
+	}
+}
+
+func TestClientChatRoutesArkToChatCompletions(t *testing.T) {
+	for _, provider := range []string{"ark", "doubao"} {
+		t.Run(provider, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/v3/chat/completions" {
+					t.Errorf("unexpected path: %s", r.URL.Path)
+				}
+				if got := r.Header.Get("Authorization"); got != "Bearer ark-key" {
+					t.Errorf("expected Ark bearer token, got %q", got)
+				}
+				var payload map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					t.Errorf("decode request: %v", err)
+				}
+				if payload["model"] != "doubao-seed-2-1-pro-260915" {
+					t.Errorf("model = %v", payload["model"])
+				}
+				if payload["thinking"] == nil {
+					t.Errorf("reasoning effort none did not disable thinking: %v", payload)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{
+					"id": "021-ark",
+					"object": "chat.completion",
+					"created": 0,
+					"model": "doubao-seed-2-1-pro-260915",
+					"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "ok", "reasoning_content": "thought"}}],
+					"usage": {"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110,
+						"prompt_tokens_details": {"cached_tokens": 40},
+						"completion_tokens_details": {"reasoning_tokens": 4}}
+				}`))
+			}))
+			defer server.Close()
+
+			client := New(Config{OpenAIAPIKey: "ark-key", OpenAIAPIBase: server.URL + "/api/v3", OpenAIModel: "doubao-seed-2-1-pro-260915"})
+			resp, err := client.Chat(context.Background(),
+				chat.WithProvider(provider),
+				chat.WithMessages(chat.User("hello")),
+				chat.WithReasoningEffort(chat.ReasoningEffortNone),
+			)
+			if err != nil {
+				t.Fatalf("chat: %v", err)
+			}
+			if resp.Text != "ok" || len(resp.Messages) != 1 || resp.Messages[0].ReasoningContent != "thought" {
+				t.Fatalf("unexpected result: %#v", resp)
+			}
+			if resp.Usage.InputTokens != 100 || resp.Usage.Cache.CachedInputTokens != 40 {
+				t.Fatalf("unexpected usage: %#v", resp.Usage)
+			}
+		})
+	}
+}
+
+func TestEvaluateAcceptsArkChatEmulation(t *testing.T) {
+	for _, provider := range []string{"ark", "doubao"} {
+		t.Run(provider, func(t *testing.T) {
+			var calls int
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				if r.URL.Path != "/api/v3/chat/completions" {
+					t.Errorf("unexpected path: %s", r.URL.Path)
+				}
+				http.Error(w, `{"error":{"message":"stop here"}}`, http.StatusBadRequest)
+			}))
+			defer server.Close()
+
+			c := New(Config{OpenAIAPIKey: "key", OpenAIAPIBase: server.URL + "/api/v3"})
+			req := emulationRequest()
+			req.Provider = provider
+			req.Model = "doubao-seed-2-1-lite-260915"
+			req.EmulationMode = evaluate.EmulationForce
+			_, err := c.Evaluate(context.Background(), req)
+			if err == nil || errors.Is(err, evaluate.ErrUnsupported) {
+				t.Fatalf("expected the upstream error from the Chat path, got %v", err)
+			}
+			if calls != 1 {
+				t.Fatalf("expected one Chat Completions call, got %d", calls)
+			}
+		})
+	}
+}

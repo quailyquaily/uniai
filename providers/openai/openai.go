@@ -237,7 +237,7 @@ func applyModelParameterOverlay(params *openai.ChatCompletionNewParams, hasPromp
 		return
 	}
 	model := string(params.Model)
-	if modelcompat.DeepSeekUsesThinkingMode(model) && params.ReasoningEffort == "none" {
+	if (modelcompat.DeepSeekUsesThinkingMode(model) || modelcompat.ArkSeedUsesThinkingMode(model)) && params.ReasoningEffort == "none" {
 		params.SetExtraFields(map[string]any{"thinking": map[string]string{"type": "disabled"}})
 		params.ReasoningEffort = ""
 	}

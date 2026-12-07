@@ -39,6 +39,9 @@ func (c *Client) ListModels(ctx context.Context, provider string) ([]ModelInfo, 
 	if provider == "" {
 		provider = "openai"
 	}
+	if provider == arkProviderAlias {
+		provider = "ark"
+	}
 	base, path, key, format := c.cfg.OpenAIAPIBase, "/models", c.cfg.OpenAIAPIKey, "openai"
 	headers := make(http.Header)
 	switch provider {
@@ -57,6 +60,10 @@ func (c *Client) ListModels(ctx context.Context, provider string) ([]ModelInfo, 
 		base = resolveMetaAPIBase(base)
 	case "sakana":
 		base = resolveSakanaAPIBase(base)
+	case "ark":
+		// No API-key, OpenAI-compatible /models endpoint could be confirmed
+		// against Ark's documentation, so do not send the key to a guessed path.
+		return nil, fmt.Errorf("ListModels is not supported for provider %q: Volcengine Ark has no confirmed OpenAI-compatible /models endpoint", provider)
 	case "anthropic":
 		base, key, format = c.cfg.AnthropicAPIBase, c.cfg.AnthropicAPIKey, provider
 		headers.Set("x-api-key", key)

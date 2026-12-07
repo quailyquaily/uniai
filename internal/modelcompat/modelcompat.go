@@ -79,6 +79,34 @@ func DeepSeekUsesThinkingMode(model string) bool {
 		modelHasPrefix(model, "deepseek-v4-flash") || modelHasPrefix(model, "deepseek-v4-pro")
 }
 
+// arkSeedThinkingModels lists the Volcengine Ark Doubao Seed model IDs that
+// support deep thinking. Seed models think by default; Chat Completions turns
+// it off with thinking.type=disabled. The set is explicit, not inferred from the
+// family name, because some Seed models (doubao-seed-character-251128) cannot
+// think. IDs and thinking support come from the owner-supplied list dated
+// 2026-12-07 for https://www.volcengine.com/docs/82379/1330310. That page is
+// JavaScript-rendered and could not be fetched from the build environment, so
+// every entry is unverified; see README "Ark (Doubao)".
+var arkSeedThinkingModels = map[string]bool{
+	"doubao-seed-2-1-pro-260915":     true,
+	"doubao-seed-2-1-lite-260915":    true,
+	"doubao-seed-2-1-turbo-260628":   true,
+	"doubao-seed-2-1-pro-260628":     true,
+	"doubao-seed-2-0-pro-260215":     true,
+	"doubao-seed-2-0-lite-260428":    true,
+	"doubao-seed-2-0-mini-260428":    true,
+	"doubao-seed-character-260628":   true,
+	"doubao-seed-translation-250915": true,
+}
+
+// ArkSeedUsesThinkingMode reports whether model is a Doubao Seed model on
+// Volcengine Ark that accepts thinking.type=disabled. Matching is exact on the
+// normalized model ID; Ark endpoint IDs (ep-...) and unlisted models return
+// false, so no thinking field is added for them.
+func ArkSeedUsesThinkingMode(model string) bool {
+	return arkSeedThinkingModels[Normalize(model)]
+}
+
 func AnthropicDropsSamplingParameters(model string) bool {
 	model = Normalize(model)
 	return strings.Contains(model, "fable-5") ||

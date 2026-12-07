@@ -43,6 +43,28 @@ func TestCLIEnvironmentAndOverrides(t *testing.T) {
 	}
 }
 
+func TestCLIArkProviderAndAlias(t *testing.T) {
+	for _, provider := range []string{"ark", "doubao"} {
+		getenv := env(map[string]string{"EVALUATE_PROVIDER": provider, "OPENAI_MODEL": "doubao-seed-2-1-lite-260915", "ARK_API_KEY": "ark-key", "OPENAI_API_BASE": "https://ark.ap-southeast.bytepluses.com/api/v3"})
+		o, err := parseOptions(nil, getenv, &bytes.Buffer{})
+		if err != nil {
+			t.Fatalf("%s: %v", provider, err)
+		}
+		if o.request.Provider != provider || o.request.Model != "doubao-seed-2-1-lite-260915" {
+			t.Fatalf("%s: %#v", provider, o.request)
+		}
+		cfg, err := clientConfig(o, getenv)
+		if err != nil || cfg.OpenAIAPIKey != "ark-key" || cfg.OpenAIAPIBase != "https://ark.ap-southeast.bytepluses.com/api/v3" {
+			t.Fatalf("%s: configuration mismatch: %#v %v", provider, cfg, err)
+		}
+		fallback := env(map[string]string{"EVALUATE_PROVIDER": provider, "OPENAI_MODEL": "m", "OPENAI_API_KEY": "shared"})
+		o, _ = parseOptions(nil, fallback, &bytes.Buffer{})
+		if cfg, err := clientConfig(o, fallback); err != nil || cfg.OpenAIAPIKey != "shared" {
+			t.Fatalf("%s: OPENAI_API_KEY fallback: %#v %v", provider, cfg, err)
+		}
+	}
+}
+
 func TestListAndDryRunNeedNoCredentials(t *testing.T) {
 	for _, args := range [][]string{{"--list", "--limit", "3"}, {"--list", "--domain", "crypto", "--language", "ja", "--limit", "2"}, {"--dry-run", "--limit", "2", "--repeat", "3", "--warmup", "1"}} {
 		var stdout, stderr bytes.Buffer

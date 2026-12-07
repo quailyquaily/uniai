@@ -252,7 +252,7 @@ func TestListModelsCancellationAndUnsupported(t *testing.T) {
 	if _, err := c.ListModels(ctx, ""); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancellation lost: %v", err)
 	}
-	for _, provider := range []string{"azure", "bedrock", "claude_oauth", "xai_oauth", "unknown"} {
+	for _, provider := range []string{"azure", "bedrock", "claude_oauth", "xai_oauth", "ark", "doubao", "unknown"} {
 		if _, err := c.ListModels(context.Background(), provider); err == nil || !strings.Contains(err.Error(), "not supported") {
 			t.Errorf("%s: %v", provider, err)
 		}

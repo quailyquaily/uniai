@@ -283,6 +283,11 @@ func annotateAPIErrorMessage(msg, provider, apiBase string) string {
 	if strings.Contains(lower, "content-type 'text/html") || strings.Contains(lower, "not 'application/json'") {
 		base := strings.TrimRight(strings.TrimSpace(apiBase), "/")
 		switch provider {
+		case "ark", "doubao":
+			if base == "" {
+				return msg + "; hint: got HTML instead of JSON, check provider endpoint or proxy settings"
+			}
+			return msg + "; hint: Ark api_base usually ends with /api/v3 (example: https://ark.cn-beijing.volces.com/api/v3)"
 		case "openai", "deepseek", "xai", "groq", "meta":
 			if base == "" {
 				return msg + "; hint: got HTML instead of JSON, check provider endpoint or proxy settings"

@@ -90,6 +90,9 @@ func (c *Client) Chat(ctx context.Context, opts ...chat.Option) (*chat.Result, e
 	if providerName == "" {
 		providerName = "openai"
 	}
+	if providerName == arkProviderAlias {
+		providerName = "ark"
+	}
 	req.Provider = providerName
 	mode := req.Options.ToolsEmulationMode
 	if mode == "" {
@@ -210,7 +213,7 @@ func (c *Client) resolveChatRequestedModel(providerName string, req *chat.Reques
 
 func (c *Client) chatOnce(ctx context.Context, providerName string, req *chat.Request) (*chat.Result, error) {
 	switch providerName {
-	case "openai", "deepseek", "xai", "groq", "meta":
+	case "openai", "deepseek", "xai", "groq", "meta", "ark":
 		base := c.cfg.OpenAIAPIBase
 		switch providerName {
 		case "deepseek":
@@ -221,6 +224,8 @@ func (c *Client) chatOnce(ctx context.Context, providerName string, req *chat.Re
 			base = groqAPIBase
 		case "meta":
 			base = resolveMetaAPIBase(c.cfg.OpenAIAPIBase)
+		case "ark":
+			base = resolveArkAPIBase(c.cfg.OpenAIAPIBase)
 		}
 
 		p, err := openai.New(openai.Config{

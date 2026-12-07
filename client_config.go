@@ -6,6 +6,14 @@ const (
 	groqAPIBase     = "https://api.groq.com/openai/v1"
 	sakanaAPIBase   = "https://api.sakana.ai/v1"
 	metaAPIBase     = "https://api.ai.meta.com/v1"
+	// arkAPIBase is Volcengine Ark's Beijing region. Other regions, such as
+	// BytePlus ModelArk (https://ark.ap-southeast.bytepluses.com/api/v3), are
+	// selected through Config.OpenAIAPIBase.
+	arkAPIBase = "https://ark.cn-beijing.volces.com/api/v3"
+
+	// arkProviderAlias is accepted wherever the provider name "ark" is.
+	// Ark also hosts non-Doubao models, so "ark" is the canonical name.
+	arkProviderAlias = "doubao"
 )
 
 // ClientConfigView is a non-sensitive view of runtime client config.
@@ -22,6 +30,9 @@ func (c *Client) GetConfig() ClientConfigView {
 	provider := c.cfg.Provider
 	if provider == "" {
 		provider = "openai"
+	}
+	if provider == arkProviderAlias {
+		provider = "ark"
 	}
 
 	out := ClientConfigView{
@@ -47,6 +58,9 @@ func (c *Client) GetConfig() ClientConfigView {
 	case "meta":
 		out.Model = c.cfg.OpenAIModel
 		out.APIBase = resolveMetaAPIBase(c.cfg.OpenAIAPIBase)
+	case "ark":
+		out.Model = c.cfg.OpenAIModel
+		out.APIBase = resolveArkAPIBase(c.cfg.OpenAIAPIBase)
 	case "gemini":
 		out.Model = c.cfg.GeminiModel
 		if out.Model == "" {
@@ -87,6 +101,15 @@ func resolveSakanaAPIBase(openAIAPIBase string) string {
 func resolveMetaAPIBase(openAIAPIBase string) string {
 	if openAIAPIBase == "" || openAIAPIBase == DefaultOpenAIAPIBase {
 		return metaAPIBase
+	}
+	return openAIAPIBase
+}
+
+// resolveArkAPIBase returns the Ark Beijing base unless OpenAIAPIBase names
+// another endpoint, such as the BytePlus ModelArk region.
+func resolveArkAPIBase(openAIAPIBase string) string {
+	if openAIAPIBase == "" || openAIAPIBase == DefaultOpenAIAPIBase {
+		return arkAPIBase
 	}
 	return openAIAPIBase
 }
