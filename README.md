@@ -405,9 +405,12 @@ for this update.
 `ListModels`, `Evaluate`, and the `cmd/` tools. The default base is Ark Beijing,
 `https://ark.cn-beijing.volces.com/api/v3`, so requests go to
 `{base}/chat/completions` with `Authorization: Bearer <OpenAIAPIKey>`. An empty
-`OpenAIAPIBase` or the OpenAI default base (with or without a trailing slash)
-selects Beijing, so an Ark key is never sent to OpenAI; any other value is
-used as-is, for example BytePlus ModelArk at
+`OpenAIAPIBase`, or any value that reaches the same service as the OpenAI
+default base, selects Beijing, so an Ark key is never sent to OpenAI. The
+comparison parses the URL and matches scheme, host (case-insensitive),
+effective port, and path (ignoring trailing slashes), so
+`https://api.openai.com:443/v1/` also selects Beijing. Any other value is used
+as-is, for example BytePlus ModelArk at
 `https://ark.ap-southeast.bytepluses.com/api/v3`.
 
 ```go

@@ -24,6 +24,13 @@ func TestConfigArkResolvesAPIBase(t *testing.T) {
 		{"openai default base", "ark", DefaultOpenAIAPIBase, arkAPIBase},
 		{"openai default base with trailing slash", "ark", DefaultOpenAIAPIBase + "/", arkAPIBase},
 		{"openai default base with trailing slashes", "doubao", DefaultOpenAIAPIBase + "//", arkAPIBase},
+		{"openai default base with explicit port", "ark", "https://api.openai.com:443/v1", arkAPIBase},
+		{"openai default base with case and dot", "ark", " HTTPS://API.OpenAI.com.:443/v1/ ", arkAPIBase},
+		{"openai default base with query", "ark", "https://api.openai.com/v1?x=1", arkAPIBase},
+		// A different scheme, port, or path is another endpoint.
+		{"openai other port", "ark", "https://api.openai.com:8443/v1", "https://api.openai.com:8443/v1"},
+		{"openai other path", "ark", "https://api.openai.com/v2", "https://api.openai.com/v2"},
+		{"openai plain http", "ark", "http://api.openai.com/v1", "http://api.openai.com/v1"},
 		{"byteplus region", "ark", byteplus, byteplus},
 		{"doubao alias", "doubao", "", arkAPIBase},
 		{"doubao alias with region", "doubao", byteplus, byteplus},
@@ -132,10 +139,23 @@ func useArkTestTransport(t *testing.T, fn rootRoundTripFunc) {
 	t.Cleanup(func() { httputil.DefaultClient = original; http.DefaultTransport = originalTransport })
 }
 
-// A configured OpenAI default base, with or without a trailing slash, must not
-// send the Ark key to api.openai.com.
+// arkOpenAIDefaultBaseSpellings all reach the OpenAI default service, so none
+// of them may receive the Ark key.
+var arkOpenAIDefaultBaseSpellings = []string{
+	"",
+	DefaultOpenAIAPIBase,
+	DefaultOpenAIAPIBase + "/",
+	DefaultOpenAIAPIBase + "//",
+	"https://api.openai.com:443/v1",
+	"https://api.openai.com:443/v1/",
+	"HTTPS://API.OPENAI.COM/v1",
+	"https://api.openai.com.:443/v1",
+}
+
+// A configured base that reaches the OpenAI default service, however it is
+// spelled, must not send the Ark key to api.openai.com.
 func TestClientChatArkIgnoresOpenAIDefaultBaseWithTrailingSlash(t *testing.T) {
-	for _, base := range []string{"", DefaultOpenAIAPIBase, DefaultOpenAIAPIBase + "/", DefaultOpenAIAPIBase + "//"} {
+	for _, base := range arkOpenAIDefaultBaseSpellings {
 		t.Run(base, func(t *testing.T) {
 			var hosts []string
 			useArkTestTransport(t, func(r *http.Request) (*http.Response, error) {

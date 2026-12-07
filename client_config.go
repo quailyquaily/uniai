@@ -1,6 +1,9 @@
 package uniai
 
-import "strings"
+import (
+	"net/url"
+	"strings"
+)
 
 const (
 	deepseekAPIBase = "https://api.deepseek.com"
@@ -108,13 +111,55 @@ func resolveMetaAPIBase(openAIAPIBase string) string {
 }
 
 // resolveArkAPIBase returns the Ark Beijing base unless OpenAIAPIBase names
-// another endpoint, such as the BytePlus ModelArk region. The OpenAI default
-// is recognized with or without trailing slashes, so an Ark key is never sent
-// to api.openai.com.
+// another endpoint, such as the BytePlus ModelArk region. A base that reaches
+// the same service as the OpenAI default is not an override, so an Ark key is
+// never sent to api.openai.com.
 func resolveArkAPIBase(openAIAPIBase string) string {
-	trimmed := strings.TrimRight(strings.TrimSpace(openAIAPIBase), "/")
-	if trimmed == "" || trimmed == DefaultOpenAIAPIBase {
+	if strings.TrimSpace(openAIAPIBase) == "" || isOpenAIDefaultAPIBase(openAIAPIBase) {
 		return arkAPIBase
 	}
 	return openAIAPIBase
+}
+
+// isOpenAIDefaultAPIBase reports whether base reaches the same service as
+// DefaultOpenAIAPIBase. The URLs are parsed and compared by scheme, host
+// (case-insensitive, ignoring a trailing dot), effective port, and path
+// (ignoring trailing slashes), so "https://API.openai.com:443/v1/" matches.
+// User info, query, and fragment do not change the destination and are
+// ignored.
+func isOpenAIDefaultAPIBase(base string) bool {
+	got, ok := parseAPIBaseEndpoint(base)
+	if !ok {
+		return false
+	}
+	want, _ := parseAPIBaseEndpoint(DefaultOpenAIAPIBase)
+	return got == want
+}
+
+type apiBaseEndpoint struct {
+	scheme, host, port, path string
+}
+
+func parseAPIBaseEndpoint(base string) (apiBaseEndpoint, bool) {
+	u, err := url.Parse(strings.TrimSpace(base))
+	if err != nil || u.Host == "" {
+		return apiBaseEndpoint{}, false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	port := u.Port()
+	if port == "" {
+		switch scheme {
+		case "https":
+			port = "443"
+		case "http":
+			port = "80"
+		}
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	return apiBaseEndpoint{
+		scheme: scheme,
+		host:   host,
+		port:   strings.TrimLeft(port, "0"),
+		path:   strings.TrimRight(u.EscapedPath(), "/"),
+	}, true
 }
