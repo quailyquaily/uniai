@@ -199,9 +199,19 @@ Prices are USD per million tokens. Limits of the local estimate:
   cannot be expressed in this schema and is not modelled. Cache hits are priced
   at the cached-input rate when the response reports
   `prompt_tokens_details.cached_tokens`.
-- **Audio input** rates (`seed-2-0-lite-260428`, `seed-2-0-mini-260428`) and
-  **Flex** (about 50% of standard input and output) and **Batch** pricing are
-  not modelled. Override `Config.Pricing` for those.
+- **Audio input** rates (`seed-2-0-lite-260428`, `seed-2-0-mini-260428`) are
+  not modelled.
+- **Service tiers.** The rules hold standard (online) rates only. **Fast**
+  (billed above standard), **Flex** (about 50% of standard input and output),
+  and **Batch** have their own rates, and the schema has no per-tier rule. On
+  the `ark` provider, `Client.Chat` therefore makes no estimate
+  (`Usage.Cost` stays nil, on the result and on the stream's done event) when
+  raw `service_tier` is set to anything other than `default` or `auto`, or
+  when a non-streaming or final result reports such a `service_tier`. A
+  streamed request without a raw `service_tier` can still be estimated on its
+  done event before the returned tier is known. Compute tier costs from
+  `Usage` yourself. `PricingCatalog.EstimateChatCost` does not see the tier
+  and always applies the standard rule.
 
 Still unpriced:
 

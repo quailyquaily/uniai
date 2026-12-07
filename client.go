@@ -140,7 +140,7 @@ func (c *Client) Chat(ctx context.Context, opts ...chat.Option) (*chat.Result, e
 }
 
 func (c *Client) annotateChatResultCost(providerName string, req *chat.Request, resp *chat.Result) {
-	if resp == nil || resp.Usage.Cost != nil || c.cfg.Pricing == nil {
+	if resp == nil || resp.Usage.Cost != nil || c.cfg.Pricing == nil || arkServiceTierUnpriced(providerName, req, resp) {
 		return
 	}
 	model := c.resolveChatCostModel(providerName, req, resp)
@@ -155,7 +155,7 @@ func (c *Client) wrapChatStreamCost(providerName string, req *chat.Request, onSt
 	}
 	model := c.resolveChatRequestedModel(providerName, req)
 	return func(ev chat.StreamEvent) error {
-		if ev.Done && ev.Usage != nil && ev.Usage.Cost == nil && c.cfg.Pricing != nil {
+		if ev.Done && ev.Usage != nil && ev.Usage.Cost == nil && c.cfg.Pricing != nil && !arkServiceTierUnpriced(providerName, req, nil) {
 			usage := *ev.Usage
 			if cost, ok := c.estimateChatUsageCost(providerName, req, model, usage); ok {
 				usage.Cost = cost

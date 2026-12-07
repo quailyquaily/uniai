@@ -538,8 +538,10 @@ and `token_limits.max_output_token_length` are mapped to `InputTokenLimit` and
 in `ModelInfo.Raw`.
 
 Pricing: the default catalog prices the BytePlus `seed-*` IDs above from
-BytePlus's USD page, using input-length tiers. Volcengine `doubao-*` IDs have
-only CNY prices and remain unpriced. See
+BytePlus's USD page, using input-length tiers, at standard rates only: an `ark`
+request with raw `service_tier` other than `default` or `auto` (for example
+`fast`, `flex`), or a result reporting one, gets no `Usage.Cost`. Volcengine
+`doubao-*` IDs have only CNY prices and remain unpriced. See
 [`docs/pricing.md`](docs/pricing.md#volcengine-ark-doubao-and-byteplus-modelark)
 for the 128K boundary and other limits.
 

@@ -8,8 +8,9 @@
 # 2026-12-05). The page's "128K" tier unit is not defined; 131072 (128 x 1024)
 # is used because Ark reports "1024K" context as 1048576 tokens. Volcengine
 # `doubao-*` IDs have only CNY prices and stay unpriced (no conversion). Cache
-# storage ($0.0083 per million tokens per hour), audio input, and Flex/Batch
-# rates are not modelled; see docs/pricing.md.
+# storage ($0.0083 per million tokens per hour), audio input, and Fast/Flex/
+# Batch rates are not modelled; ark requests on those tiers get no estimate.
+# See docs/pricing.md.
 # Previous refresh on 2026-12-05: DeepSeek Flash and V4 Pro rates unchanged
 # (https://api-docs.deepseek.com/quick_start/pricing); added the versioned
 # `deepseek-v4.1-flash` and `deepseek-v4.1-flash-1017` aliases.
@@ -1261,7 +1262,8 @@ chat:
   # BytePlus ModelArk (Seed), standard rates, verified 2026-12-08:
   # https://docs.byteplus.com/en/docs/modelark/model-pricing
   # Tiers are by prompt length: [0, 128K] and (128K, 256K]; K taken as 1024.
-  # Cache storage, audio input, Flex, and Batch rates are not modelled.
+  # Cache storage, audio input, Fast, Flex, and Batch rates are not modelled;
+  # ark requests on a non-standard service_tier get no estimate.
   - inference_provider: ark
     model: dola-seed-2-1-turbo-260628
     # Single [0, 256K] tier.

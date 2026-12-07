@@ -153,3 +153,71 @@ func TestClientChatArkUsesPricingOverride(t *testing.T) {
 	assertNearlyEqual(t, resp.Usage.Cost.CachedInput, 1000*0.2/1_000_000)
 	assertNearlyEqual(t, resp.Usage.Cost.Output, 100*20.0/1_000_000)
 }
+
+// The default catalog holds BytePlus standard rates only, so an ark request
+// on another service tier (requested or returned) gets no estimate.
+func TestClientChatArkSkipsEstimateOffStandardTier(t *testing.T) {
+	for _, tt := range []struct {
+		name, requestTier, responseTier string
+		stream, wantCost                bool
+	}{
+		{"standard", "", "default", false, true},
+		{"auto", "auto", "default", false, true},
+		{"requested fast", "fast", "fast", false, false},
+		{"requested flex", "flex", "default", false, false},
+		{"returned fast", "", "fast", false, false},
+		{"streamed standard", "", "default", true, true},
+		{"streamed fast", "fast", "fast", true, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				usage := `"usage":{"prompt_tokens":1000,"completion_tokens":100,"total_tokens":1100}`
+				if tt.stream {
+					w.Header().Set("Content-Type", "text/event-stream")
+					fmt.Fprintf(w, "data: %s\n\n", `{"id":"x","object":"chat.completion.chunk","created":0,"model":"seed-2-0-lite-260428","service_tier":"`+tt.responseTier+`","choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
+					fmt.Fprintf(w, "data: %s\n\n", `{"id":"x","object":"chat.completion.chunk","created":0,"model":"seed-2-0-lite-260428","service_tier":"`+tt.responseTier+`","choices":[],`+usage+`}`)
+					fmt.Fprint(w, "data: [DONE]\n\n")
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"id":"x","object":"chat.completion","created":0,"model":"seed-2-0-lite-260428","service_tier":"` + tt.responseTier + `",
+					"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}],` + usage + `}`))
+			}))
+			defer server.Close()
+
+			client := New(Config{Provider: "ark", OpenAIAPIKey: "k", OpenAIAPIBase: server.URL + "/api/v3", OpenAIModel: "seed-2-0-lite-260428", Pricing: DefaultPricingCatalog()})
+			opts := []chat.Option{chat.WithMessages(chat.User("hi"))}
+			if tt.requestTier != "" {
+				opts = append(opts, chat.WithOpenAIOptions(map[string]any{"service_tier": tt.requestTier}))
+			}
+			var doneUsage *chat.Usage
+			if tt.stream {
+				opts = append(opts, chat.WithOnStream(func(ev chat.StreamEvent) error {
+					if ev.Done {
+						doneUsage = ev.Usage
+					}
+					return nil
+				}))
+			}
+			resp, err := client.Chat(context.Background(), opts...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := resp.Usage.Cost != nil; got != tt.wantCost {
+				t.Fatalf("result cost present = %v, want %v (%#v)", got, tt.wantCost, resp.Usage.Cost)
+			}
+			if tt.wantCost {
+				// 1,000 uncached input and 100 output tokens at $0.25 / $2.00 per million.
+				assertNearlyEqual(t, resp.Usage.Cost.Total, 0.00045)
+			}
+			if tt.stream {
+				if doneUsage == nil {
+					t.Fatal("no usage on the done event")
+				}
+				if got := doneUsage.Cost != nil; got != tt.wantCost {
+					t.Fatalf("stream cost present = %v, want %v", got, tt.wantCost)
+				}
+			}
+		})
+	}
+}
