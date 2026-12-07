@@ -56,6 +56,8 @@ func (c *Client) Create(ctx context.Context, opts ...Option) (*Result, error) {
 	var (
 		respData []byte
 		err      error
+		// pricingModel is the model the usage is priced as.
+		pricingModel = req.Model
 	)
 	switch provider {
 	case "openai":
@@ -86,7 +88,7 @@ func (c *Client) Create(ctx context.Context, opts ...Option) (*Result, error) {
 		}
 		respData, err = cloudflare.Transcribe(ctx, c.cfg.CloudflareAPIToken, c.cfg.CloudflareAPIBase, c.cfg.CloudflareAccountID, req.Model, audio, req.Options.Cloudflare)
 	case "doubao_speech":
-		return nil, fmt.Errorf("doubao_speech only transcribes audio by URL; use Client.Task (uniai Client.AudioTask) with WithAudioURL")
+		respData, pricingModel, err = c.transcribeDoubao(ctx, req)
 	default:
 		return nil, fmt.Errorf("unknown provider: %s", provider)
 	}
@@ -99,7 +101,7 @@ func (c *Client) Create(ctx context.Context, opts ...Option) (*Result, error) {
 		return nil, err
 	}
 	if out.Usage != nil && out.Usage.Cost == nil && c.cfg.EstimateCost != nil {
-		if cost, ok := c.cfg.EstimateCost(provider, req.Model, *out.Usage); ok {
+		if cost, ok := c.cfg.EstimateCost(provider, pricingModel, *out.Usage); ok {
 			out.Usage.Cost = cost
 		}
 	}

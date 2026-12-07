@@ -215,6 +215,32 @@ func TestOtherFeatures(t *testing.T) {
 
 	})
 
+	t.Run("doubao_speech_audio", func(t *testing.T) {
+		key, audioPath := env("TEST_DOUBAO_SPEECH_API_KEY"), env("TEST_DOUBAO_SPEECH_AUDIO_FILEPATH")
+		if key == "" || audioPath == "" {
+			t.Skip("TEST_DOUBAO_SPEECH_API_KEY or TEST_DOUBAO_SPEECH_AUDIO_FILEPATH not set")
+		}
+		data, err := os.ReadFile(audioPath)
+		if err != nil {
+			t.Fatalf("read audio file: %v", err)
+		}
+		client := New(Config{DoubaoSpeechAPIKey: key, DoubaoSpeechAPIBase: env("TEST_DOUBAO_SPEECH_API_BASE")})
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+
+		resp, err := client.Audio(ctx,
+			WithAudioProvider("doubao_speech"),
+			WithAudioFile(data, filepath.Base(audioPath), ""),
+		)
+		if err != nil {
+			t.Fatalf("doubao speech audio failed: %v", err)
+		}
+		fmt.Printf("\n\ndoubao_speech - Audio Text: %s (usage %+v)\n\n", resp.Text, resp.Usage)
+		if strings.TrimSpace(resp.Text) == "" {
+			t.Fatalf("expected transcription text, got: %#v", resp)
+		}
+	})
+
 	t.Run("doubao_speech_task", func(t *testing.T) {
 		// The Doubao file APIs download the audio themselves, so the test
 		// takes a public URL, not a file path.

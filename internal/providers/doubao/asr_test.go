@@ -1,7 +1,9 @@
 package doubao
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -62,11 +64,14 @@ func newFakeServer(t *testing.T, submitStatus string, statuses ...string) *fakeS
 		} else {
 			w.Header().Set("X-Api-Message", "OK")
 		}
-		if status == StatusSuccess && r.URL.Path != submitPath {
+		switch {
+		case r.URL.Path == submitPath:
+			// The submit API reports in headers; its body may be empty.
+		case status == StatusSuccess:
 			_, _ = io.WriteString(w, doneBody)
-			return
+		default:
+			_, _ = io.WriteString(w, "{}")
 		}
-		_, _ = io.WriteString(w, "{}")
 	}))
 	t.Cleanup(f.server.Close)
 	return f
@@ -215,7 +220,8 @@ func TestTranscribeTurbo(t *testing.T) {
 					t.Errorf("%s = %q, want %q", header, got, want)
 				}
 			}
-			if audio := req.body["audio"].(map[string]any); audio["format"] != "wav" {
+			// The turbo body has no format field; uniai does not add one.
+			if audio := req.body["audio"].(map[string]any); !reflect.DeepEqual(audio, map[string]any{"url": "https://example.com/voice.wav"}) {
 				t.Errorf("audio = %#v", audio)
 			}
 		})
@@ -277,48 +283,112 @@ func TestTranscribeMissingStatusHeader(t *testing.T) {
 	}
 }
 
-func TestTranscribeContextEndsPolling(t *testing.T) {
-	f := newFakeServer(t, StatusSuccess, StatusProcessing)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+func TestTranscribeContextEndsDuringQuery(t *testing.T) {
+	queryStarted, release := make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		if r.URL.Path == submitPath {
+			w.Header().Set("X-Api-Status-Code", StatusSuccess)
+			return
+		}
+		close(queryStarted)
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer server.Close()
+	defer close(release)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	go func() {
+		<-queryStarted
+		cancel()
+	}()
+	_, err := Transcribe(ctx, Params{
+		Base:         server.URL,
+		AudioURL:     "https://example.com/voice.mp3",
+		RequestID:    "req-slow",
+		PollInterval: time.Millisecond,
+	})
+	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "task req-slow not finished") {
+		t.Fatalf("err = %v, want the request ID and context.Canceled", err)
+	}
+}
+
+func TestTranscribeContextEndsBetweenQueries(t *testing.T) {
+	f := newFakeServer(t, StatusSuccess, StatusProcessing)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		for {
+			f.mu.Lock()
+			n := len(f.requests)
+			f.mu.Unlock()
+			if n >= 2 {
+				cancel()
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
 	_, err := Transcribe(ctx, Params{
 		Base:         f.server.URL,
 		AudioURL:     "https://example.com/voice.mp3",
-		RequestID:    "req-slow",
-		PollInterval: 5 * time.Millisecond,
+		RequestID:    "req-wait",
+		PollInterval: 20 * time.Millisecond,
 	})
-	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "req-slow") {
+	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "req-wait") {
 		t.Fatalf("err = %v", err)
 	}
 }
 
 func TestBuildBodyValidation(t *testing.T) {
+	wav := wavBytes()
 	cases := []struct {
-		name    string
-		base    string
-		url     string
-		options structs.JSONMap
-		wantErr string
+		name     string
+		official bool
+		mode     string
+		params   Params
+		wantErr  string
 	}{
-		{name: "url required", base: "http://localhost", url: " ", wantErr: "audio URL is required"},
-		{name: "audio conflict", base: "http://localhost", url: "https://x/v.mp3", options: structs.JSONMap{"audio": map[string]any{}}, wantErr: `option "audio" conflicts`},
-		{name: "url conflict", base: "http://localhost", url: "https://x/v.mp3", options: structs.JSONMap{"url": "https://y"}, wantErr: `option "url" conflicts`},
-		{name: "model_name conflict", base: "http://localhost", url: "https://x/v.mp3", options: structs.JSONMap{"model_name": "other"}, wantErr: `option "model_name" is set by uniai`},
-		{name: "show_utterances conflict", base: "http://localhost", url: "https://x/v.mp3", options: structs.JSONMap{"show_utterances": false}, wantErr: `option "show_utterances" is set by uniai`},
-		{name: "same reserved value", base: "http://localhost", url: "https://x/v.mp3", options: structs.JSONMap{"model_name": "bigmodel", "show_utterances": true}},
-		{name: "official unknown format", base: DefaultAPIBase, url: "https://x/stream?id=1", wantErr: "audio format is unknown"},
-		{name: "official bad format", base: DefaultAPIBase, url: "https://x/v", options: structs.JSONMap{"format": "flac"}, wantErr: `unsupported audio format "flac"`},
-		{name: "official format option", base: DefaultAPIBase, url: "https://x/v", options: structs.JSONMap{"format": "ogg", "codec": "opus"}},
-		{name: "official format from url", base: DefaultAPIBase + "/", url: "https://x/v.m4a"},
-		{name: "custom host skips format checks", base: "http://localhost", url: "https://x/v", options: structs.JSONMap{"format": "flac"}},
+		{name: "url required", mode: ModeStandard, params: Params{AudioURL: " "}, wantErr: "audio URL is required"},
+		{name: "turbo audio required", mode: ModeTurbo, wantErr: "audio is required"},
+		{name: "url and data", mode: ModeTurbo, params: Params{AudioURL: "https://x/v.mp3", AudioData: wav}, wantErr: "not both"},
+		{name: "standard data", mode: ModeStandard, params: Params{AudioData: wav}, wantErr: "standard API takes only an audio URL"},
+		{name: "audio conflict", mode: ModeStandard, params: Params{AudioURL: "https://x/v.mp3", Options: structs.JSONMap{"audio": map[string]any{}}}, wantErr: `option "audio" conflicts`},
+		{name: "url conflict", mode: ModeStandard, params: Params{AudioURL: "https://x/v.mp3", Options: structs.JSONMap{"url": "https://y"}}, wantErr: `option "url" conflicts`},
+		{name: "data conflict", mode: ModeTurbo, params: Params{AudioData: wav, Options: structs.JSONMap{"data": "AAAA"}}, wantErr: `option "data" conflicts`},
+		{name: "model_name conflict", mode: ModeStandard, params: Params{AudioURL: "https://x/v.mp3", Options: structs.JSONMap{"model_name": "other"}}, wantErr: `option "model_name" is set by uniai`},
+		{name: "show_utterances conflict", mode: ModeStandard, params: Params{AudioURL: "https://x/v.mp3", Options: structs.JSONMap{"show_utterances": false}}, wantErr: `option "show_utterances" is set by uniai`},
+		{name: "reserved field with a map value", mode: ModeStandard, params: Params{AudioURL: "https://x/v.mp3", Options: structs.JSONMap{"model_name": map[string]any{"a": 1}}}, wantErr: `option "model_name" is set by uniai`},
+		{name: "same reserved value", mode: ModeStandard, params: Params{AudioURL: "https://x/v.mp3", Options: structs.JSONMap{"model_name": "bigmodel", "show_utterances": true}}},
+		{name: "official standard unknown format", official: true, mode: ModeStandard, params: Params{AudioURL: "https://x/stream?id=1"}, wantErr: "audio format is unknown"},
+		{name: "official standard bad format", official: true, mode: ModeStandard, params: Params{AudioURL: "https://x/v", Options: structs.JSONMap{"format": "flac"}}, wantErr: `unsupported audio format "flac"`},
+		{name: "official standard format option", official: true, mode: ModeStandard, params: Params{AudioURL: "https://x/v", Options: structs.JSONMap{"format": "ogg", "codec": "opus"}}},
+		{name: "official standard amr", official: true, mode: ModeStandard, params: Params{AudioURL: "https://x/v.amr"}},
+		{name: "official turbo amr url", official: true, mode: ModeTurbo, params: Params{AudioURL: "https://x/v.amr"}, wantErr: `unsupported audio format "amr" for the turbo API`},
+		{name: "official turbo signed url without format", official: true, mode: ModeTurbo, params: Params{AudioURL: "https://x/object?sig=abc"}},
+		{name: "official turbo format option", official: true, mode: ModeTurbo, params: Params{AudioURL: "https://x/object", Options: structs.JSONMap{"format": "m4a"}}, wantErr: `unsupported audio format "m4a"`},
+		{name: "official turbo removed field", official: true, mode: ModeTurbo, params: Params{AudioURL: "https://x/v.mp3", Options: structs.JSONMap{"enable_lid": true}}, wantErr: `option "enable_lid" is not supported by the turbo API`},
+		{name: "official turbo wav data", official: true, mode: ModeTurbo, params: Params{AudioData: wav}},
+		{name: "official turbo ogg opus data", official: true, mode: ModeTurbo, params: Params{AudioData: oggBytes("OpusHead")}},
+		{name: "official turbo ogg vorbis data", official: true, mode: ModeTurbo, params: Params{AudioData: oggBytes("\x01vorbis")}, wantErr: "only with the Opus codec"},
+		{name: "official turbo flac data", official: true, mode: ModeTurbo, params: Params{AudioData: []byte("fLaC\x00\x00\x00\x22"), Filename: "v.mp3"}, wantErr: `unsupported audio format "flac"`},
+		{name: "official turbo mp3 data", official: true, mode: ModeTurbo, params: Params{AudioData: []byte("ID3\x04\x00")}},
+		{name: "official turbo unknown data with filename", official: true, mode: ModeTurbo, params: Params{AudioData: []byte("raw"), Filename: "voice.MP3"}},
+		{name: "official turbo unknown data with mime", official: true, mode: ModeTurbo, params: Params{AudioData: []byte("raw"), MIMEType: "audio/wav; codecs=1"}},
+		{name: "official turbo unknown data", official: true, mode: ModeTurbo, params: Params{AudioData: []byte("raw")}, wantErr: "cannot identify the audio"},
+		{name: "official turbo aac mime", official: true, mode: ModeTurbo, params: Params{AudioData: []byte("raw"), MIMEType: "audio/aac"}, wantErr: `unsupported audio format "aac"`},
+		{name: "custom host skips format checks", mode: ModeTurbo, params: Params{AudioData: []byte("raw"), Options: structs.JSONMap{"format": "flac", "enable_lid": true}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var before []byte
-			if tc.options != nil {
-				before, _ = json.Marshal(tc.options)
+			if tc.params.Options != nil {
+				before, _ = json.Marshal(tc.params.Options)
 			}
-			_, err := BuildBody(tc.base, tc.url, tc.options)
+			_, err := buildBody(tc.official, tc.mode, tc.params)
 			if tc.wantErr == "" {
 				if err != nil {
 					t.Fatalf("unexpected error: %v", err)
@@ -326,12 +396,43 @@ func TestBuildBodyValidation(t *testing.T) {
 			} else if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("err = %v, want %q", err, tc.wantErr)
 			}
-			if tc.options != nil {
-				if after, _ := json.Marshal(tc.options); string(after) != string(before) {
+			if strings.Contains(tc.wantErr, "unsupported audio format") || strings.Contains(tc.wantErr, "cannot identify") || strings.Contains(tc.wantErr, "Opus") {
+				if !errors.Is(err, ErrUnsupportedAudioFormat) {
+					t.Errorf("err = %v, want ErrUnsupportedAudioFormat", err)
+				}
+			}
+			if tc.params.Options != nil {
+				if after, _ := json.Marshal(tc.params.Options); string(after) != string(before) {
 					t.Errorf("options mutated: %s", after)
 				}
 			}
 		})
+	}
+}
+
+func TestTurboAudioSizeLimit(t *testing.T) {
+	saved := maxTurboAudioBytes
+	maxTurboAudioBytes = 16
+	defer func() { maxTurboAudioBytes = saved }()
+
+	big := append(wavBytes(), make([]byte, 16)...)
+	if _, err := buildBody(true, ModeTurbo, Params{AudioData: big}); !errors.Is(err, ErrAudioTooLarge) {
+		t.Errorf("official err = %v, want ErrAudioTooLarge", err)
+	}
+	if _, err := buildBody(false, ModeTurbo, Params{AudioData: big}); err != nil {
+		t.Errorf("custom host err = %v", err)
+	}
+	if _, err := ReadAudio(bytes.NewReader(big), DefaultAPIBase); !errors.Is(err, ErrAudioTooLarge) {
+		t.Errorf("ReadAudio official err = %v", err)
+	}
+	if _, err := ReadAudio(bytes.NewReader(big), ""); !errors.Is(err, ErrAudioTooLarge) {
+		t.Errorf("ReadAudio default base err = %v", err)
+	}
+	if data, err := ReadAudio(bytes.NewReader(big), "http://127.0.0.1:1"); err != nil || len(data) != len(big) {
+		t.Errorf("ReadAudio custom host = %d, %v", len(data), err)
+	}
+	if data, err := ReadAudio(bytes.NewReader(big[:16]), DefaultAPIBase); err != nil || len(data) != 16 {
+		t.Errorf("ReadAudio at the limit = %d, %v", len(data), err)
 	}
 }
 
@@ -366,6 +467,278 @@ func TestIsOfficialBase(t *testing.T) {
 	} {
 		if got := IsOfficialBase(base); got != want {
 			t.Errorf("IsOfficialBase(%q) = %v", base, got)
+		}
+	}
+}
+
+func wavBytes() []byte {
+	return append([]byte("RIFF\x24\x00\x00\x00WAVEfmt "), make([]byte, 24)...)
+}
+
+func oggBytes(codec string) []byte {
+	page := append([]byte("OggS"), make([]byte, 24)...)
+	return append(page, []byte(codec)...)
+}
+
+func TestTranscribeTurboAudioData(t *testing.T) {
+	f := newFakeServer(t, "", StatusSuccess)
+	audio := wavBytes()
+	options := structs.JSONMap{"enable_punc": true, "language": "zh-CN"}
+	data, err := Transcribe(context.Background(), Params{
+		APIKey:    "key-3",
+		Base:      f.server.URL,
+		AudioData: audio,
+		Filename:  "voice.wav",
+		Options:   options,
+	})
+	if err != nil {
+		t.Fatalf("transcribe: %v", err)
+	}
+	checkDoneResult(t, decodeResult(t, data))
+	if len(f.requests) != 1 {
+		t.Fatalf("requests = %d, want 1", len(f.requests))
+	}
+	req := f.requests[0]
+	if req.path != flashPath {
+		t.Errorf("path = %s", req.path)
+	}
+	for header, want := range map[string]string{
+		"X-Api-Key":         "key-3",
+		"X-Api-Resource-Id": ResourceTurbo,
+		"X-Api-Sequence":    "-1",
+		"Content-Type":      "application/json",
+	} {
+		if got := req.headers.Get(header); got != want {
+			t.Errorf("%s = %q, want %q", header, got, want)
+		}
+	}
+	if !uuidPattern.MatchString(req.headers.Get("X-Api-Request-Id")) {
+		t.Errorf("request id = %q", req.headers.Get("X-Api-Request-Id"))
+	}
+	wantBody := map[string]any{
+		"audio": map[string]any{
+			"data":     base64.StdEncoding.EncodeToString(audio),
+			"language": "zh-CN",
+		},
+		"request": map[string]any{
+			"model_name":      "bigmodel",
+			"show_utterances": true,
+			"enable_punc":     true,
+		},
+	}
+	if !reflect.DeepEqual(req.body, wantBody) {
+		t.Errorf("body = %#v\nwant %#v", req.body, wantBody)
+	}
+	if len(options) != 2 {
+		t.Errorf("options mutated: %#v", options)
+	}
+}
+
+func TestTranscribeTurboFailedStatus(t *testing.T) {
+	f := newFakeServer(t, "", "45000151")
+	f.messages["45000151"] = "invalid audio format"
+	_, err := Transcribe(context.Background(), Params{Base: f.server.URL, AudioData: wavBytes(), RequestID: "req-t"})
+	var statusErr *StatusError
+	if !errors.As(err, &statusErr) || statusErr.Code != "45000151" || statusErr.RequestID != "req-t" || !strings.Contains(err.Error(), "invalid audio format") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestTranscribeSuccessWithoutResult(t *testing.T) {
+	for name, body := range map[string]string{
+		"empty":       "",
+		"null":        "null",
+		"no result":   `{"audio_info":{"duration":1000}}`,
+		"null result": `{"result":null}`,
+		"not json":    "<html>",
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("X-Api-Status-Code", StatusSuccess)
+				if r.URL.Path != submitPath {
+					_, _ = io.WriteString(w, body)
+				}
+			}))
+			defer server.Close()
+			for _, mode := range []string{ModeTurbo, ModeStandard} {
+				_, err := Transcribe(context.Background(), Params{
+					Base:         server.URL,
+					Mode:         mode,
+					AudioURL:     "https://example.com/v.mp3",
+					RequestID:    "req-e",
+					PollInterval: time.Millisecond,
+				})
+				if err == nil || !strings.Contains(err.Error(), "req-e") {
+					t.Errorf("%s: err = %v", mode, err)
+				}
+			}
+		})
+	}
+}
+
+func TestTranscribeLanguage(t *testing.T) {
+	for name, body := range map[string]string{
+		"result additions":    `{"audio_info":{"duration":1000},"result":{"text":"hi","additions":{"lid_lang":"en-US"}}}`,
+		"utterance additions": `{"audio_info":{"duration":1000},"result":{"text":"hi","utterances":[{"start_time":0,"end_time":1000,"text":"hi","additions":{"lid_lang":"en-US"}}]}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("X-Api-Status-Code", StatusSuccess)
+				_, _ = io.WriteString(w, body)
+			}))
+			defer server.Close()
+			data, err := Transcribe(context.Background(), Params{Base: server.URL, AudioURL: "https://example.com/v.mp3", Mode: ModeTurbo})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out := decodeResult(t, data); out.Language != "en-US" || out.Text != "hi" {
+				t.Errorf("result = %+v", out)
+			}
+		})
+	}
+}
+
+func TestTranscribeRefusesCrossOriginRedirect(t *testing.T) {
+	var leaked []string
+	var mu sync.Mutex
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		leaked = append(leaked, r.Header.Get("X-Api-Key"))
+		mu.Unlock()
+		w.Header().Set("X-Api-Status-Code", StatusSuccess)
+		_, _ = io.WriteString(w, doneBody)
+	}))
+	defer other.Close()
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	defer api.Close()
+
+	_, err := Transcribe(context.Background(), Params{
+		APIKey:   "secret",
+		Base:     api.URL,
+		Mode:     ModeTurbo,
+		AudioURL: "https://example.com/private.mp3",
+	})
+	if err == nil || !strings.Contains(err.Error(), "redirect") {
+		t.Fatalf("err = %v, want a refused redirect", err)
+	}
+	if len(leaked) != 0 {
+		t.Errorf("redirect target received %d requests (keys %q)", len(leaked), leaked)
+	}
+}
+
+func TestTranscribeFollowsSameOriginRedirect(t *testing.T) {
+	var keys []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == flashPath {
+			http.Redirect(w, r, "/moved"+flashPath, http.StatusTemporaryRedirect)
+			return
+		}
+		keys = append(keys, r.Header.Get("X-Api-Key"))
+		w.Header().Set("X-Api-Status-Code", StatusSuccess)
+		_, _ = io.WriteString(w, doneBody)
+	}))
+	defer server.Close()
+	if _, err := Transcribe(context.Background(), Params{APIKey: "k", Base: server.URL, Mode: ModeTurbo, AudioURL: "https://example.com/v.mp3"}); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if len(keys) != 1 || keys[0] != "k" {
+		t.Errorf("keys = %q", keys)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// officialClient answers requests to the official host without a network.
+func officialClient(t *testing.T, calls *[]*http.Request) *http.Client {
+	return &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		*calls = append(*calls, r)
+		header := http.Header{}
+		header.Set("X-Api-Status-Code", StatusSuccess)
+		return &http.Response{StatusCode: http.StatusOK, Header: header, Body: io.NopCloser(strings.NewReader(doneBody)), Request: r}, nil
+	})}
+}
+
+func TestTranscribeOfficialHostChecks(t *testing.T) {
+	cases := []struct {
+		name    string
+		params  Params
+		wantErr string
+		is      error
+	}{
+		{name: "missing key", params: Params{AudioURL: "https://x/v.mp3"}, is: ErrAPIKeyRequired},
+		{name: "blank key turbo data", params: Params{APIKey: " ", AudioData: wavBytes()}, is: ErrAPIKeyRequired},
+		{name: "turbo with standard resource", params: Params{APIKey: "k", Mode: ModeTurbo, ResourceID: ResourceStandard, AudioURL: "https://x/v.mp3"}, wantErr: "is for the standard API"},
+		{name: "data with standard v1 resource", params: Params{APIKey: "k", ResourceID: ResourceStandardV1, AudioData: wavBytes()}, wantErr: "is for the standard API"},
+		{name: "standard with turbo resource", params: Params{APIKey: "k", Mode: ModeStandard, ResourceID: ResourceTurbo, AudioURL: "https://x/v.mp3"}, wantErr: "is for the turbo API"},
+		{name: "turbo ok", params: Params{APIKey: "k", AudioData: wavBytes()}},
+		{name: "standard ok", params: Params{APIKey: "k", AudioURL: "https://x/v.mp3", PollInterval: time.Millisecond}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []*http.Request
+			tc.params.HTTPClient = officialClient(t, &calls)
+			_, err := Transcribe(context.Background(), tc.params)
+			switch {
+			case tc.is != nil:
+				if !errors.Is(err, tc.is) {
+					t.Fatalf("err = %v, want %v", err, tc.is)
+				}
+			case tc.wantErr != "":
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want %q", err, tc.wantErr)
+				}
+			default:
+				if err != nil {
+					t.Fatalf("err = %v", err)
+				}
+				if len(calls) == 0 || calls[0].URL.Host != "openspeech.bytedance.com" {
+					t.Errorf("calls = %v", calls)
+				}
+				return
+			}
+			if len(calls) != 0 {
+				t.Errorf("sent %d requests before failing", len(calls))
+			}
+		})
+	}
+}
+
+func TestTranscribeCustomHostAllowsAnyResource(t *testing.T) {
+	f := newFakeServer(t, "", StatusSuccess)
+	if _, err := Transcribe(context.Background(), Params{Base: f.server.URL, Mode: ModeTurbo, ResourceID: ResourceStandard, AudioURL: "https://x/v.amr"}); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if got := f.requests[0].headers.Get("X-Api-Resource-Id"); got != ResourceStandard {
+		t.Errorf("resource = %q", got)
+	}
+}
+
+func TestTranscribeInvalidBase(t *testing.T) {
+	for _, base := range []string{"ftp://openspeech.bytedance.com", "https://user:pw@openspeech.bytedance.com", "openspeech.bytedance.com"} {
+		if _, err := Transcribe(context.Background(), Params{APIKey: "k", Base: base, AudioURL: "https://x/v.mp3"}); err == nil || !strings.Contains(err.Error(), "invalid API base") {
+			t.Errorf("%s: err = %v", base, err)
+		}
+	}
+}
+
+func TestResolveParams(t *testing.T) {
+	cases := []struct {
+		params                 Params
+		wantMode, wantResource string
+	}{
+		{params: Params{AudioURL: "u"}, wantMode: ModeStandard, wantResource: ResourceStandard},
+		{params: Params{AudioData: []byte("x")}, wantMode: ModeTurbo, wantResource: ResourceTurbo},
+		{params: Params{AudioData: []byte("x"), ResourceID: ResourceStandard}, wantMode: ModeTurbo, wantResource: ResourceStandard},
+		{params: Params{AudioData: []byte("x"), Mode: "standard"}, wantMode: ModeStandard, wantResource: ResourceStandard},
+	}
+	for _, tc := range cases {
+		mode, resource, err := ResolveParams(tc.params)
+		if err != nil || mode != tc.wantMode || resource != tc.wantResource {
+			t.Errorf("ResolveParams(%+v) = %q, %q, %v", tc.params, mode, resource, err)
 		}
 	}
 }

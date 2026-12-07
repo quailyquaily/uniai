@@ -3,7 +3,9 @@ package audio
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/quailyquaily/uniai/internal/providers/doubao"
 )
@@ -24,8 +26,29 @@ const (
 // DoubaoStatusError is a failed Doubao Speech status (X-Api-Status-Code).
 type DoubaoStatusError = doubao.StatusError
 
-// ErrAudioURLRequired is returned by Task without an audio URL.
-var ErrAudioURLRequired = doubao.ErrAudioURLRequired
+var (
+	// ErrAudioURLRequired is returned by Task without an audio URL.
+	ErrAudioURLRequired = doubao.ErrAudioURLRequired
+	// ErrDoubaoAPIKeyRequired is returned when the official Doubao Speech
+	// host is called without DoubaoSpeechAPIKey.
+	ErrDoubaoAPIKeyRequired = doubao.ErrAPIKeyRequired
+	// ErrDoubaoAudioTooLarge is returned for audio over the turbo API's
+	// 100 MB limit on the official host.
+	ErrDoubaoAudioTooLarge = doubao.ErrAudioTooLarge
+)
+
+// doubaoError makes Doubao format errors match ErrUnsupportedAudioFormat.
+func doubaoError(err error) error {
+	if errors.Is(err, doubao.ErrUnsupportedAudioFormat) {
+		return formatError{err}
+	}
+	return err
+}
+
+type formatError struct{ err error }
+
+func (e formatError) Error() string   { return e.err.Error() }
+func (e formatError) Unwrap() []error { return []error{e.err, ErrUnsupportedAudioFormat} }
 
 // WithAudioURL sets the URL of the audio for providers that download it
 // themselves (Doubao Speech).
@@ -33,10 +56,63 @@ func WithAudioURL(url string) Option {
 	return func(r *Request) { r.URL = url }
 }
 
-// WithDoubaoMode selects the Doubao Speech API: DoubaoModeStandard (default)
-// or DoubaoModeTurbo.
+// WithDoubaoMode selects the Doubao Speech API of Task: DoubaoModeStandard
+// (default) or DoubaoModeTurbo. Create always uses the turbo API and rejects
+// DoubaoModeStandard.
 func WithDoubaoMode(mode string) Option {
 	return func(r *Request) { r.DoubaoMode = mode }
+}
+
+// transcribeDoubao sends audio bytes, base64 audio, or a reader to the
+// Doubao Speech turbo API in one request. It returns the resource ID the
+// usage is priced as.
+func (c *Client) transcribeDoubao(ctx context.Context, req *Request) ([]byte, string, error) {
+	if req.URL != "" {
+		return nil, "", fmt.Errorf("doubao_speech: Create (uniai Client.Audio) takes audio bytes or a reader; transcribe a URL with Task (uniai Client.AudioTask)")
+	}
+	mode := req.DoubaoMode
+	if mode == "" {
+		mode = DoubaoModeTurbo
+	}
+	if !strings.EqualFold(strings.TrimSpace(mode), DoubaoModeTurbo) {
+		return nil, "", fmt.Errorf("doubao_speech: only the turbo API accepts audio bytes; the standard API takes a URL through Task (uniai Client.AudioTask)")
+	}
+	var data []byte
+	switch {
+	case len(req.Data) > 0:
+		data = req.Data
+	case req.Audio != "":
+		decoded, err := decodeBase64Audio(req.Audio)
+		if err != nil {
+			return nil, "", fmt.Errorf("decode base64 audio: %w", err)
+		}
+		data = decoded
+	case req.Reader != nil:
+		read, err := doubao.ReadAudio(req.Reader, c.cfg.DoubaoSpeechAPIBase)
+		if err != nil {
+			return nil, "", fmt.Errorf("read audio: %w", err)
+		}
+		data = read
+	}
+	if len(data) == 0 {
+		return nil, "", fmt.Errorf("audio is required")
+	}
+	params := doubao.Params{
+		APIKey:     c.cfg.DoubaoSpeechAPIKey,
+		Base:       c.cfg.DoubaoSpeechAPIBase,
+		Mode:       DoubaoModeTurbo,
+		ResourceID: req.Model,
+		AudioData:  data,
+		Filename:   req.Filename,
+		MIMEType:   req.MIMEType,
+		Options:    req.Options.Doubao,
+	}
+	_, resourceID, err := doubao.ResolveParams(params)
+	if err != nil {
+		return nil, "", err
+	}
+	respData, err := doubao.Transcribe(ctx, params)
+	return respData, resourceID, doubaoError(err)
 }
 
 // Task transcribes audio by URL with a file recognition task. The provider
@@ -57,9 +133,9 @@ func (c *Client) Task(ctx context.Context, opts ...Option) (*Result, error) {
 		return nil, fmt.Errorf("audio task is not supported for provider: %s", provider)
 	}
 	if req.Audio != "" || len(req.Data) > 0 || req.Reader != nil {
-		return nil, fmt.Errorf("doubao_speech transcribes audio by URL; use WithAudioURL instead of audio bytes")
+		return nil, fmt.Errorf("doubao_speech: Task takes a URL (WithAudioURL); send audio bytes or a reader with Create (uniai Client.Audio)")
 	}
-	respData, err := doubao.Transcribe(ctx, doubao.Params{
+	params := doubao.Params{
 		APIKey:       c.cfg.DoubaoSpeechAPIKey,
 		Base:         c.cfg.DoubaoSpeechAPIBase,
 		Mode:         req.DoubaoMode,
@@ -67,16 +143,17 @@ func (c *Client) Task(ctx context.Context, opts ...Option) (*Result, error) {
 		AudioURL:     req.URL,
 		Options:      req.Options.Doubao,
 		PollInterval: c.cfg.DoubaoSpeechPollInterval,
-	})
+	}
+	respData, err := doubao.Transcribe(ctx, params)
 	if err != nil {
-		return nil, err
+		return nil, doubaoError(err)
 	}
 	var out Result
 	if err := json.Unmarshal(respData, &out); err != nil {
 		return nil, err
 	}
 	if out.Usage != nil && out.Usage.Cost == nil && c.cfg.EstimateCost != nil {
-		_, resourceID, _ := doubao.ResolveMode(req.DoubaoMode, req.Model)
+		_, resourceID, _ := doubao.ResolveParams(params)
 		if cost, ok := c.cfg.EstimateCost(provider, resourceID, *out.Usage); ok {
 			out.Usage.Cost = cost
 		}

@@ -417,6 +417,9 @@ func (c *Client) annotateImageResultCost(inferenceProvider, model string, resp *
 	}
 }
 
+// Audio transcribes audio bytes, base64 audio, or a reader. Doubao Speech
+// (WithAudioProvider("doubao_speech")) uses its synchronous turbo API; use
+// AudioTask to transcribe a URL.
 func (c *Client) Audio(ctx context.Context, opts ...audio.Option) (*audio.Result, error) {
 	if c.audioClient == nil {
 		return nil, fmt.Errorf("audio client not configured")
