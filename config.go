@@ -77,6 +77,12 @@ type Config struct {
 	CloudflareAPIToken  string
 	CloudflareAPIBase   string
 
+	// Doubao Speech (豆包语音) text-to-speech. A separate Volcengine service
+	// from Ark, with its own API key; used by Speech with the
+	// "doubao_speech" provider.
+	DoubaoSpeechAPIKey  string
+	DoubaoSpeechAPIBase string
+
 	// Embeddings / Images / Rerank / Classify
 	OpenAIEmbeddingModel      string
 	AzureOpenAIEmbeddingModel string
@@ -95,6 +101,8 @@ const (
 	DefaultJinaAPIBase       = "https://api.jina.ai"
 	DefaultGeminiAPIBase     = "https://generativelanguage.googleapis.com"
 	DefaultCloudflareAPIBase = "https://api.cloudflare.com/client/v4"
+	// DefaultDoubaoSpeechAPIBase is the Doubao Speech TTS 3.0 host.
+	DefaultDoubaoSpeechAPIBase = "https://voice.cn-beijing.volces.com"
 )
 
 func (cfg Config) withDefaults() Config {
@@ -120,6 +128,9 @@ func (cfg Config) withDefaults() Config {
 	}
 	if cfg.CloudflareAPIBase == "" {
 		cfg.CloudflareAPIBase = DefaultCloudflareAPIBase
+	}
+	if cfg.DoubaoSpeechAPIBase == "" {
+		cfg.DoubaoSpeechAPIBase = DefaultDoubaoSpeechAPIBase
 	}
 	return cfg
 }

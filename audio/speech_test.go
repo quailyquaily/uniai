@@ -155,7 +155,7 @@ func TestClientSpeechRawPCM(t *testing.T) {
 
 func TestClientSpeechRejectsUnsupportedRequests(t *testing.T) {
 	client := New(Config{OpenAIAPIKey: "k", OpenAIAPIBase: "http://127.0.0.1:1"})
-	for _, format := range []string{"mp3", "opus", "aac", "flac"} {
+	for _, format := range []string{"mp3", "ogg_opus", "opus", "aac", "flac"} {
 		_, err := client.Speech(context.Background(), WithSpeechModel("gpt-realtime-2.1-mini"), WithSpeechInput("hi"), WithSpeechFormat(format))
 		if !errors.Is(err, ErrUnsupportedSpeechFormat) {
 			t.Errorf("format %s: err = %v", format, err)

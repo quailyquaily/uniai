@@ -243,6 +243,34 @@ func TestOtherFeatures(t *testing.T) {
 		}
 	})
 
+	t.Run("doubao speech", func(t *testing.T) {
+		key, voice := env("TEST_DOUBAO_SPEECH_API_KEY"), env("TEST_DOUBAO_SPEECH_VOICE")
+		if key == "" || voice == "" {
+			t.Skip("TEST_DOUBAO_SPEECH_API_KEY or TEST_DOUBAO_SPEECH_VOICE not set")
+		}
+		client := New(Config{DoubaoSpeechAPIKey: key, DoubaoSpeechAPIBase: env("TEST_DOUBAO_SPEECH_API_BASE")})
+		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+		defer cancel()
+
+		resp, err := client.Speech(ctx,
+			WithSpeechProvider("doubao_speech"),
+			WithSpeechInput("你好，这是 uniai 的语音合成测试。"),
+			WithSpeechVoice(voice),
+			WithSpeechFormat(SpeechFormatMP3),
+		)
+		if err != nil {
+			t.Fatalf("doubao speech failed: %v", err)
+		}
+		data, err := resp.Bytes()
+		if err != nil {
+			t.Fatalf("read doubao speech: %v", err)
+		}
+		fmt.Printf("\n\nDoubao speech: %d bytes %s, %d Hz, model %s\n\n", len(data), resp.MIMEType, resp.SampleRate, resp.Model)
+		if len(data) == 0 || resp.MIMEType != "audio/mpeg" {
+			t.Fatalf("expected mp3 audio, got %d bytes %s", len(data), resp.MIMEType)
+		}
+	})
+
 	t.Run("rerank", func(t *testing.T) {
 		cfg, ok := pickJinaConfig()
 		if !ok {

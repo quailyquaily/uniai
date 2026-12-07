@@ -72,6 +72,8 @@ func New(cfg Config) *Client {
 			CloudflareAccountID: cfg.CloudflareAccountID,
 			CloudflareAPIToken:  cfg.CloudflareAPIToken,
 			CloudflareAPIBase:   cfg.CloudflareAPIBase,
+			DoubaoSpeechAPIKey:  cfg.DoubaoSpeechAPIKey,
+			DoubaoSpeechAPIBase: cfg.DoubaoSpeechAPIBase,
 			EstimateCost:        estimateAudioCost,
 		}),
 	}
@@ -423,7 +425,9 @@ func (c *Client) Audio(ctx context.Context, opts ...audio.Option) (*audio.Result
 }
 
 // Speech synthesizes text. OpenAI requests run over the Realtime API with a
-// Realtime model such as "gpt-realtime-2.1-mini"; see audio.Client.Speech.
+// Realtime model such as "gpt-realtime-2.1-mini"; Doubao Speech requests
+// (WithSpeechProvider("doubao_speech")) use its TTS 3.0 HTTP streaming API.
+// See audio.Client.Speech.
 // Read resp.Audio to the end, then resp.Usage() carries the usage and cost.
 func (c *Client) Speech(ctx context.Context, opts ...audio.SpeechOption) (*audio.SpeechResult, error) {
 	if c.audioClient == nil {
