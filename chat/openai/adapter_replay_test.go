@@ -89,3 +89,36 @@ func TestCreateChatCompletionReplaysArkThinkingAcrossToolTurn(t *testing.T) {
 		t.Fatalf("tool result not linked: %#v", sent[2])
 	}
 }
+
+// With two choices, Result.Text concatenates them, so the returned message
+// must take its content and replay fields from the same choice.
+func TestCreateChatCompletionKeepsOneChoicePerMessage(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"021","object":"chat.completion","created":0,"model":"seed-2-0-lite-260428","choices":[
+			{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"A","reasoning_content":"sumA","encrypted_content":"encA"}},
+			{"index":1,"finish_reason":"stop","message":{"role":"assistant","content":"B","reasoning_content":"sumB","encrypted_content":"encB"}}]}`))
+	}))
+	defer server.Close()
+
+	client := New(uniai.New(uniai.Config{Provider: "ark", OpenAIAPIKey: "ark-key", OpenAIAPIBase: server.URL + "/api/v3"}))
+	resp, err := client.CreateChatCompletion(context.Background(), openai.ChatCompletionNewParams{
+		Model:    "seed-2-0-lite-260428",
+		Messages: []openai.ChatCompletionMessageParamUnion{openai.UserMessage("hi")},
+		N:        openai.Int(2),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields struct {
+		Content          string `json:"content"`
+		ReasoningContent string `json:"reasoning_content"`
+		EncryptedContent string `json:"encrypted_content"`
+	}
+	if err := json.Unmarshal([]byte(resp.Choices[0].Message.RawJSON()), &fields); err != nil {
+		t.Fatal(err)
+	}
+	if fields.Content != "A" || fields.ReasoningContent != "sumA" || fields.EncryptedContent != "encA" {
+		t.Fatalf("message mixes choices: %+v", fields)
+	}
+}

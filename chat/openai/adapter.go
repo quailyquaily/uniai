@@ -431,14 +431,28 @@ func ToOpenAIResponse(result *chat.Result, model string) openai.ChatCompletion {
 
 // toOpenAIAssistantMessage builds the SDK message by decoding JSON, as a real
 // response would be, so that replay fields land in its extra fields.
+//
+// With one assistant message, the message uses Result.Text and
+// Result.ToolCalls. With several (n > 1 choices), those concatenate every
+// choice, so the content, tool calls, and replay fields all come from the one
+// message replayMessage selects; a replayed ciphertext then always matches the
+// content it was produced with.
 func toOpenAIAssistantMessage(result *chat.Result) openai.ChatCompletionMessage {
+	replay := replayMessage(result)
+	text, calls := result.Text, result.ToolCalls
+	if replay != nil && assistantMessageCount(result) > 1 {
+		text, calls = replay.Content, replay.ToolCalls
+		if joined, err := chat.MessageText(*replay); err == nil {
+			text = joined
+		}
+	}
 	payload := map[string]any{
 		"role":    "assistant",
-		"content": result.Text,
+		"content": text,
 	}
-	if len(result.ToolCalls) > 0 {
-		toolCalls := make([]map[string]any, 0, len(result.ToolCalls))
-		for _, tc := range result.ToolCalls {
+	if len(calls) > 0 {
+		toolCalls := make([]map[string]any, 0, len(calls))
+		for _, tc := range calls {
 			toolCalls = append(toolCalls, map[string]any{
 				"id":   tc.ID,
 				"type": "function",
@@ -450,7 +464,7 @@ func toOpenAIAssistantMessage(result *chat.Result) openai.ChatCompletionMessage 
 		}
 		payload["tool_calls"] = toolCalls
 	}
-	if replay := replayMessage(result); replay != nil {
+	if replay != nil {
 		if replay.ReasoningContent != "" {
 			payload["reasoning_content"] = replay.ReasoningContent
 		}
@@ -465,9 +479,19 @@ func toOpenAIAssistantMessage(result *chat.Result) openai.ChatCompletionMessage 
 	}
 	if err != nil {
 		// Strings and maps of strings always encode; keep a usable message.
-		msg = openai.ChatCompletionMessage{Role: constant.ValueOf[constant.Assistant](), Content: result.Text}
+		msg = openai.ChatCompletionMessage{Role: constant.ValueOf[constant.Assistant](), Content: text}
 	}
 	return msg
+}
+
+func assistantMessageCount(result *chat.Result) int {
+	n := 0
+	for _, msg := range result.Messages {
+		if msg.Role == chat.RoleAssistant {
+			n++
+		}
+	}
+	return n
 }
 
 // replayMessage returns the assistant message whose replay fields belong to
