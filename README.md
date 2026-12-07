@@ -531,9 +531,11 @@ series rule. `doubao-seed-2-0-pro-260215` also fixes `temperature` (1.0) and
 `ListModels("ark")` calls `GET {base}/models` with the same Bearer key
 ([Volcengine](https://docs.volcengine.com/docs/ark/models-api),
 [BytePlus](https://docs.byteplus.com/en/docs/modelark/models-api), checked
-2026-12-08). The response is unpaginated. Ark's `token_limits`, `features`, and
-`effort` metadata are available in `ModelInfo.Raw`; they are not mapped to
-`InputTokenLimit` or `OutputTokenLimit`.
+2026-12-08). The response is unpaginated. `token_limits.max_input_token_length`
+and `token_limits.max_output_token_length` are mapped to `InputTokenLimit` and
+`OutputTokenLimit` (zero when absent). The full entry, including
+`context_window`, `max_reasoning_token_length`, `features`, and `effort`, stays
+in `ModelInfo.Raw`.
 
 Pricing: the default catalog prices the BytePlus `seed-*` IDs above from
 BytePlus's USD page, using input-length tiers. Volcengine `doubao-*` IDs have

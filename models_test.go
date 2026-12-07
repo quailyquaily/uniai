@@ -381,6 +381,13 @@ func TestListModelsArk(t *testing.T) {
 			if !strings.Contains(string(got[0].Raw), `"max_output_token_length":262144`) {
 				t.Errorf("raw metadata not preserved: %s", got[0].Raw)
 			}
+			if got[0].InputTokenLimit != 1048576 || got[0].OutputTokenLimit != 262144 {
+				t.Errorf("token limits = %d/%d, want 1048576/262144", got[0].InputTokenLimit, got[0].OutputTokenLimit)
+			}
+			// A model without token_limits keeps zero limits.
+			if got[1].InputTokenLimit != 0 || got[1].OutputTokenLimit != 0 {
+				t.Errorf("unexpected limits for model without token_limits: %#v", got[1])
+			}
 		})
 	}
 	// An empty catalog is an empty slice; a missing key fails before any request.

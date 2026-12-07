@@ -65,8 +65,9 @@ func (c *Client) ListModels(ctx context.Context, provider string) ([]ModelInfo, 
 		// {"object":"list","data":[...]} without pagination, on Volcengine Ark
 		// (https://docs.volcengine.com/docs/ark/models-api) and BytePlus ModelArk
 		// (https://docs.byteplus.com/en/docs/modelark/models-api), checked
-		// 2026-12-08.
-		base = resolveArkAPIBase(base)
+		// 2026-12-08. Each entry's token_limits are mapped to the token limit
+		// fields.
+		base, format = resolveArkAPIBase(base), provider
 	case "anthropic":
 		base, key, format = c.cfg.AnthropicAPIBase, c.cfg.AnthropicAPIKey, provider
 		headers.Set("x-api-key", key)
@@ -89,7 +90,7 @@ func (c *Client) ListModels(ctx context.Context, provider string) ([]ModelInfo, 
 	if strings.TrimSpace(key) == "" {
 		return nil, fmt.Errorf("%s API key or token is required for ListModels", provider)
 	}
-	if format == "openai" || format == "cloudflare" {
+	if format == "openai" || format == "ark" || format == "cloudflare" {
 		headers.Set("Authorization", "Bearer "+key)
 	}
 	headers.Set("Accept", "application/json")
@@ -248,6 +249,17 @@ func decodeListedModel(raw json.RawMessage, format string) (ModelInfo, error) {
 			return model, fmt.Errorf("invalid model token limits: %w", err)
 		}
 		model.InputTokenLimit, model.OutputTokenLimit = limits.Input, limits.Output
+	case "ark":
+		var limits struct {
+			TokenLimits struct {
+				Input  int `json:"max_input_token_length"`
+				Output int `json:"max_output_token_length"`
+			} `json:"token_limits"`
+		}
+		if err := json.Unmarshal(raw, &limits); err != nil {
+			return model, fmt.Errorf("invalid model token limits: %w", err)
+		}
+		model.InputTokenLimit, model.OutputTokenLimit = limits.TokenLimits.Input, limits.TokenLimits.Output
 	case "gemini", "cloudflare":
 		var native struct {
 			Name        string `json:"name"`
