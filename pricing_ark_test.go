@@ -205,20 +205,21 @@ func TestClientChatArkSkipsEstimateOffStandardTier(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// Both the done event and the final result are checked, so a
+			// failure reports each one.
+			if tt.stream {
+				if doneUsage == nil {
+					t.Error("no usage on the done event")
+				} else if got := doneUsage.Cost != nil; got != tt.wantCost {
+					t.Errorf("done event cost present = %v, want %v (%#v)", got, tt.wantCost, doneUsage.Cost)
+				}
+			}
 			if got := resp.Usage.Cost != nil; got != tt.wantCost {
 				t.Fatalf("result cost present = %v, want %v (%#v)", got, tt.wantCost, resp.Usage.Cost)
 			}
 			if tt.wantCost {
 				// 1,000 uncached input and 100 output tokens at $0.25 / $2.00 per million.
 				assertNearlyEqual(t, resp.Usage.Cost.Total, 0.00045)
-			}
-			if tt.stream {
-				if doneUsage == nil {
-					t.Fatal("no usage on the done event")
-				}
-				if got := doneUsage.Cost != nil; got != tt.wantCost {
-					t.Fatalf("stream cost present = %v, want %v", got, tt.wantCost)
-				}
 			}
 		})
 	}

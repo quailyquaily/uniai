@@ -527,6 +527,37 @@ func TestChatStreamKeepsContentTheAccumulatorDropped(t *testing.T) {
 	}
 }
 
+// The SDK accumulator drops frame 2 (its id changed), so choice 1 exists only
+// in the stream parser's state. The restored message keeps its text with its
+// ciphertext rather than carrying eB with empty content.
+func TestChatStreamRestoresDroppedChoiceText(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		writeSSE(t, w, `{"id":"a","object":"chat.completion.chunk","created":0,"model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"A"},"finish_reason":"stop"}]}`)
+		writeSSE(t, w, `{"id":"b","object":"chat.completion.chunk","created":0,"model":"m","choices":[{"index":1,"delta":{"role":"assistant","content":"B","encrypted_content":"eB"},"finish_reason":"stop"}]}`)
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	client := openai.NewClient(option.WithAPIKey("k"), option.WithBaseURL(server.URL+"/v1"))
+	result, err := ChatStream(context.Background(), &client, openai.ChatCompletionNewParams{Model: "m"}, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Messages) != 2 {
+		t.Fatalf("messages: %#v", result.Messages)
+	}
+	if msg := result.Messages[0]; msg.Content != "A" || msg.EncryptedContent != "" {
+		t.Errorf("choice 0: %#v", msg)
+	}
+	if msg := result.Messages[1]; msg.Content != "B" || msg.EncryptedContent != "eB" {
+		t.Errorf("restored choice 1 = content %q, ciphertext %q; want B, eB", msg.Content, msg.EncryptedContent)
+	}
+	if result.Text != "AB" {
+		t.Errorf("text = %q, want AB", result.Text)
+	}
+}
+
 // A tool call carried only by a frame the SDK accumulator drops is merged in
 // by its tool-call index; the calls the accumulator kept stay in place.
 func TestChatStreamKeepsToolCallTheAccumulatorDropped(t *testing.T) {
@@ -575,6 +606,9 @@ func TestMergeStreamToolCallsByIndex(t *testing.T) {
 		t.Fatalf("merged = %#v", got)
 	}
 }
+
+// A multi-choice result lists each choice with its own message and finish
+// reason; a single-choice result has no Choices.
 
 // A multi-choice result lists each choice with its own message and finish
 // reason; a single-choice result has no Choices.
