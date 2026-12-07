@@ -1,0 +1,49 @@
+# .factory/factory.toml: how the factory works on this repository.
+#
+# This branch, factory_board, holds only the board (.factory/) and the
+# Pages workflow that publishes it. It shares no history with the code and
+# is never merged.
+#
+# To edit the board, keep a second worktree of it beside your clone:
+#   git worktree add ../uniai-board factory_board
+
+# The branch builds start from, and a ship run merges into.
+base = "master"
+
+# Names whose "## name · time" sections count as the owner's.
+owners = ["lyricat"]
+
+# Must pass after each build, in each review, and on base before a ship.
+test = "go vet ./... && go test ./..."
+
+# Run after changes that need generated files updated.
+after_change = ["gofmt -w ."]
+
+# Read before building or reviewing.
+read = ["AGENTS.md", "README.md"]
+
+# Paths the factory must never change.
+never = [".github/workflows/", ".factory/factory.toml"]
+
+# Added to the coder's rules for this repository.
+rules = [
+  "Keep tests offline and deterministic; never call paid provider APIs to validate mappings.",
+  "A model addition or upgrade follows the New Model Compatibility Checks in AGENTS.md, with source links and the check date.",
+  "Keep README.md, docs/pricing.md and pricing.example.yaml consistent with the behaviour implemented.",
+  "Scripted tests get a throwaway HOME.",
+]
+
+# Builds an item gets before a review with P0 or P1 findings waits for the owner.
+max_rounds = 3
+
+# What a ship does: merge into base and test, tag the next vX.Y.Z, push.
+ship = ["merge", "tag", "push"]
+
+# Capital letters before item numbers: FT16.
+prefix = "FT"
+
+# The board is published on GitHub Pages by .github/workflows/board.yml.
+board = "web"
+
+# The clock for section times and the board page.
+timezone = "Asia/Tokyo"
