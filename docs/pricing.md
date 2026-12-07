@@ -9,13 +9,13 @@ This document describes how `uniai` derives `Usage.Cost` from its embedded defau
 By default, `uniai` calculates a local cost estimate from:
 
 - model
-- token or duration usage attached to the `Client.Chat()`, `Client.Image()`, `Client.Audio()`, `Client.Speech()`, or `Client.Evaluate()` result
+- token or duration usage attached to the `Client.Chat()`, `Client.Image()`, `Client.Audio()`, `Client.AudioTask()`, `Client.Speech()`, or `Client.Evaluate()` result
 - the embedded default price table
 
 If you provide a `PricingCatalog` through `Config.Pricing`, `uniai` uses your override instead:
 
 - model
-- token or duration usage attached to the `Client.Chat()`, `Client.Image()`, `Client.Audio()`, `Client.Speech()`, or `Client.Evaluate()` result
+- token or duration usage attached to the `Client.Chat()`, `Client.Image()`, `Client.Audio()`, `Client.AudioTask()`, `Client.Speech()`, or `Client.Evaluate()` result
 - your own price table
 
 When a rule matches:
@@ -75,6 +75,13 @@ Limits of the audio entries:
   latency and cost guide.
 - `tts-1`, `tts-1-hd`, and `gpt-4o-mini-tts` have no entries. `uniai` does not
   call `/v1/audio/speech`, and these models shut down on 2027-01-06.
+- Doubao Speech file recognition (`Client.AudioTask`, provider
+  `doubao_speech`) has no entries. It reports duration usage, but Volcengine
+  bills it in CNY per audio duration and publishes no USD price page, and the
+  catalog does not convert currencies (checked 2026-12-08). Add your own
+  `audio` rule with `inference_provider: doubao_speech`, the resource ID
+  (`volc.seedasr.auc`, `volc.bigasr.auc`, or `volc.bigasr.auc_turbo`) as the
+  model, and `usd_per_minute` to price it.
 
 GPT-6 Sol and Luna include standard input, output, cache-read, and cache-write
 rates, with higher rates for requests above 272,000 input tokens. Claude Opus
@@ -370,10 +377,10 @@ Each `image` entry supports these fields:
 
 All prices must be non-negative.
 
-Each `audio` entry prices transcription (`Client.Audio`) and Realtime speech
+Each `audio` entry prices transcription (`Client.Audio`, `Client.AudioTask`) and Realtime speech
 (`Client.Speech`) and supports these fields:
 
-- `inference_provider`, `model`, `aliases`: as for chat rules; the provider hint is the audio request's provider (`openai`)
+- `inference_provider`, `model`, `aliases`: as for chat rules; the provider hint is the audio request's provider (`openai`, or `doubao_speech` for `Client.AudioTask`, whose model is the `X-Api-Resource-Id`)
 - `text_input_usd_per_million`: text input token price (Realtime instructions and input text, transcription prompts)
 - `audio_input_usd_per_million`: audio input token price
 - `cached_text_input_usd_per_million`, `cached_audio_input_usd_per_million`: optional cached input prices

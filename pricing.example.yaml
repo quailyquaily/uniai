@@ -334,6 +334,12 @@ image:
 # - Shutdowns: whisper-1 and the gpt-4o transcribe models on 2027-02-26,
 #   gpt-4o-mini-transcribe-2025-03-20 on 2027-01-20. tts-1, tts-1-hd and
 #   gpt-4o-mini-tts shut down on 2027-01-06 and are not used by uniai.
+# - Doubao Speech file recognition (Client.AudioTask, provider doubao_speech)
+#   is not listed. Checked 2026-12-08: Volcengine bills it in CNY per audio
+#   duration with no USD price page, and this catalog does not convert CNY.
+#   To price it, add a rule with inference_provider: doubao_speech, the
+#   resource ID (volc.seedasr.auc, volc.bigasr.auc or volc.bigasr.auc_turbo)
+#   as the model, and usd_per_minute.
 audio:
   - inference_provider: openai
     model: gpt-realtime-2.1-mini

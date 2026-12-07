@@ -773,7 +773,8 @@ Image generation, editing, supported models, and provider-specific options are i
 ## Audio (ASR)
 
 The audio API supports OpenAI (and OpenAI-compatible) and Cloudflare
-transcription. Models prefixed with `@cf/` route to Cloudflare; any other model
+transcription with `client.Audio`, and Doubao Speech file recognition by URL
+with `client.AudioTask` (see below). Models prefixed with `@cf/` route to Cloudflare; any other model
 routes to OpenAI unless `WithAudioProvider` is set. GPT-Live and Gemini Live
 realtime sessions are not implemented.
 
@@ -823,6 +824,80 @@ such as `timestamp_granularities` (sent as `timestamp_granularities[]`).
 `verbose_json` (whisper-1, Groq) fills `Language`, `Duration`, and `Segments`.
 `Usage` reports tokens for gpt-4o-transcribe models and seconds for whisper-1.
 `Usage.Cost` is set when the pricing catalog has a rule for the model.
+
+### Doubao Speech (豆包语音) file recognition
+
+Doubao Speech is Volcengine's speech service. It is not OpenAI-compatible: it
+has its own host (`DoubaoSpeechAPIBase`, default
+`https://openspeech.bytedance.com`) and authenticates with `X-Api-Key`
+(`DoubaoSpeechAPIKey`, from the console's API Key management page).
+
+Both Doubao file recognition APIs download the audio from a URL; neither
+accepts uploaded bytes. So Doubao does not go through `client.Audio` (which
+returns an error for `doubao_speech`), but through `client.AudioTask` with
+`WithAudioURL`:
+
+```go
+client := uniai.New(uniai.Config{DoubaoSpeechAPIKey: os.Getenv("DOUBAO_SPEECH_API_KEY")})
+
+ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+defer cancel()
+resp, err := client.AudioTask(ctx,
+    uniai.WithAudioURL("https://example.com/meeting.mp3"),
+    uniai.WithAudioOptions(uniai.AudioOptions{
+        Doubao: map[string]any{"enable_itn": true, "enable_punc": true, "language": "zh-CN"},
+    }),
+)
+fmt.Println(resp.Text, resp.Duration, len(resp.Segments), resp.Usage.Seconds)
+```
+
+- **Standard (default)**: asynchronous. `AudioTask` submits
+  `POST /api/v3/auc/bigmodel/submit` with a random UUID as `X-Api-Request-Id`,
+  then polls `POST /api/v3/auc/bigmodel/query` with the same ID once a second
+  until the task finishes or `ctx` ends. Volcengine says tasks usually finish
+  within 3 hours, so bound `ctx`; the error on cancellation names the request
+  ID. Files up to 512 MB and 5 hours.
+- **Turbo (极速版)**: `uniai.WithDoubaoMode(uniai.DoubaoModeTurbo)` calls
+  `POST /api/v3/auc/bigmodel/recognize/flash` and returns in one request.
+  Files up to 100 MB and 2 hours. Opt-in only.
+- `WithAudioModel` sets the `X-Api-Resource-Id`: `volc.seedasr.auc`
+  (ASR 2.0, the default), `volc.bigasr.auc` (1.0), or `volc.bigasr.auc_turbo`
+  (the turbo default; selecting it also selects the turbo mode).
+- `AudioOptions.Doubao` is merged into the `request` object (`enable_itn`,
+  `enable_punc`, `enable_speaker_info`, `corpus`, `vad_segment`, ...). The
+  keys `format`, `codec`, `rate`, `bits`, `channel`, and `language` go to the
+  `audio` object. `uniai` sets `model_name: "bigmodel"` and
+  `show_utterances: true`; a different value for either, or an `audio` or
+  `url` key, is an error. The caller's map is not modified.
+- `audio.format` is taken from the URL extension when you do not set it. On
+  the official host, `uniai` requires a format and checks it against the
+  documented list (`wav`, `mp3`, `ogg`, `spx`, `amr`, `aac`, `m4a`). Size and
+  duration limits cannot be checked locally, since the audio is fetched by
+  Volcengine.
+- Result: `Text` from `result.text`, `Duration` (seconds) from
+  `audio_info.duration`, `Segments` from `result.utterances` (ms converted to
+  seconds), and `Raw` with the decoded response. `Language` stays empty: the
+  API does not return it. `Usage` is `{Type: "duration", Seconds: ...}`.
+- Doubao Speech is billed in CNY per audio duration and has no USD price
+  page, so it is unpriced: `Usage.Cost` stays `nil` unless you add your own
+  `audio` pricing rule (`inference_provider: doubao_speech`, the resource ID as
+  the model, and `usd_per_minute`).
+- Failures are returned as `*uniai.DoubaoStatusError` with the
+  `X-Api-Status-Code`, `X-Api-Message`, request ID, and `X-Tt-Logid`, e.g.
+  `45000006` (audio download failed), `45000151` (bad audio format),
+  `55000031` (server busy), or `20000003` (silent audio, no speech detected).
+
+Not supported: uploading bytes or readers to Doubao (`WithAudioFile`,
+`WithAudioReader`), streaming recognition over WebSocket
+(`volc.seedasr.sauc.duration` / `volc.seedasr.sauc.concurrent`), and
+BytePlus hosts.
+
+Sources (checked 2026-12-08):
+[standard submit](https://docs.volcengine.com/docs/doubao-voice/task-submission-http-1),
+[standard query](https://docs.volcengine.com/docs/doubao-voice/result-query-http-1),
+[turbo](https://docs.volcengine.com/docs/6561/2608628),
+[versions](https://docs.volcengine.com/docs/doubao-voice/access-must-read-1),
+[error codes](https://docs.volcengine.com/docs/doubao-voice/error-code-query).
 
 ## Speech (TTS)
 
@@ -947,6 +1022,7 @@ All configuration is provided via `uniai.Config`. Only the fields required for t
 - Anthropic: `AnthropicAPIKey`, `AnthropicAPIBase`, `AnthropicModel`
 - AWS Bedrock: `AwsKey`, `AwsSecret`, `AwsRegion`, `AwsBedrockModelArn`
 - Cloudflare Workers AI: `CloudflareAccountID`, `CloudflareAPIToken`, `CloudflareAPIBase`
+- Doubao Speech (`client.AudioTask`): `DoubaoSpeechAPIKey`, `DoubaoSpeechAPIBase` (default `https://openspeech.bytedance.com`)
 - Embeddings/Rerank/Classify (Jina): `JinaAPIKey`, `JinaAPIBase`
 - Gemini: `GeminiAPIKey`, `GeminiAPIBase`
 
@@ -1017,6 +1093,7 @@ Integration tests are enabled by env vars. Common ones:
 - Chat: `TEST_OPENAI_API_KEY`, `TEST_OPENAI_MODEL`, `TEST_OPENAI_API_BASE`, `TEST_GROQ_API_KEY`, `TEST_GROQ_MODEL`, `TEST_META_API_KEY`, `TEST_META_MODEL`, `TEST_META_API_BASE`, `TEST_SAKANA_API_KEY`, `TEST_SAKANA_MODEL`
 - OpenAI audio: `TEST_OPENAI_API_KEY`, `TEST_OPENAI_API_BASE`, `TEST_OPENAI_AUDIO_MODEL`, `TEST_OPENAI_AUDIO_FILEPATH`, `TEST_OPENAI_SPEECH_MODEL`
 - Cloudflare chat/audio: `TEST_CLOUDFLARE_ACCOUNT_ID`, `TEST_CLOUDFLARE_API_TOKEN`, `TEST_CLOUDFLARE_TEXT_MODEL`, `TEST_CLOUDFLARE_AUDIO_MODEL`, `TEST_CLOUDFLARE_AUDIO_FILEPATH`, `TEST_CLOUDFLARE_API_BASE`
+- Doubao Speech: `TEST_DOUBAO_SPEECH_API_KEY`, `TEST_DOUBAO_SPEECH_AUDIO_URL` (a public audio URL), `TEST_DOUBAO_SPEECH_API_BASE`, `TEST_DOUBAO_SPEECH_MODE`
 - Embedding/image/rerank/classify: see `env.example.sh`
 
 To run the same live text, JSON, cache-hit, tool-calling, and pricing checks
