@@ -114,3 +114,6 @@ notes:
 - [P3] README.md:487: the docs list the two output limits' difference as unchecked; for `seed-2-0-lite-260428` `WithMaxTokens(100)` -> `max_tokens:100` caps only the final answer, so total generation can exceed 100; keep the mapping and state that `max_completion_tokens` caps answer plus reasoning.
 - Run on 2026-12-08 with Codex (review-code). `git diff --check` clean, `go vet ./...` and `go test ./...` exit 0; the reviewer's offline transport cases reproduce the target-host, request-field and multi-choice replay issues with in-memory tests and `/dev/stdin` overlays; no installs; worktree clean.
 - Round 3 of 3; stays in `review/` for the owner to decide (add a note and move it to `new/` to fix).
+
+## lyricat · 2026-12-08 07:32
+让 cc 去修复
