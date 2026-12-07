@@ -75,6 +75,13 @@ Limits of the audio entries:
   latency and cost guide.
 - `tts-1`, `tts-1-hd`, and `gpt-4o-mini-tts` have no entries. `uniai` does not
   call `/v1/audio/speech`, and these models shut down on 2027-01-06.
+- Doubao Speech (`doubao_speech`) is unpriced. Volcengine bills
+  `doubao-seed-tts-3.0` at 1.5 CNY per 10,000 characters pay-as-you-go
+  (cheaper prepaid packs), counting each Chinese character as 2 characters
+  ([billing](https://docs.volcengine.com/docs/doubao-voice/billing-instructions),
+  checked 2026-12-08). The catalog prices in USD per token or minute, and the
+  TTS 3.0 events report no usage, so `resp.Usage()` stays nil and no cost is
+  estimated. `resp.InputCharacters` counts code points, not billed characters.
 
 GPT-6 Sol and Luna include standard input, output, cache-read, and cache-write
 rates, with higher rates for requests above 272,000 input tokens. Claude Opus
@@ -651,6 +658,7 @@ chat:
 - audio usage reports a duration but the matched rule has no `usd_per_minute`, or reports tokens but the rule has only `usd_per_minute`
 - audio usage has cached tokens without the matching cached rate, or tokens without a modality split that the rule prices differently
 - a `Speech()` result is asked for `Usage()` before `resp.Audio` was read to the end
+- the speech provider is `doubao_speech`, which reports no usage
 - you explicitly pass an empty `Config.Pricing`, such as `&uniai.PricingCatalog{}`
 
 YAML parsing fails when:
