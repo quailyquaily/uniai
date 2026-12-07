@@ -1,6 +1,6 @@
 ---
 branch: factory/FT3-doubao-speech-asr
-round: 1
+round: 2
 ---
 # Doubao Speech transcription
 
@@ -49,3 +49,15 @@ notes:
 - [P2] internal/providers/doubao/asr.go:408: with `enable_lid=true` the standard API returns a language tag in `additions.lid_lang`, but `mapResult` keeps it only in `Raw` and leaves `Result.Language` empty; fill `Language` when the API gives it and fix the README claim that the API returns none.
 - [P2] internal/providers/doubao/asr.go:397: a final or turbo response with a success status but an empty/`null` body yields an empty transcript and `err == nil`; require a valid `result` object on the terminal response while still accepting an empty submit body.
 - [P3] internal/providers/doubao/asr.go:349: with `DoubaoSpeechAPIKey` empty the client still posts the audio URL and an empty key to the official host; validate the key before the first request on the official base.
+
+## factory · 2026-12-08 02:41
+Fixed, round 2. Branch `factory/FT3-doubao-speech-asr` at `dd6bf46`, two commits: `feat(audio): transcribe Doubao Speech bytes via the turbo API`, `docs: document Doubao Speech transcription through client.Audio`.
+What changed, per review finding:
+- [P1] `client.Audio` with `WithAudioProvider("doubao_speech")` now sends `WithAudioFile`, `WithAudioReader` and base64 input to the synchronous turbo (极速版) endpoint `/api/v3/auc/bigmodel/recognize/flash` as `audio.data`, priced as `volc.bigasr.auc_turbo`; `AudioTask` keeps URL input. Offline file/reader/base64 mapping tests added, plus the `TEST_DOUBAO_SPEECH_AUDIO_FILEPATH` integration test the item asked for.
+- [P1] a deadline during `/query` now returns `task <id> not finished: …` (request ID kept with `%w`, still matching the context error); the test cancels only after the query request reaches the server.
+- [P1] redirects are followed only on the API base's own scheme/host, so `X-Api-Key` and the body (the audio URL) never reach another host; tests assert a cross-host redirect is refused with nothing sent and a same-host redirect still works.
+- [P2] official-host mode/resource-ID conflicts are rejected before sending, both directions; formats are checked per endpoint (turbo: wav/mp3/ogg opus only, no `format` field, 100 MB raw audio, standard-only fields dropped; submit keeps its required format and list); a success status with an empty/`null`/`result`-less body is now an error while an empty submit body is accepted; `Language` is filled from `additions.lid_lang` when present and the README claim fixed.
+- [P3] an empty `DoubaoSpeechAPIKey` on the official host fails before any request is sent.
+Also fixed: an `Options.Doubao` value that is a map or list for a reserved field no longer panics.
+Decisions and gaps: turbo docs checked 2026-12-08 (request takes `url` or base64 `data`; WAV/MP3/Ogg Opus; 100 MB, 2 h); the 100 MB limit is applied to the raw audio (docs do not say whether it means the base64 body); `client.Audio` always uses turbo and rejects `WithAudioURL`/standard mode, pointing to `AudioTask`; pricing still none (Volcengine bills in CNY only; a custom `audio` rule works); new exported errors `ErrDoubaoAPIKeyRequired`, `ErrDoubaoAudioTooLarge`. Not checked: no live API call, so acceptance of base64 audio, Ogg Opus detection and the 2 h limit are unverified; the submit docs disagree on the format count (intro 3, field list 7 — kept 7); the old console `X-Api-App-Key`/`X-Api-Access-Key` sign-in is unsupported.
+Installs: none (module cache reused read-only with `GOPROXY=off`). Test: `gofmt -l .` clean; `go vet ./...` clean; `go test ./...` all packages ok, rerun by the manager. Not checked: no UI here.
