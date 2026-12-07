@@ -34,7 +34,7 @@ func chatCompletionToResult(resp *openai.ChatCompletion, streamed map[int64]*str
 		replay := replayFieldsFromRawJSON(choice.Message.RawJSON())
 		if state := streamed[choice.Index]; state != nil && !used[choice.Index] {
 			used[choice.Index] = true
-			messageToolCalls = mergeStreamToolCalls(messageToolCalls, state.toolCalls.toolCalls())
+			messageToolCalls = mergeStreamToolCalls(choice.Message.ToolCalls, state.toolCalls.calls)
 			replay = state.replayFields()
 		}
 		content := choice.Message.Content

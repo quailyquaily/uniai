@@ -291,35 +291,40 @@ func (s *streamChoiceState) replayFields() replayFields {
 	}
 }
 
-// mergeStreamToolCalls returns the accumulator's tool calls patched with the
-// stream parser's, or the stream parser's when the accumulator kept none.
-func mergeStreamToolCalls(dst, src []chat.ToolCall) []chat.ToolCall {
-	if len(src) == 0 {
-		return dst
+// mergeStreamToolCalls merges the SDK accumulator's tool calls with the
+// stream parser's, matching them by tool-call index: both lists are positioned
+// by the delta index, with empty slots for indices not seen. The stream parser
+// sees every frame, including ones the accumulator drops (for example after a
+// changed chunk id), so its non-empty values win and the accumulator fills the
+// rest. A call present in only one of the two lists is kept.
+func mergeStreamToolCalls(sdk []openai.ChatCompletionMessageToolCallUnion, local []streamToolCallState) []chat.ToolCall {
+	merged := make([]streamToolCallState, max(len(sdk), len(local)))
+	for i := range merged {
+		call := &merged[i]
+		if i < len(sdk) {
+			call.ID = sdk[i].ID
+			call.Type = sdk[i].Type
+			call.Name = sdk[i].Function.Name
+			call.Arguments = sdk[i].Function.Arguments
+		}
+		if i >= len(local) {
+			continue
+		}
+		if l := local[i]; l != (streamToolCallState{}) {
+			if l.ID != "" {
+				call.ID = l.ID
+			}
+			if l.Type != "" {
+				call.Type = l.Type
+			}
+			if l.Name != "" {
+				call.Name = l.Name
+			}
+			call.Arguments = l.Arguments
+		}
 	}
-	if len(dst) == 0 {
-		return append([]chat.ToolCall{}, src...)
-	}
-	patchStreamToolCalls(dst, src)
-	return dst
-}
-
-func patchStreamToolCalls(dst []chat.ToolCall, src []chat.ToolCall) {
-	for i := range dst {
-		if i >= len(src) {
-			return
-		}
-		if src[i].ID != "" {
-			dst[i].ID = src[i].ID
-		}
-		if src[i].Type != "" {
-			dst[i].Type = src[i].Type
-		}
-		if src[i].Function.Name != "" {
-			dst[i].Function.Name = src[i].Function.Name
-		}
-		dst[i].Function.Arguments = src[i].Function.Arguments
-	}
+	acc := streamToolCallAccumulator{calls: merged}
+	return acc.toolCalls()
 }
 
 func expandStreamToolCallStates(calls []streamToolCallState, index int) []streamToolCallState {

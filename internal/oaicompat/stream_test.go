@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -491,5 +492,54 @@ func TestChatStreamKeepsChoiceStateTheAccumulatorDropped(t *testing.T) {
 	}
 	if len(result.ToolCalls) != 1 || result.ToolCalls[0].ID != "call_1" {
 		t.Fatalf("tool calls: %#v", result.ToolCalls)
+	}
+}
+
+// A tool call carried only by a frame the SDK accumulator drops is merged in
+// by its tool-call index; the calls the accumulator kept stay in place.
+func TestChatStreamKeepsToolCallTheAccumulatorDropped(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		writeSSE(t, w, `{"id":"a","object":"chat.completion.chunk","created":0,"model":"m","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"c0","type":"function","function":{"name":"f0","arguments":"{}"}}]},"finish_reason":null}]}`)
+		writeSSE(t, w, `{"id":"b","object":"chat.completion.chunk","created":0,"model":"m","choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"c1","type":"function","function":{"name":"f1","arguments":"{\"x\":1}"}}]},"finish_reason":"tool_calls"}]}`)
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	client := openai.NewClient(option.WithAPIKey("k"), option.WithBaseURL(server.URL+"/v1"))
+	result, err := ChatStream(context.Background(), &client, openai.ChatCompletionNewParams{Model: "m"}, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []chat.ToolCall{
+		{ID: "c0", Type: "function", Function: chat.ToolCallFunction{Name: "f0", Arguments: "{}"}},
+		{ID: "c1", Type: "function", Function: chat.ToolCallFunction{Name: "f1", Arguments: `{"x":1}`}},
+	}
+	if !reflect.DeepEqual(result.ToolCalls, want) {
+		t.Fatalf("tool calls = %#v, want %#v", result.ToolCalls, want)
+	}
+	if len(result.Messages) != 1 || !reflect.DeepEqual(result.Messages[0].ToolCalls, want) {
+		t.Fatalf("messages = %#v", result.Messages)
+	}
+}
+
+func TestMergeStreamToolCallsByIndex(t *testing.T) {
+	sdk := []openai.ChatCompletionMessageToolCallUnion{
+		{ID: "c0", Type: "function", Function: openai.ChatCompletionMessageFunctionToolCallFunction{Name: "f0f0", Arguments: "{}"}},
+		{},
+		{ID: "c2", Type: "function", Function: openai.ChatCompletionMessageFunctionToolCallFunction{Name: "f2", Arguments: "{}"}},
+	}
+	local := []streamToolCallState{
+		{ID: "c0", Type: "function", Name: "f0", Arguments: "{}"},
+		{ID: "c1", Name: "f1", Arguments: "{}"},
+	}
+	got := mergeStreamToolCalls(sdk, local)
+	var ids, names []string
+	for _, call := range got {
+		ids = append(ids, call.ID)
+		names = append(names, call.Function.Name)
+	}
+	if !reflect.DeepEqual(ids, []string{"c0", "c1", "c2"}) || !reflect.DeepEqual(names, []string{"f0", "f1", "f2"}) {
+		t.Fatalf("merged = %#v", got)
 	}
 }
