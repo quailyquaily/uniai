@@ -246,13 +246,17 @@ type (
 	SpeechResult  = audio.SpeechResult
 	SpeechOptions = audio.SpeechOptions
 	RealtimeError = audio.RealtimeError
+	// DoubaoSpeechError is a Doubao Speech error event.
+	DoubaoSpeechError = audio.DoubaoSpeechError
 )
 
 const (
-	SpeechFormatWAV  = audio.SpeechFormatWAV
-	SpeechFormatPCM  = audio.SpeechFormatPCM
-	SpeechFormatPCMU = audio.SpeechFormatPCMU
-	SpeechFormatPCMA = audio.SpeechFormatPCMA
+	SpeechFormatWAV     = audio.SpeechFormatWAV
+	SpeechFormatPCM     = audio.SpeechFormatPCM
+	SpeechFormatPCMU    = audio.SpeechFormatPCMU
+	SpeechFormatPCMA    = audio.SpeechFormatPCMA
+	SpeechFormatMP3     = audio.SpeechFormatMP3
+	SpeechFormatOGGOpus = audio.SpeechFormatOGGOpus
 )
 
 var ErrUnsupportedSpeechFormat = audio.ErrUnsupportedSpeechFormat

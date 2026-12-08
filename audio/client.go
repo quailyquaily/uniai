@@ -11,6 +11,7 @@ import (
 
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/internal/providers/cloudflare"
+	"github.com/quailyquaily/uniai/internal/providers/doubao"
 	"github.com/quailyquaily/uniai/internal/providers/openai"
 )
 
@@ -23,6 +24,11 @@ type Config struct {
 	CloudflareAccountID string
 	CloudflareAPIToken  string
 	CloudflareAPIBase   string
+	// DoubaoSpeechAPIKey and DoubaoSpeechAPIBase configure Doubao Speech
+	// (豆包语音) synthesis; an empty base uses
+	// https://voice.cn-beijing.volces.com.
+	DoubaoSpeechAPIKey  string
+	DoubaoSpeechAPIBase string
 
 	// EstimateCost, when set, prices transcription and speech usage. The
 	// provider is the one the request was routed to.
@@ -98,8 +104,10 @@ func (c *Client) Create(ctx context.Context, opts ...Option) (*Result, error) {
 	return &out, nil
 }
 
-// Speech synthesizes Input. OpenAI requests run over the Realtime API, so
-// Model must be a Realtime model such as "gpt-realtime-2.1-mini".
+// Speech synthesizes Input. OpenAI ("openai", the default provider) requests
+// run over the Realtime API, so Model must be a Realtime model such as
+// "gpt-realtime-2.1-mini". Doubao Speech ("doubao_speech") requests use the
+// TTS 3.0 HTTP streaming API and need Voice, a TTS 3.0 voice ID.
 //
 // Speech returns once the first audio arrives; setup, authentication and
 // model errors are returned here. The rest of the clip streams through
@@ -111,12 +119,12 @@ func (c *Client) Speech(ctx context.Context, opts ...SpeechOption) (*SpeechResul
 		provider = "openai"
 	}
 	format := strings.ToLower(strings.TrimSpace(req.Format))
-	if format == "" {
-		format = SpeechFormatWAV
-	}
 
 	switch provider {
 	case "openai":
+		if format == "" {
+			format = SpeechFormatWAV
+		}
 		spec, ok := speechFormats[format]
 		if !ok {
 			return nil, fmt.Errorf("%w: %q; openai realtime speech supports wav, pcm, pcmu and pcma", ErrUnsupportedSpeechFormat, req.Format)
@@ -140,26 +148,62 @@ func (c *Client) Speech(ctx context.Context, opts ...SpeechOption) (*SpeechResul
 			SampleRate:      spec.sampleRate,
 			Model:           stream.Model,
 			InputCharacters: utf8.RuneCountInString(req.Input),
-			stream:          stream,
+			session:         openaiSpeechSession{stream},
+			cost:            c.speechCost(provider, stream.Model, req.Model),
 		}
 		if spec.wav {
 			result.Audio = withPrefix(wavStreamHeader(spec.sampleRate, 1, 16), stream.Audio)
 		}
-		if c.cfg.EstimateCost != nil {
-			reported, requested := stream.Model, req.Model
-			result.cost = func(usage Usage) (*chat.UsageCost, bool) {
-				if cost, ok := c.cfg.EstimateCost(provider, reported, usage); ok {
-					return cost, true
-				}
-				if requested != reported {
-					return c.cfg.EstimateCost(provider, requested, usage)
-				}
-				return nil, false
-			}
-		}
 		return result, nil
+	case "doubao_speech":
+		if format == "" {
+			format = SpeechFormatMP3
+		}
+		spec, ok := doubaoSpeechFormats[format]
+		if !ok {
+			return nil, fmt.Errorf("%w: %q; doubao speech supports mp3, pcm and ogg_opus", ErrUnsupportedSpeechFormat, req.Format)
+		}
+		stream, err := doubao.Speak(ctx, c.cfg.DoubaoSpeechAPIKey, c.cfg.DoubaoSpeechAPIBase, doubao.SpeechParams{
+			Model:        req.Model,
+			Input:        req.Input,
+			Voice:        req.Voice,
+			Instructions: req.Instructions,
+			Format:       spec.format,
+			Speed:        req.Speed,
+			Options:      req.Options.Doubao,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return &SpeechResult{
+			Audio:           stream.Audio,
+			Format:          format,
+			MIMEType:        spec.mimeType,
+			SampleRate:      stream.SampleRate,
+			Model:           stream.Model,
+			InputCharacters: utf8.RuneCountInString(req.Input),
+			session:         doubaoSpeechSession{stream},
+			cost:            c.speechCost(provider, stream.Model, req.Model),
+		}, nil
 	default:
 		return nil, fmt.Errorf("speech is not supported for provider: %s", provider)
+	}
+}
+
+// speechCost prices speech usage by the reported model, then by the requested
+// one. It is nil without a pricing catalog.
+func (c *Client) speechCost(provider, reported, requested string) func(Usage) (*chat.UsageCost, bool) {
+	if c.cfg.EstimateCost == nil {
+		return nil
+	}
+	return func(usage Usage) (*chat.UsageCost, bool) {
+		if cost, ok := c.cfg.EstimateCost(provider, reported, usage); ok {
+			return cost, true
+		}
+		if requested != "" && requested != reported {
+			return c.cfg.EstimateCost(provider, requested, usage)
+		}
+		return nil, false
 	}
 }
 

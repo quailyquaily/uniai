@@ -76,6 +76,14 @@ export TEST_CLOUDFLARE_IMAGE_MODEL=""
 export TEST_CLOUDFLARE_AUDIO_MODEL=""
 export TEST_CLOUDFLARE_AUDIO_FILEPATH=""
 
+# Doubao Speech (豆包语音) text-to-speech, TTS 3.0. A separate Volcengine
+# service from Ark, with its own API key. The voice is a TTS 3.0 voice ID,
+# e.g. multi_female_tuanzi_v3_uranus_bigtts. The base defaults to
+# https://voice.cn-beijing.volces.com.
+export TEST_DOUBAO_SPEECH_API_KEY=""
+export TEST_DOUBAO_SPEECH_VOICE=""
+export TEST_DOUBAO_SPEECH_API_BASE=""
+
 # Jina (embeddings/classify/rerank)
 export TEST_JINA_API_KEY=""
 export TEST_JINA_API_BASE=""

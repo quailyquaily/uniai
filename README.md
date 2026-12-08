@@ -1018,7 +1018,8 @@ such as `timestamp_granularities` (sent as `timestamp_granularities[]`).
 
 ## Speech (TTS)
 
-`client.Speech` reads text aloud. OpenAI shuts down `tts-1`, `tts-1-hd`, and
+`client.Speech` reads text aloud with OpenAI (the default) or
+[Doubao Speech](#doubao-speech-doubao_speech). OpenAI shuts down `tts-1`, `tts-1-hd`, and
 `gpt-4o-mini-tts`, the models behind `/v1/audio/speech`, on 2027-01-06. Their
 replacement, `gpt-realtime-2.1-mini`, is served only by the Realtime API. So
 `uniai` synthesizes speech over a Realtime WebSocket session
@@ -1076,6 +1077,90 @@ log.Println(resp.Usage(), resp.Transcript())
 - Errors from the Realtime API are `*uniai.RealtimeError`. A response that ends
   incomplete, for example at `max_output_tokens`, ends `resp.Audio` with one.
 - One session per call; a Realtime session lasts at most 60 minutes.
+
+### Doubao Speech (`doubao_speech`)
+
+`WithSpeechProvider("doubao_speech")` synthesizes with Volcengine Doubao Speech
+(豆包语音) TTS 3.0. This is a separate service from Volcengine Ark: it has its
+own host and API key and is not OpenAI-compatible. Configure
+`DoubaoSpeechAPIKey` and, optionally, `DoubaoSpeechAPIBase` (default
+`https://voice.cn-beijing.volces.com`). OpenAI stays the default speech
+provider.
+
+```go
+client := uniai.New(uniai.Config{DoubaoSpeechAPIKey: "..."})
+resp, err := client.Speech(ctx,
+    uniai.WithSpeechProvider("doubao_speech"),
+    uniai.WithSpeechInput("你好，欢迎使用 uniai。"),
+    uniai.WithSpeechVoice("multi_female_tuanzi_v3_uranus_bigtts"), // required
+    uniai.WithSpeechInstructions("温柔自然"),
+    uniai.WithSpeechFormat(uniai.SpeechFormatMP3), // mp3 (default), ogg_opus, pcm
+    uniai.WithSpeechOptions(uniai.SpeechOptions{Doubao: map[string]any{
+        "language_code":  "zh-CN",
+        "voice_settings": map[string]any{"volume": 1.2},
+    }}),
+)
+```
+
+- Requests go to the TTS 3.0 HTTP streaming API:
+  `POST {DoubaoSpeechAPIBase}/api/v3/text-to-speech/{voice_id}/streaming` with
+  `X-Api-Key` and a random `X-Request-Id`. An empty or blank
+  `DoubaoSpeechAPIKey` fails before any request. The base may have a path
+  prefix but no query or fragment. Redirects are followed only when they keep
+  the base's scheme and host (including port) and carry no URL credentials, so
+  the key and text are never resent to another origin. The response is a stream of JSON
+  lines (`ready`, `audio`, `alignment`, `final`); the base64 audio chunks are
+  decoded and streamed through `resp.Audio` in order.
+- Mapping: `Voice` is the voice ID in the path and is required (the API supports
+  TTS 3.0 voices only, not 1.0 or 2.0 voices). `Input` is `text`,
+  `Model` is `model_id` (default `doubao-seed-tts-3.0`), `Format` is
+  `output_format.format`, `Speed` is `voice_settings.speed` (0.5 to 2.0), and
+  `Instructions` is `voice_settings.instructions` as a one-element list.
+- Formats: `mp3` (default here; `wav` stays the OpenAI default), `ogg_opus`
+  (48 kHz), and `pcm` (the docs do not state its sample format). `resp.SampleRate` is `output_format.sample_rate` when you
+  set it through the options, otherwise the documented default (24 kHz for mp3
+  and pcm). `wav`, `pcmu`, and `pcma` return `uniai.ErrUnsupportedSpeechFormat`.
+- `SpeechOptions.Doubao` is deep-merged into the request body for the other
+  documented fields: `language_code`, `output_format.sample_rate` and
+  `bit_rate`, `voice_settings.volume`, `pitch`, `similarity_boost`,
+  `fidelity_boost`, `dialect_boost`, `pronunciation_dictionary`,
+  `session_id`, `watermark`, `text_normalization`, `enable_markdown_filter`,
+  `enable_inline_tag`, and `silence_duration`. The fields `uniai` sets are
+  rejected even when the request leaves them empty: `text`, `ssml` (mutually
+  exclusive with `text`), `model_id`, `output_format.format`,
+  `voice_settings.speed`, and `voice_settings.instructions`. The caller's map is
+  never modified.
+- For the official host only (`https://voice.cn-beijing.volces.com`, also
+  with an explicit `:443`, any letter case, or a trailing dot), `uniai` checks
+  the documented limits on the merged body before sending: input up to 10,000
+  characters (counted as code points), speed and volume 0.5 to 2.0, pitch an
+  integer from -12 to 12, `silence_duration` 0 to 30000 ms,
+  `output_format.sample_rate` one of 8000, 16000, 22050, 24000, 32000, 44100,
+  48000 for mp3 and pcm and only 48000 for ogg_opus, and
+  `output_format.bit_rate` 64000 or 160000 for mp3 and ogg_opus, absent for
+  pcm, and only 64000 for mp3 at 8000 Hz. Other hosts get the values as is.
+- Errors are `*uniai.DoubaoSpeechError` with the HTTP status, `type`, `code`,
+  `message`, `param`, and `request_id`. HTTP errors and an `error` event before
+  the first audio are returned from `Speech`; a later `error` event, or a
+  stream that ends without `final`, ends `resp.Audio` with that error. The
+  stream ends normally only on a `final` event with `is_final: true` and the
+  reason `TTS_STREAM_FINAL_REASON_CLOSED` (a missing reason is accepted); any
+  other `final` event is an error. A stream that ends normally before any audio
+  is also an error from `Speech`, never an empty clip.
+- The TTS 3.0 events report no usage and no transcript, so `resp.Usage()` stays
+  nil and `resp.Transcript()` is empty. `resp.InputCharacters` is always set.
+  Doubao Speech is unpriced in the catalog; see
+  [docs/pricing.md](docs/pricing.md).
+- Not supported: TTS 2.0 (`openspeech.bytedance.com/api/v3/tts/unidirectional`,
+  2.0 voices, a different request body), the TTS 3.0 WebSocket variant
+  (incremental text input), `alignment` subtitles (`enable_subtitle` can be
+  sent as a raw option, but the timestamps are discarded), SSML input, and
+  BytePlus hosts. `watermark` is reachable only through the raw options.
+- Sources (checked 2026-12-08):
+  [TTS 3.0 HTTP streaming](https://docs.volcengine.com/docs/doubao-voice/seed-tts-3-0-http-streaming),
+  [TTS 3.0 errors](https://docs.volcengine.com/docs/doubao-voice/seed-tts-3-0-errors),
+  [TTS 3.0 voices](https://docs.volcengine.com/docs/doubao-voice/voice-list-3-0-1),
+  [billing](https://docs.volcengine.com/docs/doubao-voice/billing-instructions).
 
 ## Rerank
 
@@ -1140,6 +1225,7 @@ All configuration is provided via `uniai.Config`. Only the fields required for t
 - Anthropic: `AnthropicAPIKey`, `AnthropicAPIBase`, `AnthropicModel`
 - AWS Bedrock: `AwsKey`, `AwsSecret`, `AwsRegion`, `AwsBedrockModelArn`
 - Cloudflare Workers AI: `CloudflareAccountID`, `CloudflareAPIToken`, `CloudflareAPIBase`
+- Doubao Speech (豆包语音) text-to-speech: `DoubaoSpeechAPIKey`, `DoubaoSpeechAPIBase` (default `https://voice.cn-beijing.volces.com`). Used only by `Speech` with `WithSpeechProvider("doubao_speech")`; separate from Volcengine Ark.
 - Embeddings/Rerank/Classify (Jina): `JinaAPIKey`, `JinaAPIBase`
 - Gemini: `GeminiAPIKey`, `GeminiAPIBase`
 
@@ -1209,6 +1295,7 @@ Integration tests are enabled by env vars. Common ones:
 
 - Chat: `TEST_OPENAI_API_KEY`, `TEST_OPENAI_MODEL`, `TEST_OPENAI_API_BASE`, `TEST_GROQ_API_KEY`, `TEST_GROQ_MODEL`, `TEST_META_API_KEY`, `TEST_META_MODEL`, `TEST_META_API_BASE`, `TEST_ARK_API_KEY`, `TEST_ARK_MODEL`, `TEST_ARK_API_BASE`, `TEST_SAKANA_API_KEY`, `TEST_SAKANA_MODEL`
 - OpenAI audio: `TEST_OPENAI_API_KEY`, `TEST_OPENAI_API_BASE`, `TEST_OPENAI_AUDIO_MODEL`, `TEST_OPENAI_AUDIO_FILEPATH`, `TEST_OPENAI_SPEECH_MODEL`
+- Doubao Speech: `TEST_DOUBAO_SPEECH_API_KEY`, `TEST_DOUBAO_SPEECH_VOICE`, `TEST_DOUBAO_SPEECH_API_BASE`
 - Cloudflare chat/audio: `TEST_CLOUDFLARE_ACCOUNT_ID`, `TEST_CLOUDFLARE_API_TOKEN`, `TEST_CLOUDFLARE_TEXT_MODEL`, `TEST_CLOUDFLARE_AUDIO_MODEL`, `TEST_CLOUDFLARE_AUDIO_FILEPATH`, `TEST_CLOUDFLARE_API_BASE`
 - Embedding/image/rerank/classify: see `env.example.sh`
 

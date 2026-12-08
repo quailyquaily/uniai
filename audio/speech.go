@@ -9,23 +9,37 @@ import (
 
 	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/internal/providers/doubao"
 	"github.com/quailyquaily/uniai/internal/providers/openai"
 )
 
-// Speech output formats. The Realtime API, the only OpenAI route that serves a
-// speech model after 2027-01-06, outputs PCM and G.711 audio; SpeechFormatWAV
-// wraps its PCM in a WAV header. mp3, opus, aac and flac are not available.
+// Speech output formats. Each provider supports a subset; an unsupported
+// format returns ErrUnsupportedSpeechFormat.
+//
+// OpenAI: the Realtime API, the only OpenAI route that serves a speech model
+// after 2027-01-06, outputs PCM and G.711 audio; SpeechFormatWAV wraps its PCM
+// in a WAV header. mp3, opus, aac and flac are not available.
+//
+// Doubao Speech (TTS 3.0): mp3 (the default), pcm and ogg_opus.
 const (
 	// SpeechFormatWAV is 16-bit mono PCM at 24 kHz in a WAV container. While
 	// streaming, the header's length fields are 0xFFFFFFFF, the usual marker
 	// for an unknown length; SpeechResult.Bytes sets them to the real length.
+	// OpenAI only.
 	SpeechFormatWAV = "wav"
-	// SpeechFormatPCM is raw 16-bit little-endian mono PCM at 24 kHz.
+	// SpeechFormatPCM is raw PCM: 16-bit little-endian mono at 24 kHz on
+	// OpenAI, and at SpeechResult.SampleRate on Doubao Speech, whose docs do
+	// not state the sample format.
 	SpeechFormatPCM = "pcm"
-	// SpeechFormatPCMU is G.711 mu-law at 8 kHz.
+	// SpeechFormatPCMU is G.711 mu-law at 8 kHz. OpenAI only.
 	SpeechFormatPCMU = "pcmu"
-	// SpeechFormatPCMA is G.711 A-law at 8 kHz.
+	// SpeechFormatPCMA is G.711 A-law at 8 kHz. OpenAI only.
 	SpeechFormatPCMA = "pcma"
+	// SpeechFormatMP3 is MP3. Doubao Speech only.
+	SpeechFormatMP3 = "mp3"
+	// SpeechFormatOGGOpus is Opus in an Ogg container, at 48 kHz. Doubao
+	// Speech only.
+	SpeechFormatOGGOpus = "ogg_opus"
 )
 
 // ErrUnsupportedSpeechFormat is returned for an output format the provider
@@ -36,6 +50,10 @@ var ErrUnsupportedSpeechFormat = errors.New("unsupported speech format")
 // ended without completing (for example at max_output_tokens).
 type RealtimeError = openai.RealtimeError
 
+// DoubaoSpeechError is a Doubao Speech error event, returned from Speech for
+// an HTTP error, or ending SpeechResult.Audio when it arrives mid-stream.
+type DoubaoSpeechError = doubao.SpeechError
+
 type SpeechOptions struct {
 	// OpenAI is merged into the Realtime session object of session.update,
 	// for fields such as max_output_tokens or a custom voice
@@ -43,22 +61,34 @@ type SpeechOptions struct {
 	// sets itself are rejected: type, model, output_modalities, instructions,
 	// audio.output.format and audio.input.turn_detection.
 	OpenAI structs.JSONMap `json:"openai_options,omitempty"`
+	// Doubao is deep-merged into the Doubao Speech TTS 3.0 request body, for
+	// fields such as language_code, output_format.sample_rate,
+	// output_format.bit_rate, voice_settings.volume, voice_settings.pitch,
+	// pronunciation_dictionary or watermark. Fields uniai sets itself are
+	// rejected: text, ssml, model_id, output_format.format,
+	// voice_settings.speed and voice_settings.instructions.
+	Doubao structs.JSONMap `json:"doubao_options,omitempty"`
 }
 
 type SpeechRequest struct {
+	// Provider is "openai" (the default) or "doubao_speech".
 	Provider string `json:"provider,omitempty"`
-	// Model is a Realtime model, e.g. "gpt-realtime-2.1-mini".
+	// Model is a Realtime model on OpenAI, e.g. "gpt-realtime-2.1-mini", and
+	// the model_id on Doubao Speech, where empty means "doubao-seed-tts-3.0".
 	Model string `json:"model,omitempty"`
 	// Input is the text to read aloud.
 	Input string `json:"input,omitempty"`
-	// Voice is a built-in voice name. Empty uses the provider default.
+	// Voice is a built-in voice name on OpenAI, where empty uses the provider
+	// default. On Doubao Speech it is the voice ID and is required.
 	Voice string `json:"voice,omitempty"`
-	// Instructions describe how to speak (tone, pace, accent). They never
-	// replace the instruction to read Input as written.
+	// Instructions describe how to speak (tone, pace, accent). On OpenAI they
+	// never replace the instruction to read Input as written.
 	Instructions string `json:"instructions,omitempty"`
-	// Format is one of the SpeechFormat constants; empty means wav.
+	// Format is one of the SpeechFormat constants; empty means wav on OpenAI
+	// and mp3 on Doubao Speech.
 	Format string `json:"format,omitempty"`
-	// Speed is 0.25 to 1.5 on OpenAI; zero uses the provider default.
+	// Speed is 0.25 to 1.5 on OpenAI and 0.5 to 2.0 on Doubao Speech; zero
+	// uses the provider default.
 	Speed   float64       `json:"speed,omitempty"`
 	Options SpeechOptions `json:"options,omitempty"`
 }
@@ -124,52 +154,52 @@ type SpeechResult struct {
 	// InputCharacters is the number of Unicode code points in the input.
 	InputCharacters int `json:"input_characters"`
 
-	stream *openai.SpeechStream
-	cost   func(Usage) (*chat.UsageCost, bool)
+	session speechSession
+	cost    func(Usage) (*chat.UsageCost, bool)
 
 	once  sync.Once
 	usage *Usage
 }
 
+// speechSession is the provider stream behind a SpeechResult.
+type speechSession interface {
+	// Wait blocks until the request finished and returns the error that
+	// ended it, if any.
+	Wait() error
+	// Done is closed when the request finished.
+	Done() <-chan struct{}
+	// usage maps the provider's usage, without cost; nil when it reported none.
+	usage() *Usage
+	// transcript is the provider's transcript, if it gives one.
+	transcript() string
+}
+
 // Wait blocks until the request finished and returns the error that ended it,
 // if any. It returns only after Audio has been read to the end or closed.
 func (r *SpeechResult) Wait() error {
-	if r.stream == nil {
+	if r.session == nil {
 		return nil
 	}
-	return r.stream.Wait()
+	return r.session.Wait()
 }
 
 // Usage returns the usage the provider reported, with Cost set when the
 // pricing catalog has a rule for the model. It is nil until the request
 // finished (Audio returned io.EOF or Wait returned) and when the provider
-// reported no usage.
+// reported no usage, as on Doubao Speech.
 func (r *SpeechResult) Usage() *Usage {
-	if r.stream == nil {
+	if r.session == nil {
 		return nil
 	}
 	select {
-	case <-r.stream.Done():
+	case <-r.session.Done():
 	default:
 		return nil
 	}
 	r.once.Do(func() {
-		u := r.stream.Usage()
-		if u == nil {
+		usage := r.session.usage()
+		if usage == nil {
 			return
-		}
-		usage := &Usage{
-			Type:              "tokens",
-			InputTokens:       u.InputTokens,
-			InputTextTokens:   u.InputTokenDetails.TextTokens,
-			InputAudioTokens:  u.InputTokenDetails.AudioTokens,
-			CachedInputTokens: u.InputTokenDetails.CachedTokens,
-			CachedTextTokens:  u.InputTokenDetails.CachedTokensDetails.TextTokens,
-			CachedAudioTokens: u.InputTokenDetails.CachedTokensDetails.AudioTokens,
-			OutputTokens:      u.OutputTokens,
-			OutputTextTokens:  u.OutputTokenDetails.TextTokens,
-			OutputAudioTokens: u.OutputTokenDetails.AudioTokens,
-			TotalTokens:       u.TotalTokens,
 		}
 		if r.cost != nil {
 			if cost, ok := r.cost(*usage); ok {
@@ -184,13 +214,54 @@ func (r *SpeechResult) Usage() *Usage {
 // Transcript returns the provider's transcript of the audio it produced, once
 // the request finished. Realtime models read Input because they are
 // instructed to, not by a verbatim mode, so compare it with Input when the
-// exact wording matters.
+// exact wording matters. It is empty on Doubao Speech, which reports none.
 func (r *SpeechResult) Transcript() string {
-	if r.stream == nil {
+	if r.session == nil {
 		return ""
 	}
-	return r.stream.Transcript()
+	select {
+	case <-r.session.Done():
+	default:
+		return ""
+	}
+	return r.session.transcript()
 }
+
+// openaiSpeechSession adapts an OpenAI Realtime speech stream.
+type openaiSpeechSession struct {
+	*openai.SpeechStream
+}
+
+func (s openaiSpeechSession) usage() *Usage {
+	u := s.SpeechStream.Usage()
+	if u == nil {
+		return nil
+	}
+	return &Usage{
+		Type:              "tokens",
+		InputTokens:       u.InputTokens,
+		InputTextTokens:   u.InputTokenDetails.TextTokens,
+		InputAudioTokens:  u.InputTokenDetails.AudioTokens,
+		CachedInputTokens: u.InputTokenDetails.CachedTokens,
+		CachedTextTokens:  u.InputTokenDetails.CachedTokensDetails.TextTokens,
+		CachedAudioTokens: u.InputTokenDetails.CachedTokensDetails.AudioTokens,
+		OutputTokens:      u.OutputTokens,
+		OutputTextTokens:  u.OutputTokenDetails.TextTokens,
+		OutputAudioTokens: u.OutputTokenDetails.AudioTokens,
+		TotalTokens:       u.TotalTokens,
+	}
+}
+
+func (s openaiSpeechSession) transcript() string { return s.SpeechStream.Transcript() }
+
+// doubaoSpeechSession adapts a Doubao Speech TTS 3.0 stream. Its events report
+// neither usage nor a transcript.
+type doubaoSpeechSession struct {
+	*doubao.SpeechStream
+}
+
+func (doubaoSpeechSession) usage() *Usage      { return nil }
+func (doubaoSpeechSession) transcript() string { return "" }
 
 // Bytes reads the whole clip, closes Audio and waits for the request to
 // finish. For wav, the header carries the real lengths.
@@ -255,4 +326,13 @@ var speechFormats = map[string]speechFormatSpec{
 	SpeechFormatPCM:  {realtime: openai.RealtimeAudioPCM, mimeType: "audio/pcm", sampleRate: openai.RealtimePCMRate},
 	SpeechFormatPCMU: {realtime: openai.RealtimeAudioPCMU, mimeType: "audio/PCMU", sampleRate: 8000},
 	SpeechFormatPCMA: {realtime: openai.RealtimeAudioPCMA, mimeType: "audio/PCMA", sampleRate: 8000},
+}
+
+var doubaoSpeechFormats = map[string]struct {
+	format   string
+	mimeType string
+}{
+	SpeechFormatMP3:     {format: doubao.SpeechFormatMP3, mimeType: "audio/mpeg"},
+	SpeechFormatPCM:     {format: doubao.SpeechFormatPCM, mimeType: "audio/pcm"},
+	SpeechFormatOGGOpus: {format: doubao.SpeechFormatOGGOpus, mimeType: "audio/ogg"},
 }
