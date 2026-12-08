@@ -1076,6 +1076,20 @@ log.Println(resp.Usage(), resp.Transcript())
   options is an error.
 - Errors from the Realtime API are `*uniai.RealtimeError`. A response that ends
   incomplete, for example at `max_output_tokens`, ends `resp.Audio` with one.
+  When the response ends before any audio, `Speech` returns the error and no
+  result. Either way the error's `Usage` holds the usage the response
+  reported, with `Cost` when the model is priced, so the tokens of a failed
+  request can still be recorded:
+
+  ```go
+  var rtErr *uniai.RealtimeError
+  if errors.As(err, &rtErr) && rtErr.Usage != nil {
+      // rtErr.Usage.TotalTokens, rtErr.Usage.Cost
+  }
+  ```
+
+  `Usage` is nil for an error event, such as a rejected session, which
+  reports none.
 - One session per call; a Realtime session lasts at most 60 minutes.
 
 ### Doubao Speech (`doubao_speech`)

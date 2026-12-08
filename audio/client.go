@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -139,20 +140,25 @@ func (c *Client) Speech(ctx context.Context, opts ...SpeechOption) (*SpeechResul
 			Options:      req.Options.OpenAI,
 		})
 		if err != nil {
+			var rtErr *openai.RealtimeError
+			if errors.As(err, &rtErr) {
+				return nil, realtimeError(err, c.speechCost(provider, rtErr.Model, req.Model))
+			}
 			return nil, err
 		}
+		session := &openaiSpeechSession{SpeechStream: stream, cost: c.speechCost(provider, stream.Model, req.Model)}
 		result := &SpeechResult{
-			Audio:           stream.Audio,
+			Audio:           session.audio(),
 			Format:          format,
 			MIMEType:        spec.mimeType,
 			SampleRate:      spec.sampleRate,
 			Model:           stream.Model,
 			InputCharacters: utf8.RuneCountInString(req.Input),
-			session:         openaiSpeechSession{stream},
-			cost:            c.speechCost(provider, stream.Model, req.Model),
+			session:         session,
+			cost:            session.cost,
 		}
 		if spec.wav {
-			result.Audio = withPrefix(wavStreamHeader(spec.sampleRate, 1, 16), stream.Audio)
+			result.Audio = withPrefix(wavStreamHeader(spec.sampleRate, 1, 16), result.Audio)
 		}
 		return result, nil
 	case "doubao_speech":

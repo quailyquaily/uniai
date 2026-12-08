@@ -48,7 +48,51 @@ var ErrUnsupportedSpeechFormat = errors.New("unsupported speech format")
 
 // RealtimeError is returned for a Realtime error event, or for a response that
 // ended without completing (for example at max_output_tokens).
-type RealtimeError = openai.RealtimeError
+type RealtimeError struct {
+	Type    string
+	Code    string
+	Message string
+	Param   string
+	// Status and Reason are set when a response ended without completing,
+	// e.g. "incomplete" and "max_output_tokens".
+	Status string
+	Reason string
+	// Usage is the usage the provider reported for a response that ended
+	// without completing, with Cost set when the pricing catalog has a rule
+	// for the model. Speech returns no SpeechResult when the response ends
+	// before any audio, so this is where that usage is read. It is nil for an
+	// error event, and when the response reported no usage.
+	Usage *Usage
+}
+
+func (e *RealtimeError) Error() string {
+	return (&openai.RealtimeError{
+		Type: e.Type, Code: e.Code, Message: e.Message, Param: e.Param,
+		Status: e.Status, Reason: e.Reason,
+	}).Error()
+}
+
+// realtimeError maps a provider Realtime error to RealtimeError, pricing its
+// usage with cost. Any other error is returned as it is.
+func realtimeError(err error, cost func(Usage) (*chat.UsageCost, bool)) error {
+	var src *openai.RealtimeError
+	if !errors.As(err, &src) {
+		return err
+	}
+	out := &RealtimeError{
+		Type: src.Type, Code: src.Code, Message: src.Message, Param: src.Param,
+		Status: src.Status, Reason: src.Reason,
+	}
+	if usage := realtimeUsage(src.Usage); usage != nil {
+		if cost != nil {
+			if c, ok := cost(*usage); ok {
+				usage.Cost = c
+			}
+		}
+		out.Usage = usage
+	}
+	return out
+}
 
 // DoubaoSpeechError is a Doubao Speech error event, returned from Speech for
 // an HTTP error, or ending SpeechResult.Audio when it arrives mid-stream.
@@ -230,10 +274,50 @@ func (r *SpeechResult) Transcript() string {
 // openaiSpeechSession adapts an OpenAI Realtime speech stream.
 type openaiSpeechSession struct {
 	*openai.SpeechStream
+	cost func(Usage) (*chat.UsageCost, bool)
+
+	once sync.Once
+	err  error
 }
 
-func (s openaiSpeechSession) usage() *Usage {
-	u := s.SpeechStream.Usage()
+// Wait returns the error that ended the session, as a *RealtimeError when the
+// provider reported one.
+func (s *openaiSpeechSession) Wait() error {
+	return s.mapped(s.SpeechStream.Wait())
+}
+
+// mapped maps the error that ended the session once, so Audio and Wait
+// return the same value.
+func (s *openaiSpeechSession) mapped(err error) error {
+	s.once.Do(func() { s.err = realtimeError(err, s.cost) })
+	return s.err
+}
+
+// audio is the stream's audio, ending with the mapped session error.
+func (s *openaiSpeechSession) audio() io.ReadCloser {
+	return &realtimeAudio{ReadCloser: s.SpeechStream.Audio, session: s}
+}
+
+type realtimeAudio struct {
+	io.ReadCloser
+	session *openaiSpeechSession
+}
+
+func (a *realtimeAudio) Read(p []byte) (int, error) {
+	n, err := a.ReadCloser.Read(p)
+	var src *openai.RealtimeError
+	if errors.As(err, &src) {
+		// The provider error is the one that ended the session.
+		err = a.session.mapped(err)
+	}
+	return n, err
+}
+
+func (s *openaiSpeechSession) usage() *Usage {
+	return realtimeUsage(s.SpeechStream.Usage())
+}
+
+func realtimeUsage(u *openai.RealtimeUsage) *Usage {
 	if u == nil {
 		return nil
 	}
@@ -252,7 +336,7 @@ func (s openaiSpeechSession) usage() *Usage {
 	}
 }
 
-func (s openaiSpeechSession) transcript() string { return s.SpeechStream.Transcript() }
+func (s *openaiSpeechSession) transcript() string { return s.SpeechStream.Transcript() }
 
 // doubaoSpeechSession adapts a Doubao Speech TTS 3.0 stream. Its events report
 // neither usage nor a transcript.

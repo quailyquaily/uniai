@@ -195,3 +195,150 @@ func TestClientCreateAnnotatesTranscriptionCost(t *testing.T) {
 		t.Fatalf("usage = %+v", resp.Usage)
 	}
 }
+
+// realtimeFailingSpeechServer answers one Realtime speech session with pcm,
+// when it has any, and then a response.done of the given status with usage.
+func realtimeFailingSpeechServer(t *testing.T, pcm []byte, status, reason string) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Errorf("accept: %v", err)
+			return
+		}
+		defer conn.CloseNow()
+		ctx := r.Context()
+		send := func(ev map[string]any) {
+			data, _ := json.Marshal(ev)
+			_ = conn.Write(ctx, websocket.MessageText, data)
+		}
+		recv := func() bool { _, _, err := conn.Read(ctx); return err == nil }
+
+		send(map[string]any{"type": "session.created", "session": map[string]any{"model": "gpt-realtime-2.1-mini-2026-10-01"}})
+		recv()
+		send(map[string]any{"type": "session.updated"})
+		recv()
+		recv()
+		if len(pcm) > 0 {
+			send(map[string]any{"type": "response.output_audio.delta", "delta": base64.StdEncoding.EncodeToString(pcm)})
+		}
+		send(map[string]any{"type": "response.done", "response": map[string]any{
+			"status":         status,
+			"status_details": map[string]any{"type": status, "reason": reason},
+			"usage": map[string]any{
+				"input_tokens": 100, "output_tokens": 40, "total_tokens": 140,
+				"input_token_details":  map[string]any{"text_tokens": 100, "cached_tokens": 64, "cached_tokens_details": map[string]any{"text_tokens": 64}},
+				"output_token_details": map[string]any{"text_tokens": 40},
+			},
+		}})
+		for recv() {
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestClientSpeechErrorBeforeAudioCarriesUsage(t *testing.T) {
+	server := realtimeFailingSpeechServer(t, nil, "incomplete", "max_output_tokens")
+
+	var priced []string
+	client := New(Config{
+		OpenAIAPIKey:  "k",
+		OpenAIAPIBase: server.URL,
+		EstimateCost: func(provider, model string, usage Usage) (*chat.UsageCost, bool) {
+			priced = append(priced, provider+"/"+model)
+			return &chat.UsageCost{Currency: "USD", Total: 0.25}, true
+		},
+	})
+	resp, err := client.Speech(context.Background(), WithSpeechModel("gpt-realtime-2.1-mini"), WithSpeechInput("hi"))
+	if resp != nil {
+		t.Fatalf("result = %+v, want none before any audio", resp)
+	}
+	var rtErr *RealtimeError
+	if !errors.As(err, &rtErr) || rtErr.Status != "incomplete" || rtErr.Reason != "max_output_tokens" {
+		t.Fatalf("err = %v", err)
+	}
+	if err.Error() != "openai realtime response incomplete (max_output_tokens)" {
+		t.Errorf("message = %q", err.Error())
+	}
+	usage := rtErr.Usage
+	if usage == nil {
+		t.Fatal("the error carries no usage")
+	}
+	if usage.Type != "tokens" || usage.InputTokens != 100 || usage.InputTextTokens != 100 || usage.CachedInputTokens != 64 || usage.CachedTextTokens != 64 || usage.OutputTokens != 40 || usage.OutputTextTokens != 40 || usage.TotalTokens != 140 {
+		t.Errorf("usage = %+v", usage)
+	}
+	if usage.Cost == nil || usage.Cost.Total != 0.25 {
+		t.Errorf("cost = %+v", usage.Cost)
+	}
+	// Priced by the model the session reported, as a completed response is.
+	if len(priced) != 1 || priced[0] != "openai/gpt-realtime-2.1-mini-2026-10-01" {
+		t.Errorf("priced = %v", priced)
+	}
+}
+
+func TestClientSpeechErrorBeforeAudioWithoutPricing(t *testing.T) {
+	server := realtimeFailingSpeechServer(t, nil, "failed", "")
+	client := New(Config{OpenAIAPIKey: "k", OpenAIAPIBase: server.URL})
+	_, err := client.Speech(context.Background(), WithSpeechModel("gpt-realtime-2.1-mini"), WithSpeechInput("hi"))
+	var rtErr *RealtimeError
+	if !errors.As(err, &rtErr) || rtErr.Status != "failed" {
+		t.Fatalf("err = %v", err)
+	}
+	if rtErr.Usage == nil || rtErr.Usage.TotalTokens != 140 || rtErr.Usage.Cost != nil {
+		t.Fatalf("usage = %+v", rtErr.Usage)
+	}
+}
+
+func TestClientSpeechErrorAfterAudioCarriesUsage(t *testing.T) {
+	server := realtimeFailingSpeechServer(t, []byte{1, 2, 3, 4}, "incomplete", "max_output_tokens")
+	client := New(Config{
+		OpenAIAPIKey:  "k",
+		OpenAIAPIBase: server.URL,
+		EstimateCost: func(provider, model string, usage Usage) (*chat.UsageCost, bool) {
+			return &chat.UsageCost{Currency: "USD", Total: 0.25}, true
+		},
+	})
+	resp, err := client.Speech(context.Background(), WithSpeechModel("gpt-realtime-2.1-mini"), WithSpeechInput("hi"), WithSpeechFormat(SpeechFormatPCM))
+	if err != nil {
+		t.Fatalf("Speech: %v", err)
+	}
+	data, readErr := io.ReadAll(resp.Audio)
+	var rtErr *RealtimeError
+	if string(data) != string([]byte{1, 2, 3, 4}) || !errors.As(readErr, &rtErr) || rtErr.Reason != "max_output_tokens" {
+		t.Fatalf("data = %v, err = %v", data, readErr)
+	}
+	if rtErr.Usage == nil || rtErr.Usage.TotalTokens != 140 || rtErr.Usage.Cost == nil || rtErr.Usage.Cost.Total != 0.25 {
+		t.Fatalf("error usage = %+v", rtErr.Usage)
+	}
+	if waitErr := resp.Wait(); waitErr != readErr {
+		t.Errorf("Wait = %v, want the error that ended Audio", waitErr)
+	}
+	if usage := resp.Usage(); usage == nil || usage.TotalTokens != 140 || usage.Cost == nil {
+		t.Errorf("result usage = %+v", usage)
+	}
+}
+
+func TestClientSpeechSetupErrorHasNoUsage(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		data, _ := json.Marshal(map[string]any{"type": "error", "error": map[string]any{"type": "invalid_request_error", "code": "invalid_value", "message": "bad voice", "param": "session.audio.output.voice"}})
+		_ = conn.Write(r.Context(), websocket.MessageText, data)
+		for {
+			if _, _, err := conn.Read(r.Context()); err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(server.Close)
+	client := New(Config{OpenAIAPIKey: "k", OpenAIAPIBase: server.URL})
+	_, err := client.Speech(context.Background(), WithSpeechModel("gpt-realtime-2.1-mini"), WithSpeechInput("hi"))
+	var rtErr *RealtimeError
+	if !errors.As(err, &rtErr) || rtErr.Code != "invalid_value" || rtErr.Param != "session.audio.output.voice" || rtErr.Usage != nil {
+		t.Fatalf("err = %#v", err)
+	}
+}

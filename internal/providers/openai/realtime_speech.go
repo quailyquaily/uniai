@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -431,6 +432,12 @@ func (s *realtimeSpeechSession) start(model, input string, session map[string]an
 
 	for len(s.pending) == 0 && !s.finished {
 		if err := s.next(); err != nil {
+			// No stream is returned, so the error carries what the caller
+			// needs to account for the response.
+			var rtErr *RealtimeError
+			if errors.As(err, &rtErr) {
+				rtErr.Model = stream.Model
+			}
 			return nil, err
 		}
 	}
@@ -565,6 +572,12 @@ type RealtimeError struct {
 	// e.g. "incomplete" and "max_output_tokens".
 	Status string
 	Reason string
+	// Usage is the usage response.done reported for a response that ended
+	// without completing; nil for an error event, and when it reported none.
+	Usage *RealtimeUsage
+	// Model is the model the session reported, or the requested one, for a
+	// response that ended before any audio. It prices Usage.
+	Model string
 }
 
 func (e *RealtimeError) Error() string {
@@ -595,7 +608,7 @@ func realtimeEventError(ev *realtimeServerEvent) error {
 }
 
 func realtimeResponseError(ev *realtimeServerEvent) error {
-	out := &RealtimeError{Status: ev.Response.Status}
+	out := &RealtimeError{Status: ev.Response.Status, Usage: ev.Response.Usage}
 	if d := ev.Response.StatusDetails; d != nil {
 		out.Reason = d.Reason
 		if d.Error != nil {

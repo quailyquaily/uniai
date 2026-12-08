@@ -200,6 +200,12 @@ func TestSpeakReportsFailedResponseBeforeAudio(t *testing.T) {
 	if !errors.As(err, &rtErr) || rtErr.Status != "failed" || rtErr.Code != "boom" {
 		t.Fatalf("err = %v", err)
 	}
+	if rtErr.Usage == nil || rtErr.Usage.TotalTokens != 420 || rtErr.Usage.OutputTokenDetails.AudioTokens != 280 {
+		t.Fatalf("usage = %+v", rtErr.Usage)
+	}
+	if rtErr.Model != "m" {
+		t.Errorf("model = %q", rtErr.Model)
+	}
 }
 
 func TestSpeakEndsStreamWithIncompleteResponse(t *testing.T) {
