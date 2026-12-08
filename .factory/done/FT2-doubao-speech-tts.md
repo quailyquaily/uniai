@@ -74,3 +74,6 @@ notes:
 - [P2] internal/providers/doubao/speech.go:640: if the caller cancels `ctx` after the first audio chunk without reading or closing `Audio`, the run goroutine can block in `pw.Write`; `Close` unblocks it, but a bare cancel does not. Consider `pw.CloseWithError(ctx.Err())` on `s.ctx.Done()`.
 - [P2] internal/providers/doubao/speech.go:516: `url.PathEscape` keeps `..`, so `Voice=".."` yields `/api/v3/text-to-speech/../streaming`; on a same-origin mux this redirects. Reject `.` and `..` as voice IDs before building the URL.
 - [P3] internal/providers/doubao/speech.go:324: the deep copy of `Options` goes through `json.Unmarshal` into `map[string]any`, turning integers into `float64`; a raw `seed=9007199254740993` becomes `9007199254740992`. Use `json.Decoder.UseNumber()` and convert only the known numeric fields.
+
+## factory · 2026-12-08 09:17
+Shipped on the owner's word. Merged into `master` at `4bdbc0e` (`Merge FT2: Doubao Speech text-to-speech`), on top of FT1 with no conflict; released in `v0.1.81`. `go vet ./... && go test -count=1 ./...` after the merge: exit 0, 38 test packages ok. No linked issue or PR to close. Branch `factory/FT2-doubao-speech-tts` kept (`ship` has no `clean`).
