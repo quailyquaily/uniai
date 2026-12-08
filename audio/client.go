@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/quailyquaily/uniai/chat"
@@ -26,10 +27,15 @@ type Config struct {
 	CloudflareAPIToken  string
 	CloudflareAPIBase   string
 	// DoubaoSpeechAPIKey and DoubaoSpeechAPIBase configure Doubao Speech
-	// (豆包语音) synthesis; an empty base uses
-	// https://voice.cn-beijing.volces.com.
+	// (豆包语音). With an empty base each service uses its own host:
+	// https://voice.cn-beijing.volces.com for synthesis and
+	// https://openspeech.bytedance.com for recognition. A base that is set
+	// is used for both.
 	DoubaoSpeechAPIKey  string
 	DoubaoSpeechAPIBase string
+	// DoubaoSpeechPollInterval is the wait between Doubao Speech result
+	// queries in Task; one second when zero.
+	DoubaoSpeechPollInterval time.Duration
 
 	// EstimateCost, when set, prices transcription and speech usage. The
 	// provider is the one the request was routed to.
@@ -57,6 +63,8 @@ func (c *Client) Create(ctx context.Context, opts ...Option) (*Result, error) {
 	var (
 		respData []byte
 		err      error
+		// pricingModel is the model the usage is priced as.
+		pricingModel = req.Model
 	)
 	switch provider {
 	case "openai":
@@ -86,6 +94,8 @@ func (c *Client) Create(ctx context.Context, opts ...Option) (*Result, error) {
 			audio = base64.StdEncoding.EncodeToString(data)
 		}
 		respData, err = cloudflare.Transcribe(ctx, c.cfg.CloudflareAPIToken, c.cfg.CloudflareAPIBase, c.cfg.CloudflareAccountID, req.Model, audio, req.Options.Cloudflare)
+	case "doubao_speech":
+		respData, pricingModel, err = c.transcribeDoubao(ctx, req)
 	default:
 		return nil, fmt.Errorf("unknown provider: %s", provider)
 	}
@@ -98,7 +108,7 @@ func (c *Client) Create(ctx context.Context, opts ...Option) (*Result, error) {
 		return nil, err
 	}
 	if out.Usage != nil && out.Usage.Cost == nil && c.cfg.EstimateCost != nil {
-		if cost, ok := c.cfg.EstimateCost(provider, req.Model, *out.Usage); ok {
+		if cost, ok := c.cfg.EstimateCost(provider, pricingModel, *out.Usage); ok {
 			out.Usage.Cost = cost
 		}
 	}

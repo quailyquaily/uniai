@@ -76,13 +76,25 @@ export TEST_CLOUDFLARE_IMAGE_MODEL=""
 export TEST_CLOUDFLARE_AUDIO_MODEL=""
 export TEST_CLOUDFLARE_AUDIO_FILEPATH=""
 
-# Doubao Speech (豆包语音) text-to-speech, TTS 3.0. A separate Volcengine
-# service from Ark, with its own API key. The voice is a TTS 3.0 voice ID,
-# e.g. multi_female_tuanzi_v3_uranus_bigtts. The base defaults to
-# https://voice.cn-beijing.volces.com.
+# Doubao Speech (豆包语音). A separate Volcengine service from Ark, with its
+# own API key. Leave TEST_DOUBAO_SPEECH_API_BASE empty to use each service's
+# own host (https://voice.cn-beijing.volces.com for text-to-speech,
+# https://openspeech.bytedance.com for recognition); a base that is set is
+# used for both.
+# Text-to-speech, TTS 3.0: TEST_DOUBAO_SPEECH_VOICE is a TTS 3.0 voice ID,
+# e.g. multi_female_tuanzi_v3_uranus_bigtts.
+# File recognition:
+# TEST_DOUBAO_SPEECH_AUDIO_FILEPATH: a local wav, mp3 or ogg (opus) file sent
+# through Client.Audio to the turbo API (up to 100 MB and 2 hours).
+# TEST_DOUBAO_SPEECH_AUDIO_URL: a public audio URL for Client.AudioTask.
+# TEST_DOUBAO_SPEECH_MODE: the AudioTask mode, empty or "standard" (async),
+# or "turbo".
 export TEST_DOUBAO_SPEECH_API_KEY=""
-export TEST_DOUBAO_SPEECH_VOICE=""
 export TEST_DOUBAO_SPEECH_API_BASE=""
+export TEST_DOUBAO_SPEECH_VOICE=""
+export TEST_DOUBAO_SPEECH_AUDIO_FILEPATH=""
+export TEST_DOUBAO_SPEECH_AUDIO_URL=""
+export TEST_DOUBAO_SPEECH_MODE=""
 
 # Jina (embeddings/classify/rerank)
 export TEST_JINA_API_KEY=""

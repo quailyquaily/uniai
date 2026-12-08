@@ -239,6 +239,27 @@ func WithAudioReader(r io.Reader, filename, mimeType string) AudioOption {
 	return audio.WithAudioReader(r, filename, mimeType)
 }
 
+// Doubao Speech file recognition (Client.Audio with the turbo API,
+// Client.AudioTask by URL)
+type DoubaoStatusError = audio.DoubaoStatusError
+
+const (
+	DoubaoModeStandard       = audio.DoubaoModeStandard
+	DoubaoModeTurbo          = audio.DoubaoModeTurbo
+	DoubaoResourceStandard   = audio.DoubaoResourceStandard
+	DoubaoResourceStandardV1 = audio.DoubaoResourceStandardV1
+	DoubaoResourceTurbo      = audio.DoubaoResourceTurbo
+)
+
+var (
+	ErrAudioURLRequired     = audio.ErrAudioURLRequired
+	ErrDoubaoAPIKeyRequired = audio.ErrDoubaoAPIKeyRequired
+	ErrDoubaoAudioTooLarge  = audio.ErrDoubaoAudioTooLarge
+)
+
+func WithAudioURL(url string) AudioOption    { return audio.WithAudioURL(url) }
+func WithDoubaoMode(mode string) AudioOption { return audio.WithDoubaoMode(mode) }
+
 // Speech re-exports
 type (
 	SpeechOption  = audio.SpeechOption

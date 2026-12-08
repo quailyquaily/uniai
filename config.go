@@ -5,6 +5,7 @@ import (
 
 	"github.com/quailyquaily/uniai/evaluate"
 	"github.com/quailyquaily/uniai/internal/httputil"
+	"github.com/quailyquaily/uniai/internal/providers/doubao"
 	"github.com/quailyquaily/uniai/providers/anthropic"
 	"github.com/quailyquaily/uniai/subscription"
 	"github.com/quailyquaily/uniai/subscription/claude/claudecode"
@@ -77,9 +78,14 @@ type Config struct {
 	CloudflareAPIToken  string
 	CloudflareAPIBase   string
 
-	// Doubao Speech (豆包语音) text-to-speech. A separate Volcengine service
-	// from Ark, with its own API key; used by Speech with the
-	// "doubao_speech" provider.
+	// Doubao Speech (豆包语音): text-to-speech (Speech with the
+	// "doubao_speech" provider) and file recognition (Audio and AudioTask).
+	// A separate Volcengine service from Ark, with its own API key, sent as
+	// X-Api-Key; not OpenAI-compatible. The two services have different
+	// hosts, so an empty DoubaoSpeechAPIBase means each uses its own
+	// default (DefaultDoubaoSpeechAPIBase for speech,
+	// DefaultDoubaoSpeechRecognitionAPIBase for recognition). A base that
+	// is set is used for both.
 	DoubaoSpeechAPIKey  string
 	DoubaoSpeechAPIBase string
 
@@ -103,6 +109,9 @@ const (
 	DefaultCloudflareAPIBase = "https://api.cloudflare.com/client/v4"
 	// DefaultDoubaoSpeechAPIBase is the Doubao Speech TTS 3.0 host.
 	DefaultDoubaoSpeechAPIBase = "https://voice.cn-beijing.volces.com"
+	// DefaultDoubaoSpeechRecognitionAPIBase is the Doubao Speech file
+	// recognition host.
+	DefaultDoubaoSpeechRecognitionAPIBase = doubao.DefaultAPIBase
 )
 
 func (cfg Config) withDefaults() Config {
@@ -128,9 +137,6 @@ func (cfg Config) withDefaults() Config {
 	}
 	if cfg.CloudflareAPIBase == "" {
 		cfg.CloudflareAPIBase = DefaultCloudflareAPIBase
-	}
-	if cfg.DoubaoSpeechAPIBase == "" {
-		cfg.DoubaoSpeechAPIBase = DefaultDoubaoSpeechAPIBase
 	}
 	return cfg
 }

@@ -67,11 +67,16 @@ func TestConfigMetaPreservesCustomOpenAIAPIBase(t *testing.T) {
 }
 
 func TestConfigDoubaoSpeechAPIBase(t *testing.T) {
-	if got := (Config{}).withDefaults().DoubaoSpeechAPIBase; got != DefaultDoubaoSpeechAPIBase {
-		t.Fatalf("default Doubao Speech API base = %q", got)
+	// Speech and recognition have different hosts, so the shared base stays
+	// empty and each service falls back to its own.
+	if got := (Config{}).withDefaults().DoubaoSpeechAPIBase; got != "" {
+		t.Fatalf("default DoubaoSpeechAPIBase = %q, want empty", got)
+	}
+	if DefaultDoubaoSpeechAPIBase != "https://voice.cn-beijing.volces.com" || DefaultDoubaoSpeechRecognitionAPIBase != "https://openspeech.bytedance.com" {
+		t.Fatalf("default hosts = %q, %q", DefaultDoubaoSpeechAPIBase, DefaultDoubaoSpeechRecognitionAPIBase)
 	}
 	custom := "https://example.test/doubao"
 	if got := (Config{DoubaoSpeechAPIBase: custom}).withDefaults().DoubaoSpeechAPIBase; got != custom {
-		t.Fatalf("custom Doubao Speech API base = %q", got)
+		t.Fatalf("custom DoubaoSpeechAPIBase = %q", got)
 	}
 }
