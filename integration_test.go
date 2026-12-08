@@ -371,6 +371,22 @@ func pickChatConfigs() []chatConfig {
 		}
 	}
 
+	if key := env("TEST_ARK_API_KEY"); key != "" {
+		model := env("TEST_ARK_MODEL")
+		if model != "" {
+			out = append(out, chatConfig{
+				provider: "ark",
+				model:    model,
+				cfg: Config{
+					Provider:      "ark",
+					OpenAIAPIKey:  key,
+					OpenAIAPIBase: env("TEST_ARK_API_BASE"),
+					OpenAIModel:   model,
+				},
+			})
+		}
+	}
+
 	if key := env("TEST_SAKANA_API_KEY"); key != "" {
 		model := env("TEST_SAKANA_MODEL")
 		if model != "" {

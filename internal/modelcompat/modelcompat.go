@@ -79,6 +79,98 @@ func DeepSeekUsesThinkingMode(model string) bool {
 		modelHasPrefix(model, "deepseek-v4-flash") || modelHasPrefix(model, "deepseek-v4-pro")
 }
 
+// arkSeedThinkingModels lists the Doubao / Seed model IDs on Volcengine Ark and
+// BytePlus ModelArk that accept thinking.type=disabled on Chat Completions.
+// They think by default. The set is explicit, not inferred from the family
+// name, because some Seed models cannot think (doubao-seed-character-251128,
+// doubao-seed-translation-250915). Ark-hosted GLM and DeepSeek models are out
+// of scope and deliberately absent. Sources, checked 2026-12-08:
+//   - Volcengine model list, https://docs.volcengine.com/docs/82379/1330310
+//     (深度思考 label per model)
+//   - Volcengine deep thinking, https://docs.volcengine.com/docs/82379/1449737
+//     (thinking.type enabled (default) / disabled per model)
+//   - BytePlus ModelArk deep thinking,
+//     https://docs.byteplus.com/en/docs/modelark/deep-thinking (regional IDs)
+var arkSeedThinkingModels = map[string]bool{
+	// Volcengine Ark (cn-beijing).
+	"doubao-seed-evolving":         true,
+	"doubao-seed-2-1-pro-260915":   true,
+	"doubao-seed-2-1-lite-260915":  true,
+	"doubao-seed-2-1-turbo-260628": true,
+	"doubao-seed-2-1-pro-260628":   true,
+	"doubao-seed-2-0-pro-260215":   true,
+	"doubao-seed-2-0-lite-260428":  true,
+	"doubao-seed-2-0-mini-260428":  true,
+	"doubao-seed-character-260628": true,
+	// BytePlus ModelArk regional IDs.
+	"dola-seed-2-1-turbo-260628":   true,
+	"seed-2-0-pro-260328":          true,
+	"seed-2-0-lite-260428":         true,
+	"seed-2-0-mini-260428":         true,
+	"seed-2-0-code-preview-260328": true,
+}
+
+// ArkSeedUsesThinkingMode reports whether model is a Doubao / Seed model on
+// Volcengine Ark or BytePlus ModelArk that accepts thinking.type=disabled.
+// Matching is exact on the normalized model ID; the caller's ID is still the
+// one sent. Ark endpoint IDs (ep-...) and unlisted models return false, so no
+// thinking field is added for them.
+func ArkSeedUsesThinkingMode(model string) bool {
+	return arkSeedThinkingModels[Normalize(model)]
+}
+
+// ArkSeedThinkingDisabled reports whether reasoning effort turns thinking off
+// for a model in the ArkSeedUsesThinkingMode set. Volcengine's deep thinking
+// guide (https://docs.volcengine.com/docs/82379/1449737, updated 2026-12-07,
+// checked 2026-12-08) says, for every Doubao Seed model in that set, that
+// minimal turns thinking off and none maps to minimal; the ark provider sends
+// none as thinking.type=disabled. Other efforts, and no effort (the model's
+// default), keep thinking on. The BytePlus regional IDs follow the same rule;
+// BytePlus's guide maps none to minimal for Seed 2.0, but its body could not
+// be read on 2026-12-08 to confirm the table per ID.
+func ArkSeedThinkingDisabled(effort string) bool {
+	return effort == "none" || effort == "minimal"
+}
+
+// arkSeedNoPenaltyModels lists the Ark / ModelArk IDs of the Doubao-Seed-2.0
+// and later series. Volcengine's Chat API reference says of both
+// frequency_penalty and presence_penalty: "Doubao-Seed-2.0 及后续系列 ... 都不支持该参数"
+// (https://docs.volcengine.com/docs/82379/1494384, checked 2026-12-08). The
+// rule names the series, so the set holds only IDs that belong to it by their
+// model list entry: doubao-seed-evolving and the character and translation
+// models are not named and are left out. The BytePlus regional IDs are the
+// same series; BytePlus's own Chat API page could not be read to confirm.
+var arkSeedNoPenaltyModels = map[string]bool{
+	"doubao-seed-2-1-pro-260915":   true,
+	"doubao-seed-2-1-lite-260915":  true,
+	"doubao-seed-2-1-turbo-260628": true,
+	"doubao-seed-2-1-pro-260628":   true,
+	"doubao-seed-2-0-pro-260215":   true,
+	"doubao-seed-2-0-lite-260428":  true,
+	"doubao-seed-2-0-mini-260428":  true,
+	"dola-seed-2-1-turbo-260628":   true,
+	"seed-2-0-pro-260328":          true,
+	"seed-2-0-lite-260428":         true,
+	"seed-2-0-mini-260428":         true,
+	"seed-2-0-code-preview-260328": true,
+}
+
+// ArkSeedDropsPenalties reports whether model rejects frequency_penalty and
+// presence_penalty on Ark Chat Completions.
+func ArkSeedDropsPenalties(model string) bool {
+	return arkSeedNoPenaltyModels[Normalize(model)]
+}
+
+// ArkSeedDropsLogprobs reports whether model rejects logprobs, top_logprobs,
+// and logit_bias on Ark Chat Completions. Volcengine's Chat API reference says
+// deep-thinking models (capability tag 深度思考 on the model list) do not
+// support them (https://docs.volcengine.com/docs/82379/1494384, checked
+// 2026-12-08). That is the set behind ArkSeedUsesThinkingMode, and the rule
+// holds whether thinking is enabled or disabled for the request.
+func ArkSeedDropsLogprobs(model string) bool {
+	return arkSeedThinkingModels[Normalize(model)]
+}
+
 func AnthropicDropsSamplingParameters(model string) bool {
 	model = Normalize(model)
 	return strings.Contains(model, "fable-5") ||

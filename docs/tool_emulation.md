@@ -133,6 +133,13 @@ sequenceDiagram
 
 ## Detailed Flow (ToolsEmulationForce)
 
+0) **Check cache controls**
+   - Tool definitions are never sent in this mode, so a tool with
+     `CacheControl` is refused before any request. On the OpenAI-compatible
+     providers (`openai`, `deepseek`, `xai`, `groq`, `meta`, `ark`), the
+     original request's message-part cache controls are also checked as the
+     provider would check them.
+
 1) **Build + send tool-decision request**
    - A new system prompt is generated that:
      - forces a strict JSON-only output format;

@@ -88,10 +88,16 @@ func ToMessages(input []chat.Message, model string) ([]openai.ChatCompletionMess
 			if len(m.ToolCalls) > 0 {
 				msg.ToolCalls = ToToolCallParams(m.ToolCalls, model)
 			}
+			extra := map[string]any{}
 			if m.ReasoningContent != "" {
-				msg.SetExtraFields(map[string]any{
-					"reasoning_content": m.ReasoningContent,
-				})
+				extra["reasoning_content"] = m.ReasoningContent
+			}
+			if m.EncryptedContent != "" {
+				// Replayed verbatim; Ark degrades or cannot restore tampered values.
+				extra["encrypted_content"] = m.EncryptedContent
+			}
+			if len(extra) > 0 {
+				msg.SetExtraFields(extra)
 			}
 			out = append(out, openai.ChatCompletionMessageParamUnion{OfAssistant: &msg})
 		case chat.RoleTool:

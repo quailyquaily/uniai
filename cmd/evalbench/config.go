@@ -100,7 +100,7 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 		modelEnv = "TYPESAFE_MODEL"
 	case "jina":
 		modelEnv = "JINA_MODEL"
-	case "openai", "openai_resp", "deepseek", "xai", "groq", "meta", "sakana":
+	case "openai", "openai_resp", "deepseek", "xai", "groq", "meta", "sakana", "ark", "doubao":
 	case "gemini":
 		modelEnv = "GEMINI_MODEL"
 	case "anthropic":
@@ -234,6 +234,12 @@ func clientConfig(o cliOptions, getenv func(string) string) (uniai.Config, error
 		return cfg, nil
 	case "deepseek", "xai", "groq", "meta", "sakana":
 		keyEnv = strings.ToUpper(provider) + "_API_KEY"
+	case "ark", "doubao":
+		// doubao is an alias of the ark provider. Both read the key and the
+		// base as one pair from ARK_*, with no OPENAI_* fallback: mixing them
+		// would send an Ark key to another gateway's OPENAI_API_BASE, or an
+		// OpenAI key to Ark.
+		keyEnv, baseEnv = "ARK_API_KEY", "ARK_API_BASE"
 	}
 	key := strings.TrimSpace(getenv(keyEnv))
 	if key == "" && (provider == "deepseek" || provider == "xai" || provider == "groq" || provider == "meta" || provider == "sakana") {

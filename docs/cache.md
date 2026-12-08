@@ -522,13 +522,27 @@ Current support is:
   [Gemini caching](https://aistudio.google.com/docs/caching), checked on
   2026-11-13.
 - `cloudflare`: no current cache feature mapping in `uniai`
+- `ark` (alias `doubao`): cache stats only. `prompt_tokens_details.cached_tokens`
+  is reported in `Usage.Cache.CachedInputTokens`. Explicit cache control is
+  rejected locally, as for other non-GPT-6 Chat Completions models (also with
+  forced tool emulation, which checks the original request before rewriting
+  it), and raw
+  `prompt_cache_options` (any mode) is refused before a request is sent. Ark's
+  explicit context-cache (session and prefix cache) APIs are not supported.
+  BytePlus ModelArk cached-input rates are in the default pricing catalog for
+  the priced `seed-*` models; the cache storage fee ($0.0083 per million tokens
+  per hour) is not modelled. See
+  [BytePlus model pricing](https://docs.byteplus.com/en/docs/modelark/model-pricing),
+  checked on 2026-12-08, and [`pricing.md`](pricing.md).
 
 ## Failure Behavior
 
 If you pass explicit `CacheControl` where a provider does not support it,
-`Chat()` returns an error instead of silently ignoring the request. GPT-5.6 and
-supported GPT-6 models on `openai` and `openai_resp` accept it on system, user,
-and assistant text parts. Earlier OpenAI models reject all shared explicit cache
+`Chat()` returns an error instead of silently ignoring the request. Forced
+tool emulation (`ToolsEmulationForce`) never sends tool definitions, so a
+`CacheControl` on a tool is refused on every provider in that mode, before any
+request is sent. GPT-5.6 and supported GPT-6 models on `openai` and
+`openai_resp` accept it on system, user, and assistant text parts. Earlier OpenAI models reject all shared explicit cache
 control.
 
 Unsupported shared cache control currently includes:

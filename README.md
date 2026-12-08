@@ -6,7 +6,7 @@
 
 ## Features
 
-- Chat routing with OpenAI-compatible providers (OpenAI, DeepSeek, xAI, Groq, Meta Model API), OpenAI Responses and Codex, Sakana AI, Azure OpenAI, Anthropic, AWS Bedrock, and Cloudflare Workers AI.
+- Chat routing with OpenAI-compatible providers (OpenAI, DeepSeek, xAI, Groq, Meta Model API, Volcengine Ark / Doubao), OpenAI Responses and Codex, Sakana AI, Azure OpenAI, Anthropic, AWS Bedrock, and Cloudflare Workers AI.
 - Input token counting through `CountTokens` for Anthropic, Gemini, OpenAI Responses, and supported Bedrock models.
 - Live model discovery through `ListModels` for OpenAI-compatible APIs, Anthropic, Gemini, and Cloudflare Workers AI.
 - Multimodal chat input via `Message.Parts` (`text`, `image_url`, `image_base64`) with provider-aware validation.
@@ -95,6 +95,7 @@ after earlier pages succeeded. An empty catalog returns an empty slice.
 | --- | --- | --- |
 | `openai`, `openai_resp` | `GET {OpenAIAPIBase}/models` | `OpenAIAPIKey`, `OpenAIAPIBase` |
 | `deepseek`, `xai`, `groq`, `meta`, `sakana` | OpenAI-compatible `/models` at the same base used for Chat | `OpenAIAPIKey`; custom bases follow Chat routing |
+| `ark` (alias `doubao`) | `GET {Ark base}/models`, Ark Beijing by default | `OpenAIAPIKey`; `OpenAIAPIBase` selects another region as for Chat |
 | `anthropic` | `GET {AnthropicAPIBase}/models` | `AnthropicAPIKey`, `AnthropicAPIBase` |
 | `gemini` | `GET {GeminiAPIBase}/v1beta/models` | `GeminiAPIKey`, falling back to `OpenAIAPIKey` |
 | `cloudflare` | `GET {CloudflareAPIBase}/accounts/{account}/ai/models/search` | `CloudflareAccountID`, `CloudflareAPIToken` |
@@ -102,8 +103,8 @@ after earlier pages succeeded. An empty catalog returns an empty slice.
 Custom OpenAI-compatible services use `openai` and `OpenAIAPIBase`; they must
 implement the OpenAI model-list response with a `data` array. `openai_codex`
 also uses `/models` when configured with an API key, but subscription-backed
-Codex, `claude_oauth`, `xai_oauth`, Azure, and Bedrock are not supported by this
-method. Unsupported providers return an error before any request.
+Codex, `claude_oauth`, `xai_oauth`, Azure, and Bedrock are not supported by
+this method. Unsupported providers return an error before any request.
 
 `ModelInfo.ID` is the callable model name: Gemini's `models/` prefix is removed,
 and Cloudflare's `name` is used rather than its internal UUID. The result also
@@ -181,6 +182,7 @@ Supported provider names:
 - `xai` (OpenAI-compatible)
 - `groq` (OpenAI-compatible)
 - `meta` (Meta Model API, OpenAI-compatible)
+- `ark` (Volcengine Ark / BytePlus ModelArk, OpenAI-compatible Chat Completions; `doubao` is accepted as an alias)
 - `sakana` (Sakana AI Responses-compatible)
 - `gemini` (native Gemini API)
 - `azure`
@@ -242,7 +244,7 @@ Practical differences:
 - `openai` uses `/v1/chat/completions`
 - `openai_resp` uses `/v1/responses`
 - `openai_codex` also uses `/v1/responses`, with the same response and streaming parser as `openai_resp`
-- `openai` is the safer choice for Chat Completions-compatible endpoints such as DeepSeek, xAI, Groq, Meta, or custom compatible bases
+- `openai` is the safer choice for Chat Completions-compatible endpoints such as DeepSeek, xAI, Groq, Meta, Ark, or custom compatible bases
 - `openai_resp` is the right choice for Responses-only features such as `previous_response_id` and requesting reasoning summaries
 - `openai_resp` is stricter about unsupported Chat Completions-only options such as `stop`, `presence_penalty`, and `frequency_penalty`
 - `openai_codex` omits `temperature`, token limits, reasoning budget, `prompt_cache_retention`, and `prompt_cache_options`; it preserves reasoning effort and `prompt_cache_key`
@@ -395,6 +397,196 @@ vendor SDKs. Sonnet 5.5 uses the existing Messages API and version header;
 `between_tools` needs no beta header. Bedrock uses the existing `InvokeModel`
 and `InvokeModelWithResponseStream` methods. No Go dependency upgrade is needed
 for this update.
+
+### Ark (Doubao)
+
+`ark` sends OpenAI-compatible Chat Completions requests to Volcengine Ark;
+`doubao` is an alias that resolves to `ark` in `Chat`, `GetConfig`,
+`ListModels`, `Evaluate`, and the `cmd/` tools. The default base is Ark Beijing,
+`https://ark.cn-beijing.volces.com/api/v3`, so requests go to
+`{base}/chat/completions` with `Authorization: Bearer <OpenAIAPIKey>`. An empty
+`OpenAIAPIBase`, or any value whose requests reach the same endpoint as the
+OpenAI default base, selects Beijing, so an Ark key is never sent to OpenAI.
+The check builds the request URL the way the OpenAI SDK does (it appends `/`
+to the base and resolves `chat/completions` against it, removing dot
+segments) and the way `ListModels` does, then compares scheme, host
+(case-insensitive), effective port, and path; a path that reaches the default
+endpoint only after a server removes dot segments or folds repeated slashes
+also counts. So `https://api.openai.com:443/v1/`,
+`https://api.openai.com/v1/.`, and `https://api.openai.com/v1//..` (the `..`
+removes only the empty segment) select Beijing, while
+`https://api.openai.com/v1/..` is another endpoint. Any other value is used
+as-is, for example BytePlus ModelArk at
+`https://ark.ap-southeast.bytepluses.com/api/v3`. The same resolution applies
+to a direct `providers/openai.New(Config{Ark: true, ...})` caller. On the Ark
+route the SDK client does not read the `OPENAI_*` environment
+(`OPENAI_BASE_URL`, `OPENAI_CUSTOM_HEADERS`, `OPENAI_ORG_ID`,
+`OPENAI_PROJECT_ID`, `OPENAI_ADMIN_KEY`), so a request carries only the Ark
+key and `ChatHeaders`.
+
+```go
+client := uniai.New(uniai.Config{
+    Provider:     "ark", // or "doubao"
+    OpenAIAPIKey: os.Getenv("ARK_API_KEY"),
+    OpenAIModel:  "doubao-seed-2-1-lite-260915",
+})
+```
+
+This first pass covers Doubao / Seed text models on Chat Completions. Model
+capabilities were checked on 2026-12-08 against the
+[Volcengine model list](https://docs.volcengine.com/docs/82379/1330310), the
+[Volcengine deep thinking guide](https://docs.volcengine.com/docs/82379/1449737)
+(last updated 2026-12-07), and the
+[BytePlus ModelArk deep thinking guide](https://docs.byteplus.com/en/docs/modelark/deep-thinking)
+(last updated 2026-12-07). Volcengine models:
+
+| Model | Deep thinking (thinking toggle sent) | Default / max output | Note |
+| --- | --- | --- | --- |
+| `doubao-seed-evolving` | yes | 4K / 256K | |
+| `doubao-seed-2-1-pro-260915` | yes | 4K / 256K | |
+| `doubao-seed-2-1-lite-260915` | yes | 4K / 256K | |
+| `doubao-seed-2-1-turbo-260628` | yes | 4K / 256K | |
+| `doubao-seed-2-1-pro-260628` | yes | 4K / 256K | |
+| `doubao-seed-2-0-pro-260215` | yes | 4K / 128K | marked as going offline |
+| `doubao-seed-2-0-lite-260428` | yes | 4K / 128K | |
+| `doubao-seed-2-0-mini-260428` | yes | 4K / 128K | |
+| `doubao-seed-character-260628` | yes | 4K / 32K | |
+| `doubao-seed-character-251128` | no | 4K / 32K | no deep thinking |
+| `doubao-seed-translation-250915` | no | 3K / 3K | translation; no deep thinking, 1K max input |
+
+BytePlus ModelArk regional IDs that accept `thinking.type=disabled`:
+`dola-seed-2-1-turbo-260628`, `seed-2-0-pro-260328`, `seed-2-0-lite-260428`,
+`seed-2-0-mini-260428`, and `seed-2-0-code-preview-260328`. The caller's model
+ID is always sent as given; no ID is rewritten between regions.
+
+Thinking: these models think by default. With
+`WithReasoningEffort(ReasoningEffortNone)` (or raw `reasoning_effort: "none"`), a
+listed thinking model gets `thinking: {"type": "disabled"}` and no
+`reasoning_effort`, as for DeepSeek. The rule is per model ID
+(`modelcompat.ArkSeedUsesThinkingMode`), not per family. Other efforts are sent
+unchanged as `reasoning_effort` without local validation. BytePlus documents
+`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max` and maps some of
+them per model (for Seed 2.0, `none` maps to `minimal`, which turns reasoning
+off). Unlisted models, non-thinking models, and Ark endpoint IDs (`ep-...`) get
+no `thinking` field, so `none` is sent as `reasoning_effort: "none"` and the API
+decides. The Seed rules in this section (the thinking toggle, `stop`, and the
+dropped sampling fields) apply only on the `ark` provider. The `openai` provider
+with a custom `OpenAIAPIBase` (a gateway serving the same model IDs) sends these
+fields as the caller set them.
+
+`stop`: Volcengine's
+[Chat API reference](https://docs.volcengine.com/docs/82379/1494384) (checked
+2026-12-08) says deep-thinking models other than the DeepSeek-V4, Kimi, and GLM
+series accept `stop` only when thinking is disabled. For a listed thinking
+model, `WithStop` or `WithStopWords` is therefore refused locally unless the
+effective reasoning effort (raw options override public ones) turns thinking
+off: `none`, which sends `thinking: {"type": "disabled"}`, or `minimal`, which
+is sent as `reasoning_effort: "minimal"`. The
+[deep thinking guide](https://docs.volcengine.com/docs/82379/1449737) (updated
+2026-12-07, checked 2026-12-08) says `minimal` turns thinking off on every
+listed Doubao Seed model and `none` maps to `minimal`. The BytePlus regional
+IDs are assumed to follow the same rule; BytePlus's guide body could not be
+read on 2026-12-08. Non-thinking models, unlisted models, and endpoint IDs
+send `stop` unchanged.
+
+Reasoning replay: `reasoning_content` is returned in
+`Result.Messages[i].ReasoningContent` (and streamed as reasoning deltas). When a
+model returns a thinking summary, Ark puts the summary in `reasoning_content`
+and the encrypted thinking in `message.encrypted_content`. That value is kept
+verbatim in `Result.Messages[i].EncryptedContent`. It is not emitted as a stream
+event. BytePlus describes each `encrypted_content` value as a complete
+ciphertext, so when a stream carries more than one, the last non-empty value
+replaces the earlier ones; values are never concatenated. Streamed reasoning,
+ciphertext, and tool calls are kept per `choice.index`, so with `n > 1` each
+choice's message holds only its own content and replay fields, including a
+choice restored from a frame the SDK accumulator dropped (for example after a
+changed chunk id); stream events are emitted for choice 0 only, because
+`StreamEvent` has no choice index. A multi-choice result also lists each
+choice, with its message and finish reason, in `Result.Choices`.
+`chat.AssistantReplayMessages` and the request builder send both fields back on
+the assistant turn. The `chat/openai` adapter's `CreateChatCompletion` and
+`ToOpenAIResponse` return one SDK choice per choice of a multi-choice
+(`n > 1`) result, each with its own message, replay fields, and finish reason,
+and one choice with the full text and tool calls otherwise (a Responses turn
+with several assistant messages is one answer). They keep both fields as
+extra fields on the returned SDK message
+(`Message.RawJSON()`, `Message.JSON.ExtraFields`); pass the message through
+`AssistantMessageParam` from `chat/openai`, not the SDK's `ToParam`, to replay
+them on the next turn. A plain `json.Marshal` of the SDK response struct does
+not write extra fields. Ark's guides say that in multi-turn tool calls the encrypted content must be passed
+back unchanged: it takes priority over `reasoning_content`, and omitting it
+degrades inference quality. When streaming, BytePlus describes the order as:
+the reasoning summary (`delta.reasoning_content`) ends, then a standalone chunk
+carries `choices[].delta.encrypted_content` (its content and summary may be
+empty), then the answer content follows. The stream parser does not depend on
+that order.
+`prompt_tokens_details.cached_tokens` is reported as
+`Usage.Cache.CachedInputTokens`.
+
+Output tokens use `max_tokens`. On Seed models, Volcengine's Chat API reference
+(checked 2026-12-08) says `max_tokens` caps only the answer, not the chain of
+thought, while `max_completion_tokens` caps answer plus reasoning; the two
+cannot be sent together. So `WithMaxTokens(100)` on `seed-2-0-lite-260428`
+sends `max_tokens: 100`, and total generation (with reasoning) can exceed 100
+tokens. `WithMaxCompletionTokens(100)` sends `max_completion_tokens: 100`
+alone on `ark`, capping answer plus reasoning (range 1 to 65536 per the
+reference; not validated locally), for any model ID; Ark decides for models
+whose support the docs do not list. The `chat/openai` adapter maps the SDK's
+`MaxCompletionTokens` to `WithMaxCompletionTokens` and `MaxTokens` to
+`WithMaxTokens`. Other providers treat `WithMaxCompletionTokens` as
+`WithMaxTokens`.
+
+Unsupported sampling fields are removed from the final `ark` request after
+public and raw options are merged, so neither kind of option can send them. Volcengine's
+[Chat API reference](https://docs.volcengine.com/docs/82379/1494384) (checked
+2026-12-08) says:
+
+- `frequency_penalty` and `presence_penalty` are not supported by the
+  Doubao-Seed-2.0 and later series. They are dropped for the Seed 2.0 / 2.1
+  IDs in the table above and the BytePlus regional IDs, not for
+  `doubao-seed-evolving` or the character and translation models.
+- `logprobs`, `top_logprobs`, and `logit_bias` are not supported by
+  deep-thinking models. They are dropped for every model with deep thinking
+  above, whether or not thinking is disabled for the request.
+
+The page does not say whether Ark rejects or ignores these fields; dropping
+them follows the library's handling of other fixed-sampling models. BytePlus's
+own Chat API page could not be read, so the regional IDs follow the Volcengine
+series rule. `doubao-seed-2-0-pro-260215` also fixes `temperature` (1.0) and
+`top_p` (0.95) and ignores sent values; they are still forwarded.
+
+`ListModels("ark")` calls `GET {base}/models` with the same Bearer key
+([Volcengine](https://docs.volcengine.com/docs/ark/models-api),
+[BytePlus](https://docs.byteplus.com/en/docs/modelark/models-api), checked
+2026-12-08). The response is unpaginated. `token_limits.max_input_token_length`
+and `token_limits.max_output_token_length` are mapped to `InputTokenLimit` and
+`OutputTokenLimit` (zero when absent). The full entry, including
+`context_window`, `max_reasoning_token_length`, `features`, and `effort`, stays
+in `ModelInfo.Raw`.
+
+Pricing: the default catalog prices the BytePlus `seed-*` IDs above from
+BytePlus's USD page, using input-length tiers, at standard rates only: an `ark`
+request with raw `service_tier` other than `default` or `auto` (for example
+`fast`, `flex`), or a response reporting one (blocking, or in any stream
+frame), gets no `Usage.Cost`, on the result or the stream's done event. Tool
+emulation checks each internal request the same way. Volcengine
+`doubao-*` IDs have only CNY prices and remain unpriced. See
+[`docs/pricing.md`](docs/pricing.md#volcengine-ark-doubao-and-byteplus-modelark)
+for the 128K boundary and other limits.
+
+Not supported yet:
+
+- Ark-hosted GLM, Kimi, and DeepSeek models. Requests are passed through
+  unchanged, but whether rules written for those vendors' own model IDs (such
+  as the DeepSeek or Kimi overlays) match or suit Ark's IDs has not been checked.
+- The Ark Responses API.
+- Explicit (session or prefix) context caching. Implicit cache hits are still
+  reported in usage. Raw `prompt_cache_options` (in any mode) is refused
+  locally on `ark`, and no request is sent.
+- Ark image, embedding, and video endpoints.
+
+Passing local tests does not show that the upstream API accepts these
+requests.
 
 ### Reasoning
 
@@ -630,7 +822,7 @@ resp, err := client.Chat(ctx,
 Use the [stream reasoning test](cmd/stream/README.md) to verify live
 `ReasoningDelta` events with API keys supplied through environment variables.
 
-Text streaming is implemented for OpenAI (`openai`, `openai_resp`, `openai_codex`), OpenAI-compatible (`deepseek`, `xai`, `groq`, `meta`), Sakana (`sakana`), Azure, Anthropic, Gemini, and Bedrock. Cloudflare ignores streaming and falls back to blocking. This list does not mean that every provider or model exposes readable reasoning.
+Text streaming is implemented for OpenAI (`openai`, `openai_resp`, `openai_codex`), OpenAI-compatible (`deepseek`, `xai`, `groq`, `meta`, `ark`), Sakana (`sakana`), Azure, Anthropic, Gemini, and Bedrock. Cloudflare ignores streaming and falls back to blocking. This list does not mean that every provider or model exposes readable reasoning.
 
 For OpenAI Chat Completions, Responses, Anthropic, and Gemini, stream errors and premature EOF return an error without a final `Done` event. Completion is checked against the protocol: Chat Completions accepts `[DONE]` or finish reasons for all received choices, Responses requires a terminal response, Anthropic requires `message_stop`, and Gemini requires a finish reason or prompt-block feedback. Chat Completions and Gemini preserve trailing usage chunks before the stream ends.
 
@@ -942,6 +1134,7 @@ All configuration is provided via `uniai.Config`. Only the fields required for t
 - Chat defaults: `Provider`, `Debug`, `ChatHeaders`, `Pricing` (`ChatHeaders` apply to chat provider HTTP requests only; `Pricing` overrides the embedded default pricing catalog used for `Usage.Cost`)
 - OpenAI/OpenAI-compatible: `OpenAIAPIKey`, `OpenAIAPIBase`, `OpenAIModel`
 - Meta Model API: use `Provider: "meta"` with `OpenAIAPIKey`, `OpenAIModel`, and optional `OpenAIAPIBase` override. The built-in base is `https://api.ai.meta.com/v1`.
+- Volcengine Ark (Doubao): use `Provider: "ark"` (or the alias `"doubao"`) with `OpenAIAPIKey` and `OpenAIModel`. The built-in base is Ark Beijing, `https://ark.cn-beijing.volces.com/api/v3`; set `OpenAIAPIBase` to use another region, such as BytePlus ModelArk at `https://ark.ap-southeast.bytepluses.com/api/v3`. Requests use `Authorization: Bearer <OpenAIAPIKey>`. See [Ark (Doubao)](#ark-doubao) for scope and limits.
 - Sakana AI: use `Provider: "sakana"` with `OpenAIAPIKey`, `OpenAIModel`, and optional `OpenAIAPIBase` override
 - Azure OpenAI: `AzureOpenAIAPIKey`, `AzureOpenAIEndpoint`, `AzureOpenAIModel`
 - Anthropic: `AnthropicAPIKey`, `AnthropicAPIBase`, `AnthropicModel`
@@ -1014,7 +1207,7 @@ GOCACHE=/tmp/go-build go test ./... -run TestOtherFeatures
 
 Integration tests are enabled by env vars. Common ones:
 
-- Chat: `TEST_OPENAI_API_KEY`, `TEST_OPENAI_MODEL`, `TEST_OPENAI_API_BASE`, `TEST_GROQ_API_KEY`, `TEST_GROQ_MODEL`, `TEST_META_API_KEY`, `TEST_META_MODEL`, `TEST_META_API_BASE`, `TEST_SAKANA_API_KEY`, `TEST_SAKANA_MODEL`
+- Chat: `TEST_OPENAI_API_KEY`, `TEST_OPENAI_MODEL`, `TEST_OPENAI_API_BASE`, `TEST_GROQ_API_KEY`, `TEST_GROQ_MODEL`, `TEST_META_API_KEY`, `TEST_META_MODEL`, `TEST_META_API_BASE`, `TEST_ARK_API_KEY`, `TEST_ARK_MODEL`, `TEST_ARK_API_BASE`, `TEST_SAKANA_API_KEY`, `TEST_SAKANA_MODEL`
 - OpenAI audio: `TEST_OPENAI_API_KEY`, `TEST_OPENAI_API_BASE`, `TEST_OPENAI_AUDIO_MODEL`, `TEST_OPENAI_AUDIO_FILEPATH`, `TEST_OPENAI_SPEECH_MODEL`
 - Cloudflare chat/audio: `TEST_CLOUDFLARE_ACCOUNT_ID`, `TEST_CLOUDFLARE_API_TOKEN`, `TEST_CLOUDFLARE_TEXT_MODEL`, `TEST_CLOUDFLARE_AUDIO_MODEL`, `TEST_CLOUDFLARE_AUDIO_FILEPATH`, `TEST_CLOUDFLARE_API_BASE`
 - Embedding/image/rerank/classify: see `env.example.sh`

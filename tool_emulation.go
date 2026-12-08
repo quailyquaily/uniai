@@ -39,7 +39,7 @@ func (c *Client) chatWithToolEmulation(ctx context.Context, providerName string,
 			return
 		}
 		addChatUsage(&usagePrefix, resp.Usage)
-		cost, ok := c.estimateChatUsageCost(providerName, pricingReq, c.resolveChatCostModel(providerName, pricingReq, resp), resp.Usage)
+		cost, ok := c.estimateChatUsageCost(providerName, pricingReq, c.resolveChatCostModel(providerName, pricingReq, resp), resp.Usage, resp.Raw)
 		accumulateChatUsageCost(&prefixCost, &prefixCostComplete, resp.Usage, cost, ok)
 	}
 	accumulatePrefix(req, priorResp)
@@ -75,7 +75,7 @@ func (c *Client) chatWithToolEmulation(ctx context.Context, providerName string,
 		resp, err := c.chatOnce(ctx, providerName, finalReq)
 		if resp != nil {
 			usage := mergeChatUsage(usagePrefix, resp.Usage)
-			finalCost, ok := c.estimateChatUsageCost(providerName, finalReq, c.resolveChatCostModel(providerName, finalReq, resp), resp.Usage)
+			finalCost, ok := c.estimateChatUsageCost(providerName, finalReq, c.resolveChatCostModel(providerName, finalReq, resp), resp.Usage, resp.Raw)
 			if prefixCostComplete && (finalCost != nil || !hasPricableUsage(resp.Usage)) && (ok || !hasPricableUsage(resp.Usage)) {
 				usage.Cost = mergeChatUsageCost(prefixCost, finalCost)
 			}

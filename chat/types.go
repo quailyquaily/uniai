@@ -38,6 +38,11 @@ type Message struct {
 	ToolCalls        []ToolCall `json:"tool_calls,omitempty"`
 	ToolCallID       string     `json:"tool_call_id,omitempty"`
 	ReasoningContent string     `json:"reasoning_content,omitempty"`
+	// EncryptedContent preserves an OpenAI-compatible Chat Completions
+	// message.encrypted_content field, such as the encrypted thinking that
+	// Volcengine Ark / BytePlus ModelArk return with a thinking summary. Treat
+	// it as opaque replay state: send it back unchanged on the assistant turn.
+	EncryptedContent string `json:"encrypted_content,omitempty"`
 	// AnthropicContent preserves the native assistant content array, including
 	// signed thinking blocks and their order. Treat it as opaque replay state.
 	// The Anthropic provider uses it instead of Content, Parts, and ToolCalls.
@@ -108,24 +113,31 @@ func ToolChoiceFunction(name string) ToolChoice {
 }
 
 type Options struct {
-	Temperature        *float64           `json:"temperature,omitempty"`
-	TopP               *float64           `json:"top_p,omitempty"`
-	MaxTokens          *int               `json:"max_tokens,omitempty"`
-	Stop               []string           `json:"stop,omitempty"`
-	PresencePenalty    *float64           `json:"presence_penalty,omitempty"`
-	FrequencyPenalty   *float64           `json:"frequency_penalty,omitempty"`
-	User               *string            `json:"user,omitempty"`
-	ReasoningEffort    *ReasoningEffort   `json:"reasoning_effort,omitempty"`
-	ReasoningBudget    *int               `json:"reasoning_budget_tokens,omitempty"`
-	ReasoningDetails   bool               `json:"reasoning_details,omitempty"`
-	OpenAI             structs.JSONMap    `json:"openai_options,omitempty"`
-	Azure              structs.JSONMap    `json:"azure_options,omitempty"`
-	Anthropic          structs.JSONMap    `json:"anthropic_options,omitempty"`
-	Bedrock            structs.JSONMap    `json:"bedrock_options,omitempty"`
-	Cloudflare         structs.JSONMap    `json:"cloudflare_options,omitempty"`
-	ToolsEmulationMode ToolsEmulationMode `json:"tools_emulation_mode,omitempty"`
-	OnStream           OnStreamFunc       `json:"-"`
-	DebugFn            DebugFn            `json:"-"`
+	Temperature *float64 `json:"temperature,omitempty"`
+	TopP        *float64 `json:"top_p,omitempty"`
+	MaxTokens   *int     `json:"max_tokens,omitempty"`
+	// MaxTokensIncludeReasoning marks MaxTokens as a cap on answer plus
+	// reasoning tokens, the meaning of OpenAI's max_completion_tokens. It is
+	// set by WithMaxCompletionTokens and cleared by WithMaxTokens. Only the ark
+	// provider reads it: it sends max_completion_tokens instead of max_tokens,
+	// which there caps the answer alone. Other providers send MaxTokens as
+	// before.
+	MaxTokensIncludeReasoning bool               `json:"max_tokens_include_reasoning,omitempty"`
+	Stop                      []string           `json:"stop,omitempty"`
+	PresencePenalty           *float64           `json:"presence_penalty,omitempty"`
+	FrequencyPenalty          *float64           `json:"frequency_penalty,omitempty"`
+	User                      *string            `json:"user,omitempty"`
+	ReasoningEffort           *ReasoningEffort   `json:"reasoning_effort,omitempty"`
+	ReasoningBudget           *int               `json:"reasoning_budget_tokens,omitempty"`
+	ReasoningDetails          bool               `json:"reasoning_details,omitempty"`
+	OpenAI                    structs.JSONMap    `json:"openai_options,omitempty"`
+	Azure                     structs.JSONMap    `json:"azure_options,omitempty"`
+	Anthropic                 structs.JSONMap    `json:"anthropic_options,omitempty"`
+	Bedrock                   structs.JSONMap    `json:"bedrock_options,omitempty"`
+	Cloudflare                structs.JSONMap    `json:"cloudflare_options,omitempty"`
+	ToolsEmulationMode        ToolsEmulationMode `json:"tools_emulation_mode,omitempty"`
+	OnStream                  OnStreamFunc       `json:"-"`
+	DebugFn                   DebugFn            `json:"-"`
 }
 
 type Request struct {
@@ -241,7 +253,25 @@ type Result struct {
 
 	// FinishReason is stop, length, tool_calls, or content_filter when the
 	// provider reports a normalized termination reason. Empty means unavailable.
+	// For a multi-choice result it is choice 0's; see Choices.
 	FinishReason string `json:"finish_reason,omitempty"`
+
+	// Choices holds every choice, in response order, when an
+	// OpenAI-compatible Chat Completions response returned more than one
+	// (n > 1). Text concatenates the choices, ToolCalls are the first choice's
+	// that has any, and Messages holds one message per non-empty choice, so
+	// read Choices to keep one choice's content, tool calls, replay fields,
+	// and finish reason together. It is empty for single-choice results and
+	// for APIs such as Responses, whose several assistant messages form one
+	// answer.
+	Choices []Choice `json:"choices,omitempty"`
+}
+
+// Choice is one choice of a multi-choice Chat Completions result.
+type Choice struct {
+	Index        int     `json:"index"`
+	Message      Message `json:"message"`
+	FinishReason string  `json:"finish_reason,omitempty"`
 }
 
 type ReasoningResult struct {
@@ -375,8 +405,25 @@ func WithTopP(v float64) Option {
 	return func(r *Request) { r.Options.TopP = &v }
 }
 
+// WithMaxTokens sets the output token limit, using each provider's usual
+// field. On ark Seed models that field, max_tokens, caps the answer and not
+// the reasoning; see WithMaxCompletionTokens.
 func WithMaxTokens(v int) Option {
-	return func(r *Request) { r.Options.MaxTokens = &v }
+	return func(r *Request) {
+		r.Options.MaxTokens = &v
+		r.Options.MaxTokensIncludeReasoning = false
+	}
+}
+
+// WithMaxCompletionTokens sets an output token limit that counts reasoning
+// tokens, as OpenAI's max_completion_tokens does. It sets MaxTokens and
+// MaxTokensIncludeReasoning: the ark provider sends max_completion_tokens,
+// and other providers treat it as WithMaxTokens.
+func WithMaxCompletionTokens(v int) Option {
+	return func(r *Request) {
+		r.Options.MaxTokens = &v
+		r.Options.MaxTokensIncludeReasoning = true
+	}
 }
 
 func WithStop(stop string) Option {

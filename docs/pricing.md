@@ -163,6 +163,97 @@ versioned `deepseek-v4.1-flash` name other hosts use (for example
 `deepseek-ai/DeepSeek-V4.1-Flash`). Cloudflare model
 IDs retain their separate hosted rates.
 
+### Volcengine Ark (Doubao) and BytePlus ModelArk
+
+The catalog is USD only. Ark entries come only from BytePlus ModelArk's
+official USD page,
+[Model pricing](https://docs.byteplus.com/en/docs/modelark/model-pricing)
+(last updated 2026-12-05, checked 2026-12-08). They use
+`inference_provider: ark`, standard (online) rates, and `tiers` for the
+prompt-length bands:
+
+| Model | Prompt length | Input | Cached input | Output |
+| --- | --- | --- | --- | --- |
+| `seed-2-0-lite-260428` | [0, 128K] | $0.25 | $0.05 | $2.00 |
+| | (128K, 256K] | $0.50 | $0.10 | $4.00 |
+| `seed-2-0-mini-260428` | [0, 128K] | $0.10 | $0.02 | $0.40 |
+| | (128K, 256K] | $0.20 | $0.04 | $0.80 |
+| `seed-2-0-pro-260328` | [0, 128K] | $0.50 | $0.10 | $3.00 |
+| | (128K, 256K] | $1.00 | $0.20 | $6.00 |
+| `seed-2-0-code-preview-260328` | [0, 128K] | $0.50 | $0.10 | $3.00 |
+| | (128K, 256K] | $1.00 | $0.20 | $6.00 |
+| `dola-seed-2-1-turbo-260628` | [0, 256K] | $0.50 | $0.10 | $2.50 |
+
+Prices are USD per million tokens. Limits of the local estimate:
+
+- **Tier boundary.** The page labels bands in "K tokens" and says the band is
+  chosen by "the prompt length of each request". It does not say whether K is
+  1,000 or 1,024. The catalog uses 131,072 (128 × 1,024), inclusive, because
+  Ark's own Models API reports "1024K" context windows as 1,048,576 tokens. If
+  BytePlus counts K as 1,000, requests with 128,001 to 131,072 input tokens are
+  underestimated at the lower band. The band is chosen from
+  `Usage.InputTokens`, cached tokens included; the page does not say whether
+  cached tokens count toward prompt length.
+- **Bands above 256K** are not listed. The last band is open-ended here.
+- **Cache storage** ($0.0083 per million tokens per hour for all five models)
+  cannot be expressed in this schema and is not modelled. Cache hits are priced
+  at the cached-input rate when the response reports
+  `prompt_tokens_details.cached_tokens`.
+- **Audio input** rates (`seed-2-0-lite-260428`, `seed-2-0-mini-260428`) are
+  not modelled.
+- **Service tiers.** The rules hold standard (online) rates only. **Fast**
+  (billed above standard), **Flex** (about 50% of standard input and output),
+  and **Batch** have their own rates, and the schema has no per-tier rule. On
+  the `ark` provider, `Client.Chat` therefore makes no estimate
+  (`Usage.Cost` stays nil, on the result and on the stream's done event) when
+  raw `service_tier` is set to anything other than `default` or `auto`, or
+  when the response reports such a `service_tier`: the blocking response, or
+  any received stream frame (read before the done event's estimate). Each
+  internal request of tool emulation is checked the same way, so an emulated
+  call on a non-standard tier also has no `Usage.Cost`. Compute tier costs
+  from `Usage` yourself. `PricingCatalog.EstimateChatCost` does not see the tier
+  and always applies the standard rule.
+
+Still unpriced:
+
+- Volcengine Ark `doubao-*` IDs (`doubao-seed-evolving`,
+  `doubao-seed-2-1-pro-260915`, `doubao-seed-2-1-lite-260915`,
+  `doubao-seed-2-1-turbo-260628`, `doubao-seed-2-1-pro-260628`,
+  `doubao-seed-2-0-pro-260215`, `doubao-seed-2-0-lite-260428`,
+  `doubao-seed-2-0-mini-260428`, `doubao-seed-character-260628`,
+  `doubao-seed-character-251128`, `doubao-seed-translation-250915`). Volcengine
+  publishes only CNY prices
+  ([pricing](https://www.volcengine.com/docs/82379/1544106)), and CNY is not
+  converted. A `doubao-seed-2-0-lite-260428` request is not priced at the
+  BytePlus `seed-2-0-lite-260428` rate, since they are different offerings.
+- Ark-hosted GLM, DeepSeek, and Kimi models, which are outside the `ark` scope.
+
+To price other Ark models, supply a `Config.Pricing` catalog (for example, a
+copy of the default catalog with rules added) that uses
+`inference_provider: ark`. Each tier's `max_input_tokens` is inclusive:
+
+```yaml
+chat:
+  - inference_provider: ark
+    model: doubao-seed-2-1-pro-260915
+    tiers:
+      - max_input_tokens: <first band upper bound, inclusive>
+        input_usd_per_million: <USD>
+        cached_input_usd_per_million: <USD>
+        output_usd_per_million: <USD>
+      - input_usd_per_million: <USD>   # open-ended last band
+        cached_input_usd_per_million: <USD>
+        output_usd_per_million: <USD>
+```
+
+Replace every `<...>` placeholder before parsing.
+
+`Client.Chat` on `ark` matches by model name, so these rules apply without an
+inference-provider hint. `EstimateChatCostWithInferenceProvider("ark", ...)`
+keeps matching within `ark` rules. Requests that use an Ark endpoint ID
+(`ep-...`) are priced only if the response's `model` field, or an alias you add,
+matches a rule.
+
 ## Main API
 
 Relevant types and functions:

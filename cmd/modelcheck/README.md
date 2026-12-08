@@ -92,10 +92,11 @@ Credentials never go in the config file. The env var names come from the
 provider `name`:
 
 - A route name (`openai`, `openai_resp`, `anthropic`, `gemini`, `deepseek`,
-  `xai`, `groq`, `meta`, `sakana`) selects that route and its usual variables:
+  `xai`, `groq`, `meta`, `sakana`, `ark`) selects that route and its usual variables:
   `OPENAI_API_KEY`; `CLAUDE_API_KEY` then `ANTHROPIC_API_KEY`;
   `GEMINI_API_KEY`; `DEEPSEEK_API_KEY`; and so on. A base URL variable such as
-  `OPENAI_API_BASE` is optional.
+  `OPENAI_API_BASE` is optional. `ark` (alias `doubao`) reads `ARK_API_KEY` and
+  the optional `ARK_API_BASE`; without it requests go to Ark's Beijing region.
 - Any other name is a gateway. It reads `<NAME>_API_KEY` and `<NAME>_API_BASE`,
   with non-alphanumeric characters turned into `_`: `open-router` reads
   `OPEN_ROUTER_API_KEY`. The base URL is required unless `api_base` is set.
@@ -108,7 +109,7 @@ A model whose key or required base variable is empty is skipped.
 | Field | Default | Notes |
 | --- | --- | --- |
 | `name` | required | unique; also picks the default env vars |
-| `provider` | the name if it is a route, else `openai` | uniai route: `openai`, `openai_resp`, `anthropic`, `gemini`, `deepseek`, `xai`, `groq`, `meta`, `sakana` |
+| `provider` | the name if it is a route, else `openai` | uniai route: `openai`, `openai_resp`, `anthropic`, `gemini`, `deepseek`, `xai`, `groq`, `meta`, `sakana`, `ark` (alias `doubao`) |
 | `api_key_env` | from `name` | overrides the key variable |
 | `api_base_env` | from `name` | overrides the base variable; an empty value skips the group |
 | `api_base` | none | literal URL; wins over `api_base_env` |

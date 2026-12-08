@@ -325,3 +325,80 @@ func TestListModelsCloudflarePaginationMetadata(t *testing.T) {
 		t.Fatalf("got %#v, %v, calls=%d", got, err, calls)
 	}
 }
+
+// Ark lists models with GET {base}/models and a Bearer API key, returning an
+// unpaginated {"object":"list","data":[...]} payload.
+func TestListModelsArk(t *testing.T) {
+	const arkBody = `{"object":"list","data":[
+		{"id":"doubao-seed-2-1-pro-260915","object":"model","name":"doubao-seed-2-1-pro","version":"260915","created":1789472816,"domain":"VLM",
+		 "token_limits":{"context_window":1048576,"max_input_token_length":1048576,"max_output_token_length":262144,"max_reasoning_token_length":262144}},
+		{"id":"doubao-seed-character-251128","object":"model","name":"doubao-seed-character","version":"251128","created":1764000000,"domain":"LLM"}
+	]}`
+	for _, tt := range []struct {
+		name, provider, base, wantURL string
+		customClient                  bool
+	}{
+		{"default beijing", "ark", "", "https://ark.cn-beijing.volces.com/api/v3/models", false},
+		{"doubao alias", "doubao", "", "https://ark.cn-beijing.volces.com/api/v3/models", false},
+		{"openai default base with slash", "ark", DefaultOpenAIAPIBase + "/", "https://ark.cn-beijing.volces.com/api/v3/models", false},
+		{"openai default base with port", "ark", "https://api.openai.com:443/v1", "https://ark.cn-beijing.volces.com/api/v3/models", false},
+		{"openai default base with port and case", "doubao", "HTTPS://Api.OpenAI.com:443/v1/", "https://ark.cn-beijing.volces.com/api/v3/models", false},
+		{"openai default base with dot segment", "ark", "https://api.openai.com/v1/.", "https://ark.cn-beijing.volces.com/api/v3/models", false},
+		{"openai default base with dot-dot segment", "ark", "https://api.openai.com/v1/x/..", "https://ark.cn-beijing.volces.com/api/v3/models", false},
+		{"openai default base with repeated slashes", "doubao", "https://api.openai.com//v1//.", "https://ark.cn-beijing.volces.com/api/v3/models", false},
+		{"openai default base with empty segment then parent", "ark", "https://api.openai.com/v1//..", "https://ark.cn-beijing.volces.com/api/v3/models", false},
+		{"byteplus region", "ark", "https://ark.ap-southeast.bytepluses.com/api/v3/", "https://ark.ap-southeast.bytepluses.com/api/v3/models", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := 0
+			transport := rootRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				calls++
+				if r.Method != http.MethodGet || r.URL.String() != tt.wantURL {
+					t.Errorf("request = %s %s, want GET %s", r.Method, r.URL, tt.wantURL)
+				}
+				if got := r.Header.Get("Authorization"); got != "Bearer ark-key" {
+					t.Errorf("Authorization = %q", got)
+				}
+				return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(arkBody))}, nil
+			})
+			cfg := Config{Provider: tt.provider, OpenAIAPIKey: "ark-key", OpenAIAPIBase: tt.base}
+			if tt.customClient {
+				cfg.ModelsHTTPClient = &http.Client{Transport: transport}
+			} else {
+				original := httputil.DefaultClient
+				httputil.DefaultClient = &http.Client{Transport: transport}
+				t.Cleanup(func() { httputil.DefaultClient = original })
+			}
+			got, err := New(cfg).ListModels(context.Background(), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if calls != 1 {
+				t.Fatalf("calls = %d, want 1 (no pagination)", calls)
+			}
+			if len(got) != 2 || got[0].ID != "doubao-seed-2-1-pro-260915" || got[1].ID != "doubao-seed-character-251128" {
+				t.Fatalf("unexpected models: %#v", got)
+			}
+			if !strings.Contains(string(got[0].Raw), `"max_output_token_length":262144`) {
+				t.Errorf("raw metadata not preserved: %s", got[0].Raw)
+			}
+			if got[0].InputTokenLimit != 1048576 || got[0].OutputTokenLimit != 262144 {
+				t.Errorf("token limits = %d/%d, want 1048576/262144", got[0].InputTokenLimit, got[0].OutputTokenLimit)
+			}
+			// A model without token_limits keeps zero limits.
+			if got[1].InputTokenLimit != 0 || got[1].OutputTokenLimit != 0 {
+				t.Errorf("unexpected limits for model without token_limits: %#v", got[1])
+			}
+		})
+	}
+	// An empty catalog is an empty slice; a missing key fails before any request.
+	c := New(Config{Provider: "ark", OpenAIAPIKey: "ark-key", ModelsHTTPClient: &http.Client{Transport: rootRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"object":"list","data":[]}`))}, nil
+	})}})
+	if got, err := c.ListModels(context.Background(), ""); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("empty catalog: %#v, %v", got, err)
+	}
+	if _, err := New(Config{Provider: "ark"}).ListModels(context.Background(), ""); err == nil || !strings.Contains(err.Error(), "API key") {
+		t.Fatalf("expected missing key error, got %v", err)
+	}
+}

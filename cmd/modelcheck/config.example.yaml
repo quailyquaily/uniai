@@ -5,7 +5,7 @@
 # Results are named <provider name>/<model>.
 #
 #   name:          required. A uniai route name (openai, openai_resp, anthropic,
-#                  gemini, deepseek, xai, groq, meta, sakana) uses that route and
+#                  gemini, deepseek, xai, groq, meta, sakana, ark) uses that route and
 #                  its usual env vars. Any other name is an OpenAI-compatible
 #                  gateway that reads <NAME>_API_KEY and <NAME>_API_BASE.
 #   provider:      uniai route, when it differs from the name.
@@ -19,6 +19,7 @@
 #   anthropic:           CLAUDE_API_KEY or ANTHROPIC_API_KEY (base: ANTHROPIC_API_BASE)
 #   gemini:              GEMINI_API_KEY        (base: GEMINI_API_BASE)
 #   deepseek, xai, groq: DEEPSEEK_API_KEY, XAI_API_KEY, GROQ_API_KEY
+#   ark (alias doubao):  ARK_API_KEY           (base: ARK_API_BASE, optional)
 #
 # Settings allowed on a provider (defaults for its models) or on a model:
 #   reasoning_effort, max_tokens, json_mode (auto|native|prompt),

@@ -229,6 +229,7 @@ func TestToChatOptionsReadsAssistantReasoningContent(t *testing.T) {
 	assistant := openai.ChatCompletionAssistantMessageParam{}
 	assistant.SetExtraFields(map[string]any{
 		"reasoning_content": "real reasoning",
+		"encrypted_content": "opaque/encrypted==",
 	})
 	req := openai.ChatCompletionNewParams{
 		Model: openai.ChatModel("custom-thinking-model"),
@@ -250,5 +251,8 @@ func TestToChatOptionsReadsAssistantReasoningContent(t *testing.T) {
 	}
 	if chatReq.Messages[0].ReasoningContent != "real reasoning" {
 		t.Fatalf("unexpected reasoning_content: %q", chatReq.Messages[0].ReasoningContent)
+	}
+	if chatReq.Messages[0].EncryptedContent != "opaque/encrypted==" {
+		t.Fatalf("unexpected encrypted_content: %q", chatReq.Messages[0].EncryptedContent)
 	}
 }

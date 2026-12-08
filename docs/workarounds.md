@@ -9,16 +9,18 @@ Use the narrowest stable trigger available, prefer preserving provider metadata,
   - `internal/oaicompat/convert.go`
   - `internal/oaicompat/result.go`
 - Trigger:
-  - an assistant `chat.Message` has non-empty `ReasoningContent`
+  - an assistant `chat.Message` has non-empty `ReasoningContent` or `EncryptedContent`
 - Behavior:
-  - preserve provider-returned `reasoning_content` on `Result.Messages`
-  - pass `Message.ReasoningContent` back as `reasoning_content` in OpenAI-compatible Chat Completions requests
+  - preserve provider-returned `reasoning_content` and `encrypted_content` on `Result.Messages`, in blocking and streaming responses
+  - pass `Message.ReasoningContent` back as `reasoning_content` and `Message.EncryptedContent` back verbatim as `encrypted_content` in OpenAI-compatible Chat Completions requests
 - Notes:
+  - Volcengine Ark / BytePlus ModelArk return `encrypted_content` with a thinking summary and require it back unchanged in multi-turn tool calls (see README "Ark (Doubao)")
   - this is not limited to Kimi or DeepSeek; if an OpenAI-compatible provider returns this field, replay should keep it
   - no placeholder `reasoning_content` is injected
   - callers that maintain conversation history should append `chat.AssistantReplayMessages(resp)`, not rebuild assistant history from `resp.ToolCalls`
 - Tests:
   - `providers/openai/openai_test.go`
+  - `providers/openai/ark_test.go`
   - `internal/oaicompat/stream_test.go`
 
 Recommended pattern:

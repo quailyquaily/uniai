@@ -115,6 +115,8 @@ The command can construct API-key configs for these providers:
 - `gemini`
 - `anthropic`
 - `sakana`, `xai`, `groq`, and `meta`
+- `ark` (Volcengine Ark / Doubao; `doubao` is accepted as an alias). `api_base`
+  selects another Ark region such as BytePlus ModelArk.
 
 Azure, Bedrock, and Cloudflare use credential shapes other than one API key and
 are not configured by this command.

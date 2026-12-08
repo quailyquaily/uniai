@@ -38,6 +38,13 @@ export TEST_META_API_KEY=""
 export TEST_META_MODEL="muse-spark-1.1"
 export TEST_META_API_BASE=""
 
+# Volcengine Ark / Doubao (OpenAI-compatible Chat Completions). Leave the base
+# empty for Ark Beijing; set https://ark.ap-southeast.bytepluses.com/api/v3 for
+# BytePlus ModelArk.
+export TEST_ARK_API_KEY=""
+export TEST_ARK_MODEL="doubao-seed-2-1-lite-260915"
+export TEST_ARK_API_BASE=""
+
 # Sakana AI (Responses-compatible)
 export TEST_SAKANA_API_KEY=""
 export TEST_SAKANA_MODEL="fugu-ultra"

@@ -190,6 +190,26 @@ func TestResolveEnv(t *testing.T) {
 	}
 }
 
+func TestArkRouteReadsArkEnv(t *testing.T) {
+	for _, name := range []string{"ark", "doubao"} {
+		cfg, err := parseConfig([]byte("providers:\n  - name: " + name + "\n    models: [doubao-seed-2-1-lite-260915]\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := cfg.Models[0]
+		if m.Provider != name {
+			t.Errorf("%s: route %q", name, m.Provider)
+		}
+		r, skip := resolveEnv(m, envMap(map[string]string{"ARK_API_KEY": "k", "ARK_API_BASE": "https://ark.ap-southeast.bytepluses.com/api/v3"}))
+		if skip != "" || r.keyEnv != "ARK_API_KEY" || r.apiBase != "https://ark.ap-southeast.bytepluses.com/api/v3" {
+			t.Errorf("%s: got %#v skip=%q", name, r, skip)
+		}
+		if _, skip := resolveEnv(m, envMap(map[string]string{"ARK_API_KEY": "k"})); skip != "" {
+			t.Errorf("%s: base should be optional, skip=%q", name, skip)
+		}
+	}
+}
+
 func TestBuildClientConfig(t *testing.T) {
 	env := envMap(map[string]string{"K": " secret "})
 	r := resolved{keyEnv: "K", apiBase: "https://b"}
@@ -201,6 +221,9 @@ func TestBuildClientConfig(t *testing.T) {
 	}
 	if c := buildClientConfig(modelConfig{Provider: "deepseek", Model: "d"}, r, env); c.OpenAIAPIKey != "secret" || c.OpenAIModel != "d" || c.Provider != "deepseek" {
 		t.Errorf("deepseek: %#v", c)
+	}
+	if c := buildClientConfig(modelConfig{Provider: "ark", Model: "doubao"}, r, env); c.OpenAIAPIKey != "secret" || c.OpenAIAPIBase != "https://b" || c.Provider != "ark" {
+		t.Errorf("ark: %#v", c)
 	}
 }
 

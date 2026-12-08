@@ -1,11 +1,23 @@
 package uniai
 
+import (
+	"github.com/quailyquaily/uniai/internal/apibase"
+)
+
 const (
 	deepseekAPIBase = "https://api.deepseek.com"
 	xaiAPIBase      = "https://api.x.ai/v1"
 	groqAPIBase     = "https://api.groq.com/openai/v1"
 	sakanaAPIBase   = "https://api.sakana.ai/v1"
 	metaAPIBase     = "https://api.ai.meta.com/v1"
+	// arkAPIBase is Volcengine Ark's Beijing region. Other regions, such as
+	// BytePlus ModelArk (https://ark.ap-southeast.bytepluses.com/api/v3), are
+	// selected through Config.OpenAIAPIBase.
+	arkAPIBase = apibase.ArkBeijing
+
+	// arkProviderAlias is accepted wherever the provider name "ark" is.
+	// Ark also hosts non-Doubao models, so "ark" is the canonical name.
+	arkProviderAlias = "doubao"
 )
 
 // ClientConfigView is a non-sensitive view of runtime client config.
@@ -22,6 +34,9 @@ func (c *Client) GetConfig() ClientConfigView {
 	provider := c.cfg.Provider
 	if provider == "" {
 		provider = "openai"
+	}
+	if provider == arkProviderAlias {
+		provider = "ark"
 	}
 
 	out := ClientConfigView{
@@ -47,6 +62,9 @@ func (c *Client) GetConfig() ClientConfigView {
 	case "meta":
 		out.Model = c.cfg.OpenAIModel
 		out.APIBase = resolveMetaAPIBase(c.cfg.OpenAIAPIBase)
+	case "ark":
+		out.Model = c.cfg.OpenAIModel
+		out.APIBase = resolveArkAPIBase(c.cfg.OpenAIAPIBase)
 	case "gemini":
 		out.Model = c.cfg.GeminiModel
 		if out.Model == "" {
@@ -89,4 +107,18 @@ func resolveMetaAPIBase(openAIAPIBase string) string {
 		return metaAPIBase
 	}
 	return openAIAPIBase
+}
+
+// resolveArkAPIBase returns the Ark Beijing base unless OpenAIAPIBase names
+// another endpoint, such as the BytePlus ModelArk region. A base whose
+// requests reach the same endpoint as the OpenAI default is not an override,
+// so an Ark key is never sent to api.openai.com. See apibase.IsOpenAIDefault.
+func resolveArkAPIBase(openAIAPIBase string) string {
+	return apibase.ResolveArk(openAIAPIBase)
+}
+
+// isOpenAIDefaultAPIBase reports whether requests built from base reach the
+// same endpoint as DefaultOpenAIAPIBase.
+func isOpenAIDefaultAPIBase(base string) bool {
+	return apibase.IsOpenAIDefault(base)
 }

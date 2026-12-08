@@ -88,6 +88,8 @@ var providerEnv = map[string]struct {
 	"groq":        {[]string{"GROQ_API_KEY"}, ""},
 	"meta":        {[]string{"META_API_KEY"}, "META_API_BASE"},
 	"sakana":      {[]string{"SAKANA_API_KEY"}, "SAKANA_API_BASE"},
+	"ark":         {[]string{"ARK_API_KEY"}, "ARK_API_BASE"},
+	"doubao":      {[]string{"ARK_API_KEY"}, "ARK_API_BASE"}, // alias of ark
 	"gemini":      {[]string{"GEMINI_API_KEY"}, "GEMINI_API_BASE"},
 	"anthropic":   {[]string{"CLAUDE_API_KEY", "ANTHROPIC_API_KEY"}, "ANTHROPIC_API_BASE"},
 }
