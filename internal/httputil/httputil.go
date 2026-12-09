@@ -45,3 +45,45 @@ func ReadBody(body io.ReadCloser) ([]byte, error) {
 	}
 	return data, nil
 }
+
+// DoStream sends a request whose response body is consumed incrementally.
+// http.Client.Timeout also covers reading the body, so it would end a healthy
+// stream once the total exceeds the timeout. Here the client's timeout bounds
+// only the wait for response headers; after that the request context alone
+// decides how long the stream may run.
+func DoStream(client *http.Client, req *http.Request) (*http.Response, error) {
+	if client == nil {
+		client = DefaultClient
+	}
+	if client.Timeout <= 0 {
+		return client.Do(req)
+	}
+	headerTimeout := client.Timeout
+	streamClient := *client
+	streamClient.Timeout = 0
+
+	ctx, cancel := context.WithCancel(req.Context())
+	timer := time.AfterFunc(headerTimeout, cancel)
+	resp, err := streamClient.Do(req.WithContext(ctx))
+	timedOut := !timer.Stop()
+	if err != nil {
+		cancel()
+		if timedOut && req.Context().Err() == nil {
+			return nil, fmt.Errorf("no response headers within %s: %w", headerTimeout, err)
+		}
+		return nil, err
+	}
+	resp.Body = &cancelOnCloseBody{ReadCloser: resp.Body, cancel: cancel}
+	return resp, nil
+}
+
+type cancelOnCloseBody struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (b *cancelOnCloseBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.cancel()
+	return err
+}

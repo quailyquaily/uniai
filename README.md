@@ -822,9 +822,11 @@ resp, err := client.Chat(ctx,
 Use the [stream reasoning test](cmd/stream/README.md) to verify live
 `ReasoningDelta` events with API keys supplied through environment variables.
 
+With tool emulation, internal requests do not stream. When the result is a set of tool calls, the callback still receives one `ToolCallDelta` per call followed by the final `Done` event, so every successful `Chat()` with `WithOnStream` ends with `Done`.
+
 Text streaming is implemented for OpenAI (`openai`, `openai_resp`, `openai_codex`), OpenAI-compatible (`deepseek`, `xai`, `groq`, `meta`, `ark`), Sakana (`sakana`), Azure, Anthropic, Gemini, and Bedrock. Cloudflare ignores streaming and falls back to blocking. This list does not mean that every provider or model exposes readable reasoning.
 
-For OpenAI Chat Completions, Responses, Anthropic, and Gemini, stream errors and premature EOF return an error without a final `Done` event. Completion is checked against the protocol: Chat Completions accepts `[DONE]` or finish reasons for all received choices, Responses requires a terminal response, Anthropic requires `message_stop`, and Gemini requires a finish reason or prompt-block feedback. Chat Completions and Gemini preserve trailing usage chunks before the stream ends.
+For OpenAI Chat Completions, Responses, Anthropic, Gemini, and Bedrock, stream errors and premature EOF return an error without a final `Done` event. Completion is checked against the protocol: Chat Completions accepts `[DONE]` or finish reasons for all received choices, Responses requires a terminal response, Anthropic and Bedrock require `message_stop`, and Gemini requires a finish reason or prompt-block feedback. Chat Completions streams also fail when a chunk names a choice or tool-call index above 1023. Chat Completions and Gemini preserve trailing usage chunks before the stream ends.
 
 `Result.FinishReason` and the final event's `FinishReason` distinguish `stop`, `length`, `tool_calls`, and `content_filter` when the provider reports them. `Done` alone does not mean that the answer is complete: token limits and filtering can also end a response. Responses API `failed` and `incomplete` states continue to return errors. A compatible Chat Completions endpoint that sends `[DONE]` without a finish reason leaves `FinishReason` empty.
 

@@ -213,7 +213,7 @@ func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, e
 	}
 	var resp *http.Response
 	if p.cfg.CredentialSource != nil {
-		resp, err = p.doSubscription(ctx, data, debugFn)
+		resp, err = p.doSubscription(ctx, data, body.Stream, debugFn)
 	} else {
 		diag.LogText(p.cfg.Debug, debugFn, "anthropic.chat.request", string(data))
 		var httpReq *http.Request
@@ -225,7 +225,11 @@ func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, e
 		httpReq.Header.Set("x-api-key", p.cfg.APIKey)
 		httpReq.Header.Set("anthropic-version", "2023-06-01")
 		httputil.ApplyHeaders(httpReq.Header, p.cfg.Headers)
-		resp, err = httputil.ClientForContext(ctx).Do(httpReq)
+		if body.Stream {
+			resp, err = httputil.DoStream(httputil.ClientForContext(ctx), httpReq)
+		} else {
+			resp, err = httputil.ClientForContext(ctx).Do(httpReq)
+		}
 	}
 	if err != nil {
 		diag.LogError(p.cfg.Debug, debugFn, "anthropic.chat.response", err)
@@ -657,7 +661,7 @@ func toResult(out *anthropicResponse, reasoningDetails bool) (*chat.Result, erro
 	for _, part := range out.Content {
 		switch part.Type {
 		case "text":
-			if strings.TrimSpace(part.Text) != "" {
+			if part.Text != "" {
 				textParts = append(textParts, part.Text)
 			}
 		case "tool_use":
@@ -676,7 +680,9 @@ func toResult(out *anthropicResponse, reasoningDetails bool) (*chat.Result, erro
 			}
 		}
 	}
-	text := strings.Join(textParts, "\n")
+	// Text blocks continue one another (citations split a sentence into several
+	// blocks), and the streaming path concatenates their deltas the same way.
+	text := strings.Join(textParts, "")
 
 	usage := usageFromAnthropicUsage(out.Usage)
 	result := &chat.Result{
@@ -778,6 +784,29 @@ type sseMessageDelta struct {
 	Usage anthropicUsage `json:"usage"`
 }
 
+// replayBlockDeltas buffers the streamed deltas of one content block.
+type replayBlockDeltas struct {
+	fields []*replayFieldDelta
+	input  strings.Builder
+}
+
+type replayFieldDelta struct {
+	key   string
+	value strings.Builder
+}
+
+func (d *replayBlockDeltas) append(key, delta string) {
+	for _, field := range d.fields {
+		if field.key == key {
+			field.value.WriteString(delta)
+			return
+		}
+	}
+	field := &replayFieldDelta{key: key}
+	field.value.WriteString(delta)
+	d.fields = append(d.fields, field)
+}
+
 func (p *Provider) chatStream(body io.Reader, reasoningDetails bool, onStream chat.OnStreamFunc) (*chat.Result, error) {
 	decoder := ssestream.NewDecoder(&http.Response{Body: io.NopCloser(body)})
 
@@ -789,6 +818,7 @@ func (p *Provider) chatStream(body io.Reader, reasoningDetails bool, onStream ch
 		toolCalls     []chat.ToolCall
 		stopReason    string
 		replayBlocks  []map[string]json.RawMessage
+		replayPending []*replayBlockDeltas
 		replayIndexes = make(map[int]int)
 
 		// per-tool-call accumulator
@@ -798,24 +828,49 @@ func (p *Provider) chatStream(body io.Reader, reasoningDetails bool, onStream ch
 		currentToolArgs  strings.Builder
 		reasoningState   anthropicstream.ReasoningState
 	)
+	// Deltas are buffered per block and written into the replay block once, when
+	// the block stops. Re-encoding the accumulated value on every delta made the
+	// stream cost quadratic in the response size.
 	appendReplayString := func(index int, key, delta string) {
 		position, ok := replayIndexes[index]
 		if !ok {
 			return
 		}
-		var value string
-		_ = json.Unmarshal(replayBlocks[position][key], &value)
-		replayBlocks[position][key], _ = json.Marshal(value + delta)
+		replayPending[position].append(key, delta)
+	}
+	flushReplayBlock := func(position int) {
+		pending := replayPending[position]
+		for _, field := range pending.fields {
+			var value string
+			_ = json.Unmarshal(replayBlocks[position][field.key], &value)
+			replayBlocks[position][field.key], _ = json.Marshal(value + field.value.String())
+		}
+		// A tool without arguments streams an empty partial_json; keep the
+		// input object from content_block_start instead of an empty raw value.
+		if input := strings.TrimSpace(pending.input.String()); input != "" {
+			replayBlocks[position]["input"] = json.RawMessage(input)
+		}
+		replayPending[position] = &replayBlockDeltas{}
+	}
+	flushReplayBlocks := func() {
+		for position := range replayPending {
+			flushReplayBlock(position)
+		}
 	}
 
 	flushToolCall := func() {
 		if currentToolIndex >= 0 && currentToolName != "" {
+			args := currentToolArgs.String()
+			if strings.TrimSpace(args) == "" {
+				// Match the blocking path, which reports an empty input as {}.
+				args = "{}"
+			}
 			toolCalls = append(toolCalls, chat.ToolCall{
 				ID:   currentToolID,
 				Type: "function",
 				Function: chat.ToolCallFunction{
 					Name:      currentToolName,
-					Arguments: currentToolArgs.String(),
+					Arguments: args,
 				},
 			})
 		}
@@ -879,8 +934,12 @@ streamLoop:
 			if err := json.Unmarshal(data, &replay); err != nil || replay.Block == nil {
 				return nil, fmt.Errorf("invalid anthropic replay content block")
 			}
+			if position, ok := replayIndexes[replay.Index]; ok {
+				flushReplayBlock(position)
+			}
 			replayIndexes[replay.Index] = len(replayBlocks)
 			replayBlocks = append(replayBlocks, replay.Block)
+			replayPending = append(replayPending, &replayBlockDeltas{})
 			var ev sseContentBlockStart
 			if err := json.Unmarshal([]byte(data), &ev); err == nil {
 				if ev.ContentBlock.Type == "tool_use" {
@@ -917,10 +976,15 @@ streamLoop:
 						return nil, err
 					}
 				case "input_json_delta":
-					currentToolArgs.WriteString(ev.Delta.PartialJSON)
 					if position, ok := replayIndexes[ev.Index]; ok {
-						replayBlocks[position]["input"] = json.RawMessage(currentToolArgs.String())
+						replayPending[position].input.WriteString(ev.Delta.PartialJSON)
 					}
+					if currentToolIndex < 0 {
+						// Input for a block that is not a client tool call, such as
+						// a server tool: keep it for replay only.
+						break
+					}
+					currentToolArgs.WriteString(ev.Delta.PartialJSON)
 					if err := onStream(chat.StreamEvent{
 						ToolCallDelta: &chat.ToolCallDelta{
 							Index:     currentToolIndex,
@@ -940,6 +1004,14 @@ streamLoop:
 			}
 
 		case "content_block_stop":
+			var ev struct {
+				Index int `json:"index"`
+			}
+			if err := json.Unmarshal(data, &ev); err == nil {
+				if position, ok := replayIndexes[ev.Index]; ok {
+					flushReplayBlock(position)
+				}
+			}
 			flushToolCall()
 
 		case "message_delta":
@@ -966,6 +1038,7 @@ streamLoop:
 	}
 
 	flushToolCall()
+	flushReplayBlocks()
 
 	finishReason, err := anthropicFinishReason(stopReason)
 	if err != nil {

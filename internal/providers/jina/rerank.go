@@ -11,8 +11,8 @@ import (
 )
 
 type RerankInput struct {
-	Text  string
-	Image string
+	Text  string `json:"text,omitempty"`
+	Image string `json:"image,omitempty"`
 }
 
 type jinaRerankInputText struct {

@@ -180,16 +180,15 @@ func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, e
 
 	base := normalizeGeminiBase(p.cfg.BaseURL)
 	operation := "generateContent"
-	query := url.Values{"key": []string{p.cfg.APIKey}}
+	// The key travels in a header: a key in the URL is copied into every
+	// transport error (*url.Error) and from there into logs.
 	if req.Options.OnStream != nil {
-		operation = "streamGenerateContent"
-		query.Set("alt", "sse")
+		operation = "streamGenerateContent?alt=sse"
 	}
-	endpoint := fmt.Sprintf("%s/v1beta/models/%s:%s?%s",
+	endpoint := fmt.Sprintf("%s/v1beta/models/%s:%s",
 		base,
 		url.PathEscape(normalizeGeminiModel(model)),
 		operation,
-		query.Encode(),
 	)
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(reqBody))
@@ -197,9 +196,15 @@ func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, e
 		return nil, err
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("x-goog-api-key", p.cfg.APIKey)
 	httputil.ApplyHeaders(httpReq.Header, p.cfg.Headers)
 
-	resp, err := httputil.ClientForContext(ctx).Do(httpReq)
+	var resp *http.Response
+	if req.Options.OnStream != nil {
+		resp, err = httputil.DoStream(httputil.ClientForContext(ctx), httpReq)
+	} else {
+		resp, err = httputil.ClientForContext(ctx).Do(httpReq)
+	}
 	if err != nil {
 		diag.LogError(p.cfg.Debug, debugFn, "gemini.chat.response", err)
 		return nil, err
@@ -666,6 +671,18 @@ func toGeminiSchema(in any) any {
 			if shouldDropGeminiSchemaKey(k) {
 				continue
 			}
+			if isGeminiSchemaMapKey(k) {
+				// The value maps names to schemas. Its keys are user-chosen
+				// names, not schema keywords, so only the values are converted.
+				if named, ok := v.(map[string]any); ok {
+					converted := make(map[string]any, len(named))
+					for name, schema := range named {
+						converted[name] = toGeminiSchema(schema)
+					}
+					out[k] = converted
+					continue
+				}
+			}
 			out[k] = toGeminiSchema(v)
 		}
 		typeNames, nullable := normalizeTypeValue(node["type"])
@@ -696,6 +713,15 @@ func toGeminiSchema(in any) any {
 		return out
 	default:
 		return in
+	}
+}
+
+func isGeminiSchemaMapKey(key string) bool {
+	switch key {
+	case "properties", "patternProperties", "$defs", "definitions":
+		return true
+	default:
+		return false
 	}
 }
 
@@ -1041,15 +1067,15 @@ func toChatResult(in *geminiResponse, fallbackModel string, reasoningDetails boo
 	outParts := make([]chat.Part, 0, len(parts))
 	calls := make([]chat.ToolCall, 0)
 	for i, part := range parts {
-		if strings.TrimSpace(part.Text) != "" {
-			if part.Thought {
-				if reasoningDetails {
-					result.Reasoning = appendGeminiReasoningDetail(result.Reasoning, part.Text)
-				}
-			} else {
-				text = append(text, part.Text)
-				outParts = append(outParts, chat.TextPart(part.Text))
+		if part.Thought {
+			if reasoningDetails && strings.TrimSpace(part.Text) != "" {
+				result.Reasoning = appendGeminiReasoningDetail(result.Reasoning, part.Text)
 			}
+		} else if part.Text != "" {
+			// Keep whitespace-only parts: the stream already delivered them as
+			// deltas, and Text must equal the concatenated deltas.
+			text = append(text, part.Text)
+			outParts = append(outParts, chat.TextPart(part.Text))
 		}
 		if part.FunctionCall != nil {
 			args, err := json.Marshal(part.FunctionCall.Args)

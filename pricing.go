@@ -901,10 +901,22 @@ func validateChatPricingRates(prefix string, rates chatPricingRates) error {
 			return fmt.Errorf("%scache_creation_input_usd_per_million must be >= 0", prefix)
 		}
 	}
+	detailKeys := make(map[string]string, len(rates.CacheCreationInputDetailUSDPerMillion))
 	for key, value := range rates.CacheCreationInputDetailUSDPerMillion {
 		if strings.TrimSpace(key) == "" {
 			return fmt.Errorf("%scache_creation_input_detail_usd_per_million key is required", prefix)
 		}
+		// Keys are matched case-insensitively, so two spellings of one counter
+		// would leave the rate to map iteration order.
+		normalized := normalizeDetailKey(key)
+		if other, ok := detailKeys[normalized]; ok {
+			first, second := other, key
+			if second < first {
+				first, second = second, first
+			}
+			return fmt.Errorf("%scache_creation_input_detail_usd_per_million has duplicate keys %q and %q", prefix, first, second)
+		}
+		detailKeys[normalized] = key
 		if err := validateFinitePrice(fmt.Sprintf("%scache_creation_input_detail_usd_per_million[%q]", prefix, key), value); err != nil {
 			return err
 		}

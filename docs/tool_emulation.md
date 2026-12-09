@@ -13,10 +13,14 @@ This document describes the current tool-emulation behavior in `uniai` as implem
 | Mode | Upstream tool calling | Emulation | Requests if tools needed* | Requests if no tools needed* |
 | --- | --- | --- | --- | --- |
 | ToolsEmulationOff | Yes | No | 2 | 1 |
-| ToolsEmulationFallback | Yes (first) | Yes (only if no tool_calls) | 2–3 | 1–2 |
+| ToolsEmulationFallback | Yes (first) | Yes (only if no tool_calls) | 2–3 | 3 |
 | ToolsEmulationForce | No | Yes | 2 | 2 |
 
-*\* “Requests” counts only LLM calls. It does not include the actual external tool execution.\n\n*
+*\* “Requests” counts only LLM calls. It does not include the actual external tool execution.*
+
+In fallback mode a request that needs no tool costs three calls: the upstream attempt, the decision request, and the final request without tools. The first answer is not reused, because a provider that mishandles `tools` may have answered with pseudo tool-call text.
+
+With `tool_choice: none` the decision has a fixed answer, so emulation is skipped: fallback mode sends the single upstream request, and force mode sends one request with `tools` and `tool_choice` removed.
 
 Recommended usage:
 
@@ -42,7 +46,7 @@ That means tool emulation aggregates token usage across the internal LLM request
 
 If a final text response is streamed, the last `StreamEvent.Usage` uses the same aggregated semantics.
 
-Only the final text response streams. Internal tool-emulation requests do not emit user-visible stream events.
+Only the final text response streams. Internal tool-emulation requests do not emit user-visible stream events. When `Chat()` returns tool calls instead (emulated, or native in fallback mode), the callback receives one `ToolCallDelta` per call, with the complete arguments, and then the final `Done` event with `FinishReason` `tool_calls` and the aggregated usage.
 
 ## Sequence Diagram
 
@@ -104,9 +108,8 @@ sequenceDiagram
      - includes any `tool_choice` constraint (none/required/function).
    - The request is cloned, then:
      - all existing **system** messages are removed;
-     - all prior `role=tool` messages are removed;
-     - all assistant messages except the **latest** are removed;
-     - if the latest assistant message has `tool_calls`, they are cleared;
+     - assistant messages, their `tool_calls`, and `role=tool` results are kept, so the model can see which tools already ran;
+     - `search(` and `open_url(` in message text are masked;
      - `tools` and `tool_choice` are cleared;
      - the decision prompt is inserted as the only system message.
 
@@ -147,9 +150,8 @@ sequenceDiagram
      - includes any `tool_choice` constraint (none/required/function).
    - The request is cloned, then:
      - all existing **system** messages are removed;
-     - all prior `role=tool` messages are removed;
-     - all assistant messages except the **latest** are removed;
-     - if the latest assistant message has `tool_calls`, they are cleared;
+     - assistant messages, their `tool_calls`, and `role=tool` results are kept, so the model can see which tools already ran;
+     - `search(` and `open_url(` in message text are masked;
      - `tools` and `tool_choice` are cleared;
      - the decision prompt is inserted as the only system message.
 

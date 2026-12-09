@@ -106,11 +106,12 @@ func (c *Client) chatWithToolEmulation(ctx context.Context, providerName string,
 	}
 	diag.LogJSON(c.cfg.Debug, debugFn, "tool_emulation.emulated_calls", calls)
 	resp := &chat.Result{
-		Model:     decisionResp.Model,
-		ToolCalls: calls,
-		Usage:     withAggregatedChatCost(usagePrefix, prefixCost, prefixCostComplete),
-		Raw:       decisionResp.Raw,
-		Warnings:  []string{"tool calls emulated"},
+		FinishReason: "tool_calls",
+		Model:        decisionResp.Model,
+		ToolCalls:    calls,
+		Usage:        withAggregatedChatCost(usagePrefix, prefixCost, prefixCostComplete),
+		Raw:          decisionResp.Raw,
+		Warnings:     []string{"tool calls emulated"},
 	}
 	if dropped > 0 {
 		resp.Warnings = append(resp.Warnings, "unknown tool calls dropped")
@@ -529,6 +530,8 @@ func cloneChatRequest(req *chat.Request) *chat.Request {
 	out.Options.Azure = cloneJSONMap(req.Options.Azure)
 	out.Options.Anthropic = cloneJSONMap(req.Options.Anthropic)
 	out.Options.Bedrock = cloneJSONMap(req.Options.Bedrock)
+	out.Options.Cloudflare = cloneJSONMap(req.Options.Cloudflare)
+	out.Options.Stop = append([]string(nil), req.Options.Stop...)
 	out.Options.ToolsEmulationMode = req.Options.ToolsEmulationMode
 	out.Options.OnStream = req.Options.OnStream
 	out.Options.DebugFn = req.Options.DebugFn

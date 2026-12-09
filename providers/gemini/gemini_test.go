@@ -410,8 +410,8 @@ func TestChatStreamsThoughtTextAndToolCalls(t *testing.T) {
 		if r.URL.Path != "/v1beta/models/gemini-2.5-pro:streamGenerateContent" {
 			t.Fatalf("unexpected path: %s", r.URL.Path)
 		}
-		if r.URL.Query().Get("alt") != "sse" || r.URL.Query().Get("key") != "test-key" {
-			t.Fatalf("unexpected query: %s", r.URL.RawQuery)
+		if r.URL.RawQuery != "alt=sse" || r.Header.Get("x-goog-api-key") != "test-key" {
+			t.Fatalf("unexpected query %q or key header %q", r.URL.RawQuery, r.Header.Get("x-goog-api-key"))
 		}
 		body, err := io.ReadAll(r.Body)
 		if err != nil {

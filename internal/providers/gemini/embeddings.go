@@ -150,12 +150,15 @@ func normalizeGeminiBase(base string) string {
 	if base == "" {
 		return geminiAPIBase
 	}
-	trimmed := strings.TrimRight(base, "/")
-	if idx := strings.Index(trimmed, "/openai"); idx >= 0 {
-		trimmed = trimmed[:idx]
-		trimmed = strings.TrimRight(trimmed, "/")
+	trimmed := strings.TrimRight(strings.TrimSpace(base), "/")
+	// Strip only a trailing API path. Searching for "/openai" anywhere also
+	// matches a host such as https://openai-gateway.example.com.
+	for _, suffix := range []string{"/v1beta/openai", "/v1/openai", "/openai", "/v1beta", "/v1"} {
+		if strings.HasSuffix(trimmed, suffix) {
+			trimmed = strings.TrimRight(strings.TrimSuffix(trimmed, suffix), "/")
+			break
+		}
 	}
-	trimmed = strings.TrimSuffix(trimmed, "/v1beta")
 	if trimmed == "" {
 		return geminiAPIBase
 	}

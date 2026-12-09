@@ -25,8 +25,11 @@ type codexCredentialSource struct {
 	oauth     codexauth.OAuthConfig
 	token     codexauth.Token
 	loaded    bool
-	now       func() time.Time
-	refresh   func(context.Context, codexauth.OAuthConfig, string) (codexauth.Token, error)
+	// dirty marks a refreshed token that is in memory but not yet on disk.
+	dirty       bool
+	lastFailure refreshFailure
+	now         func() time.Time
+	refresh     func(context.Context, codexauth.OAuthConfig, string) (codexauth.Token, error)
 }
 
 func newCodexCredentialSource(tokenPath string, oauth codexauth.OAuthConfig) *codexCredentialSource {
@@ -41,7 +44,7 @@ func newCodexCredentialSource(tokenPath string, oauth codexauth.OAuthConfig) *co
 func (s *codexCredentialSource) Credential(ctx context.Context) (subscription.Credential, error) {
 	now := s.currentTime()
 	s.mu.RLock()
-	if s.loaded && s.token.IsAccessTokenUsable(now) {
+	if s.loaded && !s.dirty && s.token.IsAccessTokenUsable(now) {
 		token := s.token
 		s.mu.RUnlock()
 		return codexCredential(token), nil
@@ -51,6 +54,9 @@ func (s *codexCredentialSource) Credential(ctx context.Context) (subscription.Cr
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.loadLocked(); err != nil {
+		return subscription.Credential{}, err
+	}
+	if err := s.persistLocked(); err != nil {
 		return subscription.Credential{}, err
 	}
 	if s.token.IsAccessTokenUsable(s.currentTime()) {
@@ -63,7 +69,7 @@ func (s *codexCredentialSource) RefreshRejected(ctx context.Context, rejectedAcc
 	rejectedAccessToken = strings.TrimSpace(rejectedAccessToken)
 	now := s.currentTime()
 	s.mu.RLock()
-	if s.loaded && s.token.AccessToken != rejectedAccessToken && s.token.IsAccessTokenUsable(now) {
+	if s.loaded && !s.dirty && s.token.AccessToken != rejectedAccessToken && s.token.IsAccessTokenUsable(now) {
 		token := s.token
 		s.mu.RUnlock()
 		return codexCredential(token), nil
@@ -73,6 +79,9 @@ func (s *codexCredentialSource) RefreshRejected(ctx context.Context, rejectedAcc
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.loadLocked(); err != nil {
+		return subscription.Credential{}, err
+	}
+	if err := s.persistLocked(); err != nil {
 		return subscription.Credential{}, err
 	}
 	if s.token.AccessToken != rejectedAccessToken && s.token.IsAccessTokenUsable(s.currentTime()) {
@@ -99,8 +108,16 @@ func (s *codexCredentialSource) refreshLocked(ctx context.Context) (subscription
 	if strings.TrimSpace(old.RefreshToken) == "" {
 		return subscription.Credential{}, codexauth.ErrNotLoggedIn
 	}
-	refreshed, err := s.refresh(ctx, s.oauth, old.RefreshToken)
+	if err := s.lastFailure.recent(old.RefreshToken, s.currentTime()); err != nil {
+		return subscription.Credential{}, err
+	}
+	refreshCtx, cancel := context.WithTimeout(ctx, refreshTimeout)
+	refreshed, err := s.refresh(refreshCtx, s.oauth, old.RefreshToken)
+	cancel()
 	if err != nil {
+		if ctx.Err() == nil {
+			s.lastFailure = refreshFailure{refreshToken: old.RefreshToken, err: err, at: s.currentTime()}
+		}
 		if errors.Is(err, codexauth.ErrNotLoggedIn) {
 			_ = deleteTokenFile(s.tokenPath)
 			s.token = codexauth.Token{}
@@ -126,12 +143,28 @@ func (s *codexCredentialSource) refreshLocked(ctx context.Context) (subscription
 	if refreshed.UpdatedAt.IsZero() {
 		refreshed.UpdatedAt = s.currentTime()
 	}
-	if err := writeTokenFile(s.tokenPath, refreshed); err != nil {
-		return subscription.Credential{}, err
-	}
+	// The old refresh token is spent once the server rotates it. Keep the new
+	// token in memory even if the write fails; the next call retries the write
+	// instead of presenting the spent token and losing the login.
 	s.token = refreshed
 	s.loaded = true
+	s.dirty = true
+	s.lastFailure = refreshFailure{}
+	if err := s.persistLocked(); err != nil {
+		return subscription.Credential{}, err
+	}
 	return codexCredential(refreshed), nil
+}
+
+func (s *codexCredentialSource) persistLocked() error {
+	if !s.dirty {
+		return nil
+	}
+	if err := writeTokenFile(s.tokenPath, s.token); err != nil {
+		return err
+	}
+	s.dirty = false
+	return nil
 }
 
 func (s *codexCredentialSource) currentTime() time.Time {
@@ -154,8 +187,11 @@ type xaiCredentialSource struct {
 	oauth     xaiauth.OAuthConfig
 	token     xaiauth.Token
 	loaded    bool
-	now       func() time.Time
-	refresh   func(context.Context, xaiauth.OAuthConfig, string) (xaiauth.Token, error)
+	// dirty marks a refreshed token that is in memory but not yet on disk.
+	dirty       bool
+	lastFailure refreshFailure
+	now         func() time.Time
+	refresh     func(context.Context, xaiauth.OAuthConfig, string) (xaiauth.Token, error)
 }
 
 func newXAICredentialSource(tokenPath string, oauth xaiauth.OAuthConfig) *xaiCredentialSource {
@@ -170,7 +206,7 @@ func newXAICredentialSource(tokenPath string, oauth xaiauth.OAuthConfig) *xaiCre
 func (s *xaiCredentialSource) Credential(ctx context.Context) (subscription.Credential, error) {
 	now := s.currentTime()
 	s.mu.RLock()
-	if s.loaded && s.token.IsAccessTokenUsable(now) {
+	if s.loaded && !s.dirty && s.token.IsAccessTokenUsable(now) {
 		token := s.token
 		s.mu.RUnlock()
 		return subscription.Credential{AccessToken: strings.TrimSpace(token.AccessToken)}, nil
@@ -180,6 +216,9 @@ func (s *xaiCredentialSource) Credential(ctx context.Context) (subscription.Cred
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.loadLocked(); err != nil {
+		return subscription.Credential{}, err
+	}
+	if err := s.persistLocked(); err != nil {
 		return subscription.Credential{}, err
 	}
 	if s.token.IsAccessTokenUsable(s.currentTime()) {
@@ -192,7 +231,7 @@ func (s *xaiCredentialSource) RefreshRejected(ctx context.Context, rejectedAcces
 	rejectedAccessToken = strings.TrimSpace(rejectedAccessToken)
 	now := s.currentTime()
 	s.mu.RLock()
-	if s.loaded && s.token.AccessToken != rejectedAccessToken && s.token.IsAccessTokenUsable(now) {
+	if s.loaded && !s.dirty && s.token.AccessToken != rejectedAccessToken && s.token.IsAccessTokenUsable(now) {
 		token := s.token
 		s.mu.RUnlock()
 		return subscription.Credential{AccessToken: strings.TrimSpace(token.AccessToken)}, nil
@@ -202,6 +241,9 @@ func (s *xaiCredentialSource) RefreshRejected(ctx context.Context, rejectedAcces
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.loadLocked(); err != nil {
+		return subscription.Credential{}, err
+	}
+	if err := s.persistLocked(); err != nil {
 		return subscription.Credential{}, err
 	}
 	if s.token.AccessToken != rejectedAccessToken && s.token.IsAccessTokenUsable(s.currentTime()) {
@@ -228,8 +270,16 @@ func (s *xaiCredentialSource) refreshLocked(ctx context.Context) (subscription.C
 	if strings.TrimSpace(old.RefreshToken) == "" {
 		return subscription.Credential{}, xaiauth.ErrNotLoggedIn
 	}
-	refreshed, err := s.refresh(ctx, s.oauth, old.RefreshToken)
+	if err := s.lastFailure.recent(old.RefreshToken, s.currentTime()); err != nil {
+		return subscription.Credential{}, err
+	}
+	refreshCtx, cancel := context.WithTimeout(ctx, refreshTimeout)
+	refreshed, err := s.refresh(refreshCtx, s.oauth, old.RefreshToken)
+	cancel()
 	if err != nil {
+		if ctx.Err() == nil {
+			s.lastFailure = refreshFailure{refreshToken: old.RefreshToken, err: err, at: s.currentTime()}
+		}
 		if errors.Is(err, xaiauth.ErrNotLoggedIn) {
 			_ = deleteTokenFile(s.tokenPath)
 			s.token = xaiauth.Token{}
@@ -252,12 +302,28 @@ func (s *xaiCredentialSource) refreshLocked(ctx context.Context) (subscription.C
 	if refreshed.UpdatedAt.IsZero() {
 		refreshed.UpdatedAt = s.currentTime()
 	}
-	if err := writeTokenFile(s.tokenPath, refreshed); err != nil {
-		return subscription.Credential{}, err
-	}
+	// The old refresh token is spent once the server rotates it. Keep the new
+	// token in memory even if the write fails; the next call retries the write
+	// instead of presenting the spent token and losing the login.
 	s.token = refreshed
 	s.loaded = true
+	s.dirty = true
+	s.lastFailure = refreshFailure{}
+	if err := s.persistLocked(); err != nil {
+		return subscription.Credential{}, err
+	}
 	return subscription.Credential{AccessToken: strings.TrimSpace(refreshed.AccessToken)}, nil
+}
+
+func (s *xaiCredentialSource) persistLocked() error {
+	if !s.dirty {
+		return nil
+	}
+	if err := writeTokenFile(s.tokenPath, s.token); err != nil {
+		return err
+	}
+	s.dirty = false
+	return nil
 }
 
 func (s *xaiCredentialSource) currentTime() time.Time {
@@ -265,6 +331,33 @@ func (s *xaiCredentialSource) currentTime() time.Time {
 		return time.Now().UTC()
 	}
 	return s.now().UTC()
+}
+
+const (
+	// refreshTimeout bounds one token refresh. Callers wait on the source lock
+	// while it runs, so a stalled auth endpoint must not hold it indefinitely.
+	refreshTimeout = 30 * time.Second
+	// refreshFailureBackoff is how long a failed refresh answers queued callers
+	// before the same refresh token is sent again.
+	refreshFailureBackoff = 5 * time.Second
+)
+
+// refreshFailure remembers the last failed refresh so that callers queued
+// behind it share its result instead of repeating the request one by one.
+type refreshFailure struct {
+	refreshToken string
+	err          error
+	at           time.Time
+}
+
+func (f refreshFailure) recent(refreshToken string, now time.Time) error {
+	if f.err == nil || f.refreshToken != refreshToken {
+		return nil
+	}
+	if elapsed := now.Sub(f.at); elapsed < 0 || elapsed >= refreshFailureBackoff {
+		return nil
+	}
+	return f.err
 }
 
 func runRefreshLoop(

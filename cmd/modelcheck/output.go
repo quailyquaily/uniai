@@ -242,5 +242,9 @@ func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
+	// Cut on a rune boundary so multi-byte text stays valid UTF-8.
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
 	return s[:n] + "..."
 }

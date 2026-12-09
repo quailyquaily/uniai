@@ -50,11 +50,20 @@ func (c *Client) Create(ctx context.Context, opts ...Option) (*Result, error) {
 	case "jina":
 		respData, err = jina.CreateEmbeddings(ctx, c.cfg.JinaAPIKey, c.cfg.JinaAPIBase, req.Model, toJinaInputs(req.Input), req.Options.Jina)
 	case "openai":
-		respData, err = openai.CreateEmbeddings(ctx, c.cfg.OpenAIAPIKey, c.cfg.OpenAIAPIBase, req.Model, toTextInputs(req.Input), req.Options.OpenAI)
+		var texts []string
+		if texts, err = toTextInputs(provider, req.Input); err == nil {
+			respData, err = openai.CreateEmbeddings(ctx, c.cfg.OpenAIAPIKey, c.cfg.OpenAIAPIBase, req.Model, texts, req.Options.OpenAI)
+		}
 	case "gemini":
-		respData, err = gemini.CreateEmbeddings(ctx, c.cfg.GeminiAPIKey, c.cfg.GeminiAPIBase, req.Model, toTextInputs(req.Input), req.Options.Gemini)
+		var texts []string
+		if texts, err = toTextInputs(provider, req.Input); err == nil {
+			respData, err = gemini.CreateEmbeddings(ctx, c.cfg.GeminiAPIKey, c.cfg.GeminiAPIBase, req.Model, texts, req.Options.Gemini)
+		}
 	case "cloudflare":
-		respData, err = cloudflare.CreateEmbeddings(ctx, c.cfg.CloudflareAPIToken, c.cfg.CloudflareAPIBase, c.cfg.CloudflareAccountID, req.Model, toTextInputs(req.Input), req.Options.Cloudflare)
+		var texts []string
+		if texts, err = toTextInputs(provider, req.Input); err == nil {
+			respData, err = cloudflare.CreateEmbeddings(ctx, c.cfg.CloudflareAPIToken, c.cfg.CloudflareAPIBase, c.cfg.CloudflareAccountID, req.Model, texts, req.Options.Cloudflare)
+		}
 	default:
 		return nil, fmt.Errorf("unknown provider: %s", provider)
 	}
@@ -82,14 +91,20 @@ func pickProviderByModel(model string) string {
 	return "openai"
 }
 
-func toTextInputs(inputs []Input) []string {
+// toTextInputs maps inputs one to one onto text strings. Dropping an input
+// would shift every later result index away from the caller's input index.
+func toTextInputs(provider string, inputs []Input) ([]string, error) {
 	out := make([]string, 0, len(inputs))
-	for _, in := range inputs {
-		if in.Text != "" {
-			out = append(out, in.Text)
+	for i, in := range inputs {
+		if in.Image != "" {
+			return nil, fmt.Errorf("input[%d]: provider %s does not support image inputs", i, provider)
 		}
+		if in.Text == "" {
+			return nil, fmt.Errorf("input[%d]: text is empty", i)
+		}
+		out = append(out, in.Text)
 	}
-	return out
+	return out, nil
 }
 
 func toJinaInputs(inputs []Input) []jina.EmbeddingInput {

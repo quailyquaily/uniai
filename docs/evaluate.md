@@ -2,7 +2,7 @@
 
 `Client.Evaluate` 接收共享状态和具名问题，返回真假判断、选项或等级评分。原生路径支持 TypeSafe AI 的 Jev 和 OpenAI Decisions；Chat 模拟路径复用现有 Chat provider，包括使用兼容接口的自部署 Qwen。
 
-批量检查延迟和判断结果可使用 [evalbench](../cmd/evalbench/README.md)：从环境变量读取连接配置，内置 18 个场景、360 条带预期答案的案例，支持 JSON 报告。
+批量检查延迟和判断结果可使用 [evalbench](../cmd/evalbench/README.md)：从环境变量读取连接配置，内置 18 个场景、614 条带预期答案的案例，支持 JSON 报告。
 
 ## 原生 Jev
 

@@ -3,7 +3,6 @@ package jsonoutput
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"strings"
 	"unicode"
 )
@@ -15,17 +14,20 @@ func StripNonJSONLines(input string) string {
 	inString := false
 	escape := false
 	for _, line := range lines {
-		keep := true
 		if depth == 0 {
 			trimmed := strings.TrimLeftFunc(line, unicode.IsSpace)
 			if !startsWithJSONBrace(trimmed) && !hasJSONBraceWithin(trimmed, 20) {
-				keep = false
+				// A dropped line is prose. Its quotes and braces say nothing
+				// about the JSON that follows, so it must not move the scanner.
+				continue
 			}
 		}
-		if keep {
-			out = append(out, line)
-		}
+		out = append(out, line)
 		depth, inString, escape = updateJSONDepth(line, depth, inString, escape)
+		if depth == 0 {
+			// The value is closed; an unbalanced quote on the line was prose.
+			inString, escape = false, false
+		}
 	}
 	return strings.Join(out, "\n")
 }
@@ -57,13 +59,32 @@ func CollectCandidates(text string) ([]string, error) {
 func FindSnippets(text string) []string {
 	data := []byte(text)
 	var snippets []string
-	for i := 0; i < len(data); i++ {
+	// Every failed scan restarts one byte later, so nested openers that never
+	// form valid JSON would cost quadratic time. Openers already seen to stay
+	// unclosed are skipped, and the remaining work is capped.
+	budget := 32*len(data) + 64*1024
+	var dead map[int]struct{}
+	for i := 0; i < len(data) && budget > 0; i++ {
 		if data[i] != '{' && data[i] != '[' {
 			continue
 		}
-		if snippet := scanJSONSubstring(data, i); snippet != "" {
+		if _, skip := dead[i]; skip {
+			continue
+		}
+		snippet, scanned, unclosed := scanJSONSubstring(data, i)
+		budget -= scanned
+		if snippet != "" {
 			snippets = append(snippets, snippet)
 			i += len(snippet) - 1
+			continue
+		}
+		if len(unclosed) > 0 {
+			if dead == nil {
+				dead = make(map[int]struct{}, len(unclosed))
+			}
+			for _, position := range unclosed {
+				dead[position] = struct{}{}
+			}
 		}
 	}
 	return snippets
@@ -89,6 +110,10 @@ func NormalizeSingleJSONContent(text string) (string, bool) {
 	return body, true
 }
 
+// AttemptRepair fixes the usual damage in model-written JSON: trailing commas,
+// an unterminated string, and missing closers after truncation. It tracks
+// strings, so text inside string values is never rewritten, and it closes open
+// containers innermost first.
 func AttemptRepair(input string) string {
 	trimmed := strings.TrimSpace(input)
 	if trimmed == "" {
@@ -97,41 +122,65 @@ func AttemptRepair(input string) string {
 	if !strings.ContainsAny(trimmed, "{[") {
 		return ""
 	}
-	repaired := trailingCommaRe.ReplaceAllString(trimmed, "$1")
 
+	out := make([]byte, 0, len(trimmed)+8)
+	var stack []byte
 	inString := false
 	escaped := false
-	for i := 0; i < len(repaired); i++ {
-		ch := repaired[i]
-		if escaped {
-			escaped = false
+	dropTrailingComma := func() {
+		end := len(out)
+		for end > 0 && (out[end-1] == ' ' || out[end-1] == '\t' || out[end-1] == '\n' || out[end-1] == '\r') {
+			end--
+		}
+		if end > 0 && out[end-1] == ',' {
+			out = out[:end-1]
+		}
+	}
+	for i := 0; i < len(trimmed); i++ {
+		ch := trimmed[i]
+		if inString {
+			out = append(out, ch)
+			switch {
+			case escaped:
+				escaped = false
+			case ch == '\\':
+				escaped = true
+			case ch == '"':
+				inString = false
+			}
 			continue
 		}
-		if ch == '\\' {
-			escaped = true
-			continue
+		switch ch {
+		case '"':
+			inString = true
+		case '{', '[':
+			stack = append(stack, ch)
+		case '}', ']':
+			dropTrailingComma()
+			if len(stack) > 0 {
+				stack = stack[:len(stack)-1]
+			}
 		}
-		if ch == '"' {
-			inString = !inString
-		}
+		out = append(out, ch)
 	}
 	if inString {
-		repaired += `"`
+		if escaped {
+			// Drop a dangling backslash so the added quote ends the string.
+			out = out[:len(out)-1]
+		}
+		out = append(out, '"')
 	}
-
-	openBraces := strings.Count(repaired, "{")
-	closeBraces := strings.Count(repaired, "}")
-	for i := closeBraces; i < openBraces; i++ {
-		repaired += "}"
+	if len(stack) > 0 {
+		dropTrailingComma()
 	}
-
-	openBrackets := strings.Count(repaired, "[")
-	closeBrackets := strings.Count(repaired, "]")
-	for i := closeBrackets; i < openBrackets; i++ {
-		repaired += "]"
+	for i := len(stack) - 1; i >= 0; i-- {
+		if stack[i] == '{' {
+			out = append(out, '}')
+		} else {
+			out = append(out, ']')
+		}
 	}
-
-	return repaired
+	return string(out)
 }
 
 func UnquoteJSONStringPayload(input string) string {
@@ -227,8 +276,11 @@ func updateJSONDepth(line string, depth int, inString bool, escape bool) (int, b
 	return depth, inString, escape
 }
 
-func scanJSONSubstring(data []byte, start int) string {
-	var stack []byte
+// scanJSONSubstring looks for a JSON value starting at data[start]. It also
+// reports how many bytes it read and, when the input ended first, the positions
+// of the openers that were still open: none of them can start a value either.
+func scanJSONSubstring(data []byte, start int) (snippet string, scanned int, unclosed []int) {
+	var stack []int
 	inString := false
 	escape := false
 	for i := start; i < len(data); i++ {
@@ -252,26 +304,30 @@ func scanJSONSubstring(data []byte, start int) string {
 		case '"':
 			inString = true
 		case '{', '[':
-			stack = append(stack, ch)
+			stack = append(stack, i)
 		case '}', ']':
 			if len(stack) == 0 {
-				return ""
+				return "", i - start + 1, nil
 			}
-			open := stack[len(stack)-1]
+			open := data[stack[len(stack)-1]]
 			if (open == '{' && ch != '}') || (open == '[' && ch != ']') {
-				return ""
+				return "", i - start + 1, nil
 			}
 			stack = stack[:len(stack)-1]
 			if len(stack) == 0 {
-				snippet := string(data[start : i+1])
-				if json.Valid([]byte(snippet)) {
-					return snippet
+				candidate := data[start : i+1]
+				// Validation reads the span again.
+				scanned = 2 * len(candidate)
+				if json.Valid(candidate) {
+					return string(candidate), scanned, nil
 				}
-				return ""
+				return "", scanned, nil
 			}
 		}
 	}
-	return ""
+	if inString {
+		// The scan may have misread a quote; do not rule the openers out.
+		return "", len(data) - start, nil
+	}
+	return "", len(data) - start, stack
 }
-
-var trailingCommaRe = regexp.MustCompile(`,\s*([}\]])`)

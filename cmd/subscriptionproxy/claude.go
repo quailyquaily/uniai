@@ -63,8 +63,11 @@ type claudeCredentialSource struct {
 	token     claudeauth.Token
 	loaded    bool
 	dirty     bool
-	now       func() time.Time
-	refresh   func(context.Context, claudeauth.OAuthConfig, string) (claudeauth.Token, error)
+	// deadRefreshToken is a refresh token the server rejected as logged out.
+	deadRefreshToken string
+	lastFailure      refreshFailure
+	now              func() time.Time
+	refresh          func(context.Context, claudeauth.OAuthConfig, string) (claudeauth.Token, error)
 }
 
 func newClaudeCredentialSource(path string, cfg claudeauth.OAuthConfig) *claudeCredentialSource {
@@ -106,10 +109,32 @@ func (s *claudeCredentialSource) credential(ctx context.Context, rejected *strin
 		if strings.TrimSpace(old.RefreshToken) == "" {
 			return subscription.Credential{}, claudeauth.ErrNotLoggedIn
 		}
-		token, err := s.refresh(ctx, s.oauth, old.RefreshToken)
-		if err != nil {
+		if old.RefreshToken == s.deadRefreshToken {
+			// Already rejected; sending it again cannot succeed. Read the file
+			// again next time in case a new login replaced it.
+			s.token = claudeauth.Token{}
+			s.loaded = false
+			return subscription.Credential{}, claudeauth.ErrNotLoggedIn
+		}
+		if err := s.lastFailure.recent(old.RefreshToken, now); err != nil {
 			return subscription.Credential{}, err
 		}
+		refreshCtx, cancel := context.WithTimeout(ctx, refreshTimeout)
+		token, err := s.refresh(refreshCtx, s.oauth, old.RefreshToken)
+		cancel()
+		if err != nil {
+			if errors.Is(err, claudeauth.ErrNotLoggedIn) {
+				// Logged out: forget the token so a new login written to the
+				// token file is picked up without a restart.
+				s.deadRefreshToken = old.RefreshToken
+				s.token = claudeauth.Token{}
+				s.loaded = false
+			} else if ctx.Err() == nil {
+				s.lastFailure = refreshFailure{refreshToken: old.RefreshToken, err: err, at: now}
+			}
+			return subscription.Credential{}, err
+		}
+		s.lastFailure = refreshFailure{}
 		if !token.IsAccessTokenUsable(s.now().UTC()) {
 			return subscription.Credential{}, fmt.Errorf("Claude refresh returned an unusable access token")
 		}

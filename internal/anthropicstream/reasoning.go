@@ -41,8 +41,8 @@ type ReasoningState struct {
 
 type reasoningBlock struct {
 	typeName  string
-	text      string
-	signature string
+	text      strings.Builder
+	signature strings.Builder
 	data      string
 }
 
@@ -56,15 +56,17 @@ func (s *ReasoningState) Apply(event Event, enabled bool) *chat.StreamEvent {
 		switch event.ContentBlock.Type {
 		case "thinking", "redacted_thinking":
 			block := s.block(event.Index, event.ContentBlock.Type)
-			block.text = event.ContentBlock.Thinking
-			block.signature = event.ContentBlock.Signature
+			block.text.Reset()
+			block.text.WriteString(event.ContentBlock.Thinking)
+			block.signature.Reset()
+			block.signature.WriteString(event.ContentBlock.Signature)
 			block.data = event.ContentBlock.Data
 		}
 	case "content_block_delta":
 		switch event.Delta.Type {
 		case "thinking_delta":
 			block := s.block(event.Index, "thinking")
-			block.text += event.Delta.Thinking
+			block.text.WriteString(event.Delta.Thinking)
 			if event.Delta.Thinking == "" {
 				return nil
 			}
@@ -78,7 +80,7 @@ func (s *ReasoningState) Apply(event Event, enabled bool) *chat.StreamEvent {
 			}
 		case "signature_delta":
 			block := s.block(event.Index, "thinking")
-			block.signature += event.Delta.Signature
+			block.signature.WriteString(event.Delta.Signature)
 		}
 	}
 	return nil
@@ -91,16 +93,20 @@ func (s *ReasoningState) Result() *chat.ReasoningResult {
 	result := &chat.ReasoningResult{}
 	for _, index := range s.order {
 		block := s.blocks[index]
-		if block == nil || (strings.TrimSpace(block.text) == "" && strings.TrimSpace(block.signature) == "" && strings.TrimSpace(block.data) == "") {
+		if block == nil {
 			continue
 		}
-		if block.typeName == "thinking" && strings.TrimSpace(block.text) != "" {
-			result.Summary = append(result.Summary, block.text)
+		text, signature := block.text.String(), block.signature.String()
+		if strings.TrimSpace(text) == "" && strings.TrimSpace(signature) == "" && strings.TrimSpace(block.data) == "" {
+			continue
+		}
+		if block.typeName == "thinking" && strings.TrimSpace(text) != "" {
+			result.Summary = append(result.Summary, text)
 		}
 		result.Blocks = append(result.Blocks, chat.ReasoningBlock{
 			Type:      block.typeName,
-			Text:      block.text,
-			Signature: block.signature,
+			Text:      text,
+			Signature: signature,
 			Data:      block.data,
 		})
 	}

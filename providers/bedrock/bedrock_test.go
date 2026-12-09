@@ -244,6 +244,7 @@ func TestChatStreamConsumesBedrockRuntimeV2Stream(t *testing.T) {
 			"type": "message_delta",
 			"usage": {"output_tokens": 2}
 		}`)}},
+		&types.ResponseStreamMemberChunk{Value: types.PayloadPart{Bytes: []byte(`{"type":"message_stop"}`)}},
 	)
 	fake := &fakeBedrockRuntimeClient{stream: stream}
 	p := &Provider{

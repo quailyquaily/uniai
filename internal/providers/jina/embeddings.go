@@ -12,8 +12,8 @@ import (
 )
 
 type EmbeddingInput struct {
-	Text  string
-	Image string
+	Text  string `json:"text,omitempty"`
+	Image string `json:"image,omitempty"`
 }
 
 type jinaCreateEmbeddingsInput struct {
@@ -48,6 +48,13 @@ func CreateEmbeddings(ctx context.Context, token, base, model string, inputs []E
 		loadClipEmbeddingInput(clipInput, model, inputs, options)
 		data, err = json.Marshal(clipInput)
 	} else {
+		for i, input := range inputs {
+			if input.Image != "" {
+				// The text request shape has no place for an image; sending
+				// an empty string instead would embed nothing without an error.
+				return nil, fmt.Errorf("input[%d]: image inputs are only sent for jina-clip-v2, not %q", i, model)
+			}
+		}
 		textInput := &jinaCreateEmbeddingsInput{}
 		loadTextEmbeddingInput(textInput, model, inputs, options)
 		data, err = json.Marshal(textInput)

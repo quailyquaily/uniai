@@ -100,6 +100,7 @@ type bedrockMsgContent struct {
 }
 
 type bedrockResponse struct {
+	Model      string              `json:"model,omitempty"`
 	Content    []bedrockMsgContent `json:"content"`
 	Usage      bedrockUsage        `json:"usage"`
 	StopReason string              `json:"stop_reason"`
@@ -155,17 +156,7 @@ func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, e
 		return nil, err
 	}
 	usage := parseBedrockUsage(out.Usage)
-	finishReason := out.StopReason
-	switch finishReason {
-	case "end_turn", "stop_sequence":
-		finishReason = "stop"
-	case "max_tokens":
-		finishReason = "length"
-	case "refusal":
-		finishReason = "content_filter"
-	case "tool_use":
-		finishReason = "tool_calls"
-	}
+	finishReason := bedrockFinishReason(out.StopReason)
 
 	var textParts []string
 	for _, c := range out.Content {
@@ -178,9 +169,14 @@ func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, e
 	}
 	text := strings.Join(textParts, "")
 
+	model := out.Model
+	if model == "" {
+		model = p.modelArn
+	}
 	result := &chat.Result{
 		FinishReason: finishReason,
 		Text:         text,
+		Model:        model,
 		Reasoning:    bedrockReasoningResult(out.Content, req.Options.ReasoningDetails),
 		Parts: func() []chat.Part {
 			if text == "" {
@@ -195,6 +191,22 @@ func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, e
 		result.Warnings = append(result.Warnings, "tools not supported for bedrock provider yet")
 	}
 	return result, nil
+}
+
+// bedrockFinishReason maps an Anthropic stop_reason to the normalized value.
+// Unknown reasons pass through unchanged.
+func bedrockFinishReason(stopReason string) string {
+	switch stopReason {
+	case "end_turn", "stop_sequence":
+		return "stop"
+	case "max_tokens":
+		return "length"
+	case "refusal":
+		return "content_filter"
+	case "tool_use":
+		return "tool_calls"
+	}
+	return stopReason
 }
 
 // buildRequest is shared by inference and counting so model overlays and cache
@@ -255,6 +267,15 @@ func buildRequest(req *chat.Request, modelArn string, allowPartial bool) ([]byte
 	if len(systemParts) > 0 {
 		payload["system"] = strings.Join(systemParts, "\n")
 	}
+	if req.Options.Temperature != nil {
+		payload["temperature"] = *req.Options.Temperature
+	}
+	if req.Options.TopP != nil {
+		payload["top_p"] = *req.Options.TopP
+	}
+	if len(req.Options.Stop) > 0 {
+		payload["stop_sequences"] = append([]string(nil), req.Options.Stop...)
+	}
 	if err := applyBedrockReasoningOptions(payload, modelArn, req.Options); err != nil {
 		return nil, err
 	}
@@ -292,9 +313,14 @@ type bedrockStreamEvent struct {
 		Type string `json:"type"`
 	} `json:"content_block,omitempty"`
 	Delta *struct {
-		Type string `json:"type"`
-		Text string `json:"text,omitempty"`
+		Type       string `json:"type"`
+		Text       string `json:"text,omitempty"`
+		StopReason string `json:"stop_reason,omitempty"`
 	} `json:"delta,omitempty"`
+	Error *struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+	} `json:"error,omitempty"`
 	Message *struct {
 		Model string        `json:"model,omitempty"`
 		Usage *bedrockUsage `json:"usage,omitempty"`
@@ -315,10 +341,12 @@ func (p *Provider) chatStream(ctx context.Context, body []byte, reasoningDetails
 	defer stream.Close()
 
 	var (
-		textParts []string
-		model     string
-		usage     chat.Usage
-		reasoning anthropicstream.ReasoningState
+		textParts  []string
+		model      string
+		usage      chat.Usage
+		reasoning  anthropicstream.ReasoningState
+		stopReason string
+		stopped    bool
 	)
 
 	for event := range stream.Events() {
@@ -329,7 +357,13 @@ func (p *Provider) chatStream(ctx context.Context, body []byte, reasoningDetails
 
 		var ev bedrockStreamEvent
 		if err := json.Unmarshal(chunk.Value.Bytes, &ev); err != nil {
-			continue
+			return nil, fmt.Errorf("invalid bedrock stream event: %w", err)
+		}
+		if ev.Type == "error" {
+			if ev.Error != nil {
+				return nil, fmt.Errorf("bedrock stream error: %s: %s", ev.Error.Type, ev.Error.Message)
+			}
+			return nil, fmt.Errorf("bedrock stream error")
 		}
 		if protocolEvent, err := anthropicstream.Decode(chunk.Value.Bytes); err == nil {
 			if reasoningEvent := reasoning.Apply(protocolEvent, reasoningDetails); reasoningEvent != nil {
@@ -361,25 +395,40 @@ func (p *Provider) chatStream(ctx context.Context, body []byte, reasoningDetails
 			if ev.Usage != nil {
 				applyBedrockUsage(&usage, *ev.Usage)
 			}
+			if ev.Delta != nil && ev.Delta.StopReason != "" {
+				stopReason = ev.Delta.StopReason
+			}
+		case "message_stop":
+			stopped = true
 		}
 	}
 
 	if err := stream.Err(); err != nil {
 		return nil, err
 	}
+	if !stopped {
+		// Without message_stop the text is a truncated answer, not a result.
+		return nil, fmt.Errorf("bedrock stream ended before message_stop")
+	}
+	finishReason := bedrockFinishReason(stopReason)
 
 	usage.InputTokens += usage.Cache.CachedInputTokens + usage.Cache.CacheCreationInputTokens
 	usage.TotalTokens = usage.InputTokens + usage.OutputTokens
+	if model == "" {
+		model = p.modelArn
+	}
 	if err := onStream(chat.StreamEvent{
-		Done:  true,
-		Usage: &usage,
+		FinishReason: finishReason,
+		Done:         true,
+		Usage:        &usage,
 	}); err != nil {
 		return nil, err
 	}
 
 	result := &chat.Result{
-		Text:  strings.Join(textParts, ""),
-		Model: model,
+		FinishReason: finishReason,
+		Text:         strings.Join(textParts, ""),
+		Model:        model,
 		Parts: func() []chat.Part {
 			text := strings.Join(textParts, "")
 			if text == "" {

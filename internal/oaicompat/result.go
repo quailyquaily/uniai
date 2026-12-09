@@ -40,7 +40,7 @@ func chatCompletionToResult(resp *openai.ChatCompletion, streamed map[int64]*str
 		content, refusal, finish := choice.Message.Content, choice.Message.Refusal, choice.FinishReason
 		if state := streamed[index]; state != nil && !used[index] {
 			used[index] = true
-			toolCalls = mergeStreamToolCalls(choice.Message.ToolCalls, state.toolCalls.calls)
+			toolCalls = mergeStreamToolCalls(choice.Message.ToolCalls, state.toolCalls.states())
 			replay = state.replayFields()
 			content, refusal = state.content.String(), state.refusal.String()
 			if state.finishReason != "" {

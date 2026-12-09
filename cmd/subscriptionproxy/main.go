@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -398,6 +399,10 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		Addr:              strings.TrimSpace(*listen),
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		// Requests inherit the serve context, so a stop signal cancels
+		// in-flight upstream calls and streams instead of waiting for them.
+		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
 	serverErrors := make(chan error, 1)
 	go func() {
@@ -415,7 +420,9 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := server.Shutdown(shutdownCtx); err != nil {
-			return err
+			// Connections that did not finish in time are closed. A requested
+			// stop is not a failure of the server.
+			_ = server.Close()
 		}
 		return nil
 	}

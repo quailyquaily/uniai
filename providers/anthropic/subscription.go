@@ -24,7 +24,7 @@ func (e *SubscriptionError) Error() string {
 	return fmt.Sprintf("Claude subscription inference failed with HTTP %d", e.StatusCode)
 }
 
-func (p *Provider) doSubscription(ctx context.Context, data []byte, debugFn chat.DebugFn) (*http.Response, error) {
+func (p *Provider) doSubscription(ctx context.Context, data []byte, stream bool, debugFn chat.DebugFn) (*http.Response, error) {
 	credential, err := p.cfg.CredentialSource.Credential(ctx)
 	if err != nil {
 		return nil, err
@@ -51,7 +51,12 @@ func (p *Provider) doSubscription(ctx context.Context, data []byte, debugFn chat
 		if err := p.cfg.ClaudeCode.ApplyHeaders(req.Header, credential.AccessToken, session); err != nil {
 			return nil, err
 		}
-		resp, err := client.Do(req)
+		var resp *http.Response
+		if stream {
+			resp, err = httputil.DoStream(&client, req)
+		} else {
+			resp, err = client.Do(req)
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()

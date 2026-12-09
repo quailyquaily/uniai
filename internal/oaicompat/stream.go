@@ -74,9 +74,12 @@ func ChatStreamFromResponse(resp *http.Response, reasoningDetails bool, onStream
 	for stream.Next() {
 		raw := stream.Current()
 		rawChunks = append(rawChunks, raw)
+		if err := validateStreamChunkIndexes(raw); err != nil {
+			return nil, err
+		}
 		// Negative indexes are read as 0, for the accumulator and below.
 		chunk := sanitizeChatCompletionChunkForAccumulator(raw)
-		acc.AddChunk(chunk)
+		acc.AddChunk(withoutToolCallDeltas(chunk))
 		if raw.JSON.Usage.Valid() {
 			usage := ChatCompletionUsageToChatUsage(raw.Usage)
 			finalUsage = &usage
@@ -184,6 +187,25 @@ func ChatStreamFromResponse(resp *http.Response, reasoningDetails bool, onStream
 	return result, nil
 }
 
+// maxStreamIndex bounds the choice and tool-call indexes a stream may name.
+// Accumulators grow a slice up to the index, so an unchecked value from the
+// server would decide how much memory one chunk allocates.
+const maxStreamIndex = 1023
+
+func validateStreamChunkIndexes(chunk openai.ChatCompletionChunk) error {
+	for _, choice := range chunk.Choices {
+		if choice.Index > maxStreamIndex {
+			return fmt.Errorf("openai chat stream choice index %d exceeds limit %d", choice.Index, maxStreamIndex)
+		}
+		for _, call := range choice.Delta.ToolCalls {
+			if call.Index > maxStreamIndex {
+				return fmt.Errorf("openai chat stream tool call index %d exceeds limit %d", call.Index, maxStreamIndex)
+			}
+		}
+	}
+	return nil
+}
+
 func sanitizeChatCompletionChunkForAccumulator(chunk openai.ChatCompletionChunk) openai.ChatCompletionChunk {
 	for i := range chunk.Choices {
 		if chunk.Choices[i].Index < 0 {
@@ -198,6 +220,20 @@ func sanitizeChatCompletionChunkForAccumulator(chunk openai.ChatCompletionChunk)
 	return chunk
 }
 
+// withoutToolCallDeltas returns a copy of the chunk for the SDK accumulator.
+// The stream parser accumulates tool calls from every frame itself; the SDK
+// appends argument fragments by string concatenation, which is quadratic in
+// the argument size.
+func withoutToolCallDeltas(chunk openai.ChatCompletionChunk) openai.ChatCompletionChunk {
+	choices := make([]openai.ChatCompletionChunkChoice, len(chunk.Choices))
+	copy(choices, chunk.Choices)
+	for i := range choices {
+		choices[i].Delta.ToolCalls = nil
+	}
+	chunk.Choices = choices
+	return chunk
+}
+
 func ensureChatCompletionStreamIncludesUsage(params *openai.ChatCompletionNewParams) {
 	if params == nil {
 		return
@@ -207,6 +243,19 @@ func ensureChatCompletionStreamIncludesUsage(params *openai.ChatCompletionNewPar
 
 type streamToolCallAccumulator struct {
 	calls []streamToolCallState
+	// args buffers argument fragments per call. Appending each fragment to
+	// streamToolCallState.Arguments would copy the whole string every time.
+	args []*strings.Builder
+}
+
+// states returns the calls with their buffered arguments applied.
+func (acc *streamToolCallAccumulator) states() []streamToolCallState {
+	for i, builder := range acc.args {
+		if builder != nil && i < len(acc.calls) {
+			acc.calls[i].Arguments = builder.String()
+		}
+	}
+	return acc.calls
 }
 
 type streamToolCallState struct {
@@ -230,7 +279,14 @@ func (acc *streamToolCallAccumulator) addDelta(delta openai.ChatCompletionChunkC
 		call.Type = string(delta.Type)
 	}
 	nameDelta := call.addNameDelta(delta.Function.Name)
-	call.Arguments += delta.Function.Arguments
+	for len(acc.args) <= index {
+		acc.args = append(acc.args, nil)
+	}
+	if acc.args[index] == nil {
+		acc.args[index] = &strings.Builder{}
+		acc.args[index].WriteString(call.Arguments)
+	}
+	acc.args[index].WriteString(delta.Function.Arguments)
 	return chat.ToolCallDelta{
 		Index:     index,
 		ID:        delta.ID,
@@ -261,7 +317,7 @@ func (call *streamToolCallState) addNameDelta(delta string) string {
 
 func (acc *streamToolCallAccumulator) toolCalls() []chat.ToolCall {
 	out := make([]chat.ToolCall, 0, len(acc.calls))
-	for _, call := range acc.calls {
+	for _, call := range acc.states() {
 		if call.ID == "" && call.Type == "" && call.Name == "" && call.Arguments == "" {
 			continue
 		}

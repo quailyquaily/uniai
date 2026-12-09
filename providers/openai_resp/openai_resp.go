@@ -1338,6 +1338,9 @@ type streamToolCallState struct {
 
 type responseStreamState struct {
 	toolCalls map[int]streamToolCallState
+	// argDeltas buffers streamed argument fragments per output index, so a long
+	// argument string is not re-copied on every delta.
+	argDeltas map[int]*strings.Builder
 	completed *responses.Response
 	text      strings.Builder
 	summaries responseReasoningTextState
@@ -1352,8 +1355,48 @@ type responseReasoningKey struct {
 }
 
 type responseReasoningTextState struct {
-	indexes map[responseReasoningKey]int
-	values  []string
+	indexes  map[responseReasoningKey]int
+	builders []*strings.Builder
+}
+
+func (s *responseReasoningTextState) texts() []string {
+	out := make([]string, 0, len(s.builders))
+	for _, builder := range s.builders {
+		out = append(out, builder.String())
+	}
+	return out
+}
+
+func (s *responseStreamState) appendArguments(index int, delta string) {
+	if s.argDeltas == nil {
+		s.argDeltas = make(map[int]*strings.Builder)
+	}
+	builder := s.argDeltas[index]
+	if builder == nil {
+		meta := s.toolCalls[index]
+		s.toolCalls[index] = meta // register the index even before its item arrives
+		builder = &strings.Builder{}
+		builder.WriteString(meta.Arguments)
+		s.argDeltas[index] = builder
+	}
+	builder.WriteString(delta)
+}
+
+// toolCall returns the state for an output index with buffered argument
+// fragments applied.
+func (s *responseStreamState) toolCall(index int) streamToolCallState {
+	meta := s.toolCalls[index]
+	if builder := s.argDeltas[index]; builder != nil {
+		meta.Arguments = builder.String()
+	}
+	return meta
+}
+
+// setToolCall stores the state and drops buffered fragments, which meta
+// already reflects or replaces.
+func (s *responseStreamState) setToolCall(index int, meta streamToolCallState) {
+	delete(s.argDeltas, index)
+	s.toolCalls[index] = meta
 }
 
 func (s *responseReasoningTextState) append(key responseReasoningKey, delta string) int {
@@ -1362,11 +1405,11 @@ func (s *responseReasoningTextState) append(key responseReasoningKey, delta stri
 	}
 	index, ok := s.indexes[key]
 	if !ok {
-		index = len(s.values)
+		index = len(s.builders)
 		s.indexes[key] = index
-		s.values = append(s.values, "")
+		s.builders = append(s.builders, &strings.Builder{})
 	}
-	s.values[index] += delta
+	s.builders[index].WriteString(delta)
 	return index
 }
 
@@ -1544,8 +1587,7 @@ func processStreamEvent(ev responses.ResponseStreamEventUnion, state *responseSt
 		if id == "" {
 			id = strings.TrimSpace(event.ItemID)
 		}
-		meta.Arguments += event.Delta
-		state.toolCalls[int(event.OutputIndex)] = meta
+		state.appendArguments(int(event.OutputIndex), event.Delta)
 		if onStream == nil {
 			return nil
 		}
@@ -1559,7 +1601,7 @@ func processStreamEvent(ev responses.ResponseStreamEventUnion, state *responseSt
 			Raw: ev,
 		})
 	case responses.ResponseFunctionCallArgumentsDoneEvent:
-		meta := state.toolCalls[int(event.OutputIndex)]
+		meta := state.toolCall(int(event.OutputIndex))
 		meta.Name = firstNonEmptyString(strings.TrimSpace(event.Name), meta.Name)
 		if meta.ItemID == "" {
 			meta.ItemID = strings.TrimSpace(event.ItemID)
@@ -1567,7 +1609,7 @@ func processStreamEvent(ev responses.ResponseStreamEventUnion, state *responseSt
 		if args := strings.TrimSpace(event.Arguments); args != "" {
 			meta.Arguments = args
 		}
-		state.toolCalls[int(event.OutputIndex)] = meta
+		state.setToolCall(int(event.OutputIndex), meta)
 		id := strings.TrimSpace(meta.CallID)
 		if id == "" {
 			id = firstNonEmptyString(meta.ItemID, strings.TrimSpace(event.ItemID))
@@ -1634,11 +1676,11 @@ func applyStreamReasoningFallback(result *chat.Result, state *responseStreamStat
 	}
 
 	reasoning := result.Reasoning
-	if len(state.summaries.values) > 0 && (reasoning == nil || len(reasoning.Summary) == 0) {
+	if len(state.summaries.builders) > 0 && (reasoning == nil || len(reasoning.Summary) == 0) {
 		if reasoning == nil {
 			reasoning = &chat.ReasoningResult{}
 		}
-		for _, summary := range state.summaries.values {
+		for _, summary := range state.summaries.texts() {
 			if strings.TrimSpace(summary) != "" {
 				reasoning.Summary = append(reasoning.Summary, summary)
 			}
@@ -1654,11 +1696,11 @@ func applyStreamReasoningFallback(result *chat.Result, state *responseStreamStat
 			}
 		}
 	}
-	if len(state.thinking.values) > 0 && !hasThinking {
+	if len(state.thinking.builders) > 0 && !hasThinking {
 		if reasoning == nil {
 			reasoning = &chat.ReasoningResult{}
 		}
-		for _, thinking := range state.thinking.values {
+		for _, thinking := range state.thinking.texts() {
 			if strings.TrimSpace(thinking) != "" {
 				reasoning.Blocks = append(reasoning.Blocks, chat.ReasoningBlock{
 					Type: "thinking",
@@ -1686,7 +1728,7 @@ func accumulatedStreamToolCalls(state *responseStreamState) []chat.ToolCall {
 
 	out := make([]chat.ToolCall, 0, len(indexes))
 	for _, index := range indexes {
-		meta := state.toolCalls[index]
+		meta := state.toolCall(index)
 		id := firstNonEmptyString(meta.CallID, meta.ItemID)
 		if id == "" && meta.Name == "" && meta.Arguments == "" {
 			continue
@@ -1750,14 +1792,14 @@ func registerStreamOutputItem(item responses.ResponseOutputItemUnion, outputInde
 	if !ok {
 		return
 	}
-	meta := state.toolCalls[outputIndex]
+	meta := state.toolCall(outputIndex)
 	meta.CallID = firstNonEmptyString(strings.TrimSpace(call.CallID), meta.CallID)
 	meta.ItemID = firstNonEmptyString(strings.TrimSpace(call.ID), meta.ItemID)
 	meta.Name = firstNonEmptyString(strings.TrimSpace(call.Name), meta.Name)
 	if args := strings.TrimSpace(call.Arguments); args != "" {
 		meta.Arguments = args
 	}
-	state.toolCalls[outputIndex] = meta
+	state.setToolCall(outputIndex, meta)
 }
 
 func firstNonEmptyString(vals ...string) string {

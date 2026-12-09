@@ -266,6 +266,8 @@ func discover(ctx context.Context, cfg OAuthConfig) (discoveryDocument, error) {
 	return discovery, nil
 }
 
+const defaultHTTPTimeout = 30 * time.Second
+
 func normalizeOAuthConfig(cfg OAuthConfig) OAuthConfig {
 	cfg.ClientID = strings.TrimSpace(cfg.ClientID)
 	if cfg.ClientID == "" {
@@ -276,7 +278,9 @@ func normalizeOAuthConfig(cfg OAuthConfig) OAuthConfig {
 		cfg.Scope = DefaultScope
 	}
 	if cfg.HTTPClient == nil {
-		cfg.HTTPClient = http.DefaultClient
+		// http.DefaultClient has no timeout; a stalled auth endpoint would
+		// otherwise block the caller until its context ends.
+		cfg.HTTPClient = &http.Client{Timeout: defaultHTTPTimeout}
 	}
 	client := *cfg.HTTPClient
 	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }

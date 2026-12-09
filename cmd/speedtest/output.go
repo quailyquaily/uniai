@@ -15,7 +15,6 @@ func writeCSV(path string, results []testResult) error {
 	defer f.Close()
 
 	w := csv.NewWriter(f)
-	defer w.Flush()
 
 	header := []string{
 		"test_name",
@@ -80,8 +79,14 @@ func writeCSV(path string, results []testResult) error {
 		}
 	}
 
+	// Rows are buffered: flush before asking for the error, and check Close,
+	// which is where a full disk is finally reported.
+	w.Flush()
 	if err := w.Error(); err != nil {
 		return fmt.Errorf("flush csv: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("close csv %q: %w", path, err)
 	}
 
 	return nil

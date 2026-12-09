@@ -729,9 +729,16 @@ func chatCompletionUsage(usage chat.Usage) map[string]any {
 	}
 }
 
+const requestBodyTimeout = 60 * time.Second
+
 func readRequestBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
+	// Bound the upload only: a client that stalls mid-body would otherwise hold
+	// the handler forever, while a response stream may run much longer.
+	controller := http.NewResponseController(w)
+	_ = controller.SetReadDeadline(time.Now().Add(requestBodyTimeout))
 	body, err := io.ReadAll(r.Body)
+	_ = controller.SetReadDeadline(time.Time{})
 	if err != nil {
 		return nil, fmt.Errorf("read request body: %w", err)
 	}

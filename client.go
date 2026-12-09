@@ -100,48 +100,90 @@ func (c *Client) Chat(ctx context.Context, opts ...chat.Option) (*chat.Result, e
 	if mode == "" {
 		mode = chat.ToolsEmulationOff
 	}
+	if mode != chat.ToolsEmulationOff && req.ToolChoice != nil && req.ToolChoice.Mode == "none" {
+		// The caller forbids tool calls, so the decision request has a fixed
+		// answer. Skip emulation: force mode sends the request without tools,
+		// fallback mode keeps the single upstream request.
+		if mode == chat.ToolsEmulationForce {
+			req = buildFinalRequest(req)
+		}
+		mode = chat.ToolsEmulationOff
+	}
 	userOnStream := req.Options.OnStream
+	emulationOwnsStream := false
+	streamDone := false
 	if userOnStream != nil {
 		if len(req.Tools) > 0 && mode != chat.ToolsEmulationOff {
 			// Tool emulation owns streaming so it can emit only the final text response
 			// and attach aggregated usage/cost for the whole Chat() call.
 			req.Options.OnStream = nil
+			emulationOwnsStream = true
+			inner := userOnStream
+			userOnStream = func(ev chat.StreamEvent) error {
+				streamDone = streamDone || ev.Done
+				return inner(ev)
+			}
 		} else {
 			req.Options.OnStream = c.wrapChatStreamCost(providerName, req, userOnStream)
 		}
+	}
+	finish := func(resp *chat.Result, err error) (*chat.Result, error) {
+		c.annotateChatResultCost(providerName, req, resp)
+		chat.EnsureResultParts(resp)
+		if err != nil || resp == nil || !emulationOwnsStream || streamDone {
+			return resp, err
+		}
+		// No internal request streamed to the caller (the result is a set of tool
+		// calls). Replay it so the stream still ends with a Done event.
+		if err := replayResultToStream(userOnStream, resp); err != nil {
+			return nil, err
+		}
+		return resp, nil
 	}
 	if len(req.Tools) > 0 && mode == chat.ToolsEmulationForce {
 		if err := c.validateEmulatedCacheControl(providerName, req); err != nil {
 			return nil, err
 		}
-		resp, err := c.chatWithToolEmulation(ctx, providerName, req, nil, userOnStream)
-		c.annotateChatResultCost(providerName, req, resp)
-		chat.EnsureResultParts(resp)
-		return resp, err
+		return finish(c.chatWithToolEmulation(ctx, providerName, req, nil, userOnStream))
 	}
 	resp, err := c.chatOnce(ctx, providerName, req)
 	if err != nil {
 		return nil, err
 	}
-	if len(req.Tools) == 0 {
-		c.annotateChatResultCost(providerName, req, resp)
-		chat.EnsureResultParts(resp)
-		return resp, nil
+	if len(req.Tools) == 0 || len(resp.ToolCalls) > 0 || mode == chat.ToolsEmulationOff {
+		return finish(resp, nil)
 	}
-	if len(resp.ToolCalls) > 0 {
-		c.annotateChatResultCost(providerName, req, resp)
-		chat.EnsureResultParts(resp)
-		return resp, nil
+	return finish(c.chatWithToolEmulation(ctx, providerName, req, resp, userOnStream))
+}
+
+// replayResultToStream delivers a complete result through a stream callback:
+// its text, its tool calls, and the final Done event.
+func replayResultToStream(onStream chat.OnStreamFunc, resp *chat.Result) error {
+	if onStream == nil || resp == nil {
+		return nil
 	}
-	if mode == chat.ToolsEmulationOff {
-		c.annotateChatResultCost(providerName, req, resp)
-		chat.EnsureResultParts(resp)
-		return resp, nil
+	if resp.Text != "" {
+		if err := onStream(chat.StreamEvent{Delta: resp.Text}); err != nil {
+			return err
+		}
 	}
-	resp, err = c.chatWithToolEmulation(ctx, providerName, req, resp, userOnStream)
-	c.annotateChatResultCost(providerName, req, resp)
-	chat.EnsureResultParts(resp)
-	return resp, err
+	for i, call := range resp.ToolCalls {
+		if err := onStream(chat.StreamEvent{ToolCallDelta: &chat.ToolCallDelta{
+			Index:     i,
+			ID:        call.ID,
+			Name:      call.Function.Name,
+			ArgsChunk: call.Function.Arguments,
+		}}); err != nil {
+			return err
+		}
+	}
+	usage := resp.Usage
+	return onStream(chat.StreamEvent{
+		Done:         true,
+		FinishReason: resp.FinishReason,
+		Usage:        &usage,
+		Raw:          resp.Raw,
+	})
 }
 
 // validateEmulatedCacheControl refuses explicit cache controls that forced

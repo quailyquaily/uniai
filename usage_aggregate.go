@@ -87,10 +87,16 @@ func wrapPrefixedChatStreamUsage(prefix chat.Usage, prefixCostComplete bool, onS
 		return nil
 	}
 	return func(ev chat.StreamEvent) error {
-		if ev.Done && ev.Usage != nil {
-			usage := mergeChatUsage(prefix, *ev.Usage)
-			if prefixCostComplete && (ev.Usage.Cost != nil || !hasPricableUsage(*ev.Usage)) {
-				usage.Cost = mergeChatUsageCost(prefix.Cost, ev.Usage.Cost)
+		if ev.Done {
+			// A final event without usage still ends a call whose earlier
+			// internal requests were counted; report those instead of nothing.
+			var final chat.Usage
+			if ev.Usage != nil {
+				final = *ev.Usage
+			}
+			usage := mergeChatUsage(prefix, final)
+			if prefixCostComplete && (final.Cost != nil || !hasPricableUsage(final)) {
+				usage.Cost = mergeChatUsageCost(prefix.Cost, final.Cost)
 			}
 			ev.Usage = &usage
 		}

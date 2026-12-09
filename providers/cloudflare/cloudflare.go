@@ -65,6 +65,10 @@ func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, e
 	}
 	diag.LogText(p.cfg.Debug, debugFn, "cloudflare.chat.response", string(resultRaw))
 
+	if !json.Valid(resultRaw) {
+		// An empty or malformed result is a failed call, not an empty answer.
+		return nil, fmt.Errorf("cloudflare response result is not valid JSON")
+	}
 	return toChatResult(resultRaw, model), nil
 }
 
@@ -549,6 +553,18 @@ func toChatResult(resultRaw []byte, fallbackModel string) *chat.Result {
 	if result.Model == "" {
 		result.Model = fallbackModel
 	}
+	if len(result.ToolCalls) > 0 {
+		if result.FinishReason == "" || result.FinishReason == "stop" {
+			result.FinishReason = "tool_calls"
+		}
+		// The flat Workers AI shape has no call ids, but the follow-up tool
+		// message needs one to refer to.
+		for i := range result.ToolCalls {
+			if result.ToolCalls[i].ID == "" {
+				result.ToolCalls[i].ID = fmt.Sprintf("call_%d", i+1)
+			}
+		}
+	}
 	if result.Text != "" {
 		result.Parts = []chat.Part{chat.TextPart(result.Text)}
 	}
@@ -617,32 +633,35 @@ func extractText(m map[string]any) string {
 	return ""
 }
 
+// extractOutputText joins the text of the message items in a Responses-style
+// output list. Other items, such as reasoning, are not part of the answer.
 func extractOutputText(output []any) string {
+	var out strings.Builder
 	for _, item := range output {
 		msg, ok := item.(map[string]any)
 		if !ok {
 			continue
 		}
-		if text := extractString(msg, "text"); text != "" {
-			return text
+		if itemType := extractString(msg, "type"); itemType != "" && itemType != "message" {
+			continue
 		}
-		if content, ok := msg["content"].([]any); ok {
-			parts := make([]string, 0, len(content))
-			for _, part := range content {
-				partMap, ok := part.(map[string]any)
-				if !ok {
-					continue
-				}
-				if text := extractString(partMap, "text"); text != "" {
-					parts = append(parts, text)
-				}
+		if text := extractString(msg, "text"); text != "" {
+			out.WriteString(text)
+			continue
+		}
+		content, _ := msg["content"].([]any)
+		for _, part := range content {
+			partMap, ok := part.(map[string]any)
+			if !ok {
+				continue
 			}
-			if len(parts) > 0 {
-				return strings.Join(parts, "")
+			switch extractString(partMap, "type") {
+			case "", "output_text", "text":
+				out.WriteString(extractString(partMap, "text"))
 			}
 		}
 	}
-	return ""
+	return out.String()
 }
 
 func extractChoicesText(choices []any) string {
