@@ -1417,3 +1417,77 @@ func writeOpenAIChatSSE(t *testing.T, w http.ResponseWriter, data string) {
 		t.Fatalf("write sse: %v", err)
 	}
 }
+
+func TestBuildParamsMuseRules(t *testing.T) {
+	newReq := func(model string) *chat.Request {
+		return &chat.Request{Model: model, Messages: []chat.Message{chat.User("hello")}}
+	}
+
+	t.Run("overlay", func(t *testing.T) {
+		req := newReq("muse-spark-1.3")
+		maxTokens, temp, presence, frequency := 512, 0.7, 0.1, 0.2
+		effort := chat.ReasoningEffortMax
+		auto := chat.ToolChoiceAuto()
+		req.Options.MaxTokens = &maxTokens
+		req.Options.Temperature = &temp
+		req.Options.PresencePenalty = &presence
+		req.Options.FrequencyPenalty = &frequency
+		req.Options.ReasoningEffort = &effort
+		req.ToolChoice = &auto
+		req.Options.OpenAI = structs.JSONMap{
+			"logprobs":     true,
+			"top_logprobs": 3,
+			"logit_bias":   map[string]any{"42": 5},
+			"n":            1,
+		}
+		params, err := buildParamsForBase(req, "", false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !params.MaxCompletionTokens.Valid() || params.MaxCompletionTokens.Value != 512 || params.MaxTokens.Valid() {
+			t.Fatalf("expected max_completion_tokens only, got %+v / %+v", params.MaxCompletionTokens, params.MaxTokens)
+		}
+		if !params.Temperature.Valid() || params.ReasoningEffort != "max" {
+			t.Fatalf("temperature and effort must be kept, got %+v / %q", params.Temperature, params.ReasoningEffort)
+		}
+		if params.PresencePenalty.Valid() || params.FrequencyPenalty.Valid() || params.Logprobs.Valid() || params.TopLogprobs.Valid() || len(params.LogitBias) != 0 {
+			t.Fatalf("penalties, logprobs and logit_bias must be dropped: %+v", params)
+		}
+		if _, ok := req.Options.OpenAI["logprobs"]; !ok || req.Options.PresencePenalty == nil {
+			t.Fatal("caller options must not be mutated")
+		}
+	})
+
+	rejects := []struct {
+		name  string
+		model string
+		edit  func(*chat.Request)
+		want  string
+	}{
+		{"effort none", "muse-ember-1.1", func(r *chat.Request) { e := chat.ReasoningEffortNone; r.Options.ReasoningEffort = &e }, "none"},
+		{"raw effort none overrides public", "muse-wonder-1.0", func(r *chat.Request) {
+			e := chat.ReasoningEffortHigh
+			r.Options.ReasoningEffort = &e
+			r.Options.OpenAI = structs.JSONMap{"reasoning_effort": "none"}
+		}, "none"},
+		{"max on spark 1.2", "muse-spark-1.2", func(r *chat.Request) { e := chat.ReasoningEffortMax; r.Options.ReasoningEffort = &e }, "max"},
+		{"max on contributor", "muse-spark-1.3-contributor", func(r *chat.Request) { e := chat.ReasoningEffortMax; r.Options.ReasoningEffort = &e }, "max"},
+		{"stop", "muse-spark-1.3", func(r *chat.Request) { r.Options.Stop = []string{"END"} }, "stop"},
+		{"raw n", "muse-spark-1.3", func(r *chat.Request) { r.Options.OpenAI = structs.JSONMap{"n": 2} }, "n=1"},
+		{"required tool choice", "muse-spark-1.3", func(r *chat.Request) { c := chat.ToolChoiceRequired(); r.ToolChoice = &c }, "tool choice auto"},
+		{"none tool choice", "muse-ember-1.0", func(r *chat.Request) { c := chat.ToolChoiceNone(); r.ToolChoice = &c }, "tool choice auto"},
+		{"function tool choice", "muse-wonder-1.0", func(r *chat.Request) { c := chat.ToolChoiceFunction("f"); r.ToolChoice = &c }, "tool choice auto"},
+		{"raw verbosity", "muse-spark-1.3", func(r *chat.Request) { r.Options.OpenAI = structs.JSONMap{"verbosity": "low"} }, "verbosity"},
+		{"raw modalities", "muse-spark-1.3", func(r *chat.Request) { r.Options.OpenAI = structs.JSONMap{"modalities": []any{"text"}} }, "modalities"},
+	}
+	for _, tc := range rejects {
+		t.Run(tc.name, func(t *testing.T) {
+			req := newReq(tc.model)
+			tc.edit(req)
+			_, err := buildParamsForBase(req, "", false)
+			if err == nil || !strings.Contains(err.Error(), tc.model) || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected error naming %q and %q, got %v", tc.model, tc.want, err)
+			}
+		})
+	}
+}

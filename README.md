@@ -1349,7 +1349,33 @@ All configuration is provided via `uniai.Config`. Only the fields required for t
 
 - Chat defaults: `Provider`, `Debug`, `ChatHeaders`, `Pricing` (`ChatHeaders` apply to chat provider HTTP requests only; `Pricing` overrides the embedded default pricing catalog used for `Usage.Cost`)
 - OpenAI/OpenAI-compatible: `OpenAIAPIKey`, `OpenAIAPIBase`, `OpenAIModel`
-- Meta Model API: use `Provider: "meta"` with `OpenAIAPIKey`, `OpenAIModel`, and optional `OpenAIAPIBase` override. The built-in base is `https://api.ai.meta.com/v1`.
+- Meta Model API: use `Provider: "meta"` with `OpenAIAPIKey`, `OpenAIModel`, and optional `OpenAIAPIBase` override. The built-in base is `https://api.meta.ai/v1`.
+  Rules for `muse-spark-1.3`, `muse-spark-1.2`, `muse-spark-1.1` (and the
+  `-contributor` IDs of 1.3 and 1.2), `muse-wonder-1.0`, `muse-ember-1.1`, and
+  `muse-ember-1.0`, checked on 2026-12-09 against Meta's
+  [reasoning](https://dev.meta.ai/docs/reasoning.md),
+  [Chat Completions](https://dev.meta.ai/docs/protocols/chat-completions.md), and
+  [tool calling](https://dev.meta.ai/docs/tool-calling.md) guides:
+  - Reasoning cannot be turned off. Effort `none` returns a local error;
+    `minimal` through `xhigh` are sent as given. `max` is accepted only on
+    `muse-spark-1.3` (Standard), `muse-wonder-1.0`, and both Ember models.
+    With no effort the model default applies: `high` on Spark, `max` on Wonder
+    and Ember.
+  - `WithMaxTokens` is sent as `max_completion_tokens`, which counts reasoning
+    plus visible output.
+  - Only tool choice `auto` is accepted. `none`, `required`, and a named
+    function return a local error, on `meta` and on `openai_resp`.
+  - Stop sequences, `n` above 1, `verbosity`, and `modalities` return a local
+    error. Presence and frequency penalties, `logprobs`, `top_logprobs`, and
+    `logit_bias` are dropped, whether set through public or raw options.
+  - Chat Completions returns no readable reasoning and does not carry
+    reasoning across turns. Summaries, encrypted reasoning replay, web search,
+    and custom tools need Meta's Responses API; `uniai` applies only the effort
+    and tool-choice checks on that route.
+  - Prompt caching is automatic and reported as
+    `prompt_tokens_details.cached_tokens`.
+  - Other Muse IDs get no local checks. `muse-image-1.0` and
+    `muse-voice-transcribe-1.0` are not supported by `Image` or `Audio`.
 - Volcengine Ark (Doubao): use `Provider: "ark"` (or the alias `"doubao"`) with `OpenAIAPIKey` and `OpenAIModel`. The built-in base is Ark Beijing, `https://ark.cn-beijing.volces.com/api/v3`; set `OpenAIAPIBase` to use another region, such as BytePlus ModelArk at `https://ark.ap-southeast.bytepluses.com/api/v3`. Requests use `Authorization: Bearer <OpenAIAPIKey>`. See [Ark (Doubao)](#ark-doubao) for scope and limits.
 - Sakana AI: use `Provider: "sakana"` with `OpenAIAPIKey`, `OpenAIModel`, and optional `OpenAIAPIBase` override
 - Azure OpenAI: `AzureOpenAIAPIKey`, `AzureOpenAIEndpoint`, `AzureOpenAIModel`

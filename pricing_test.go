@@ -992,6 +992,13 @@ func TestPricingExampleYAML(t *testing.T) {
 		"grok-4.1-fast-reasoning",
 		"grok-4-1-fast-reasoning",
 		"muse-spark-1.1",
+		"muse-spark-1.2",
+		"muse-spark-1.3",
+		"muse-spark-1.2-contributor",
+		"muse-spark-1.3-contributor",
+		"muse-wonder-1.0",
+		"muse-ember-1.1",
+		"muse-ember-1.0",
 		"fugu-ultra",
 		"fugu-ultra-20260615",
 		"fugu-ultra-v1.0",
@@ -1035,6 +1042,37 @@ func TestPricingExampleYAMLEstimateChatCostMatchesMetaMuseSpark11PriceMath(t *te
 	assertNearlyEqual(t, cost.Input, 1000*1.25/1_000_000)
 	assertNearlyEqual(t, cost.Output, 300*4.25/1_000_000)
 	assertNearlyEqual(t, cost.Total, 0.002525)
+}
+
+func TestPricingExampleYAMLEstimateChatCostMatchesMetaMusePriceMath(t *testing.T) {
+	catalog := loadExamplePricingCatalog(t)
+	tests := []struct {
+		model  string
+		input  int
+		cached int
+		output int
+		want   float64
+	}{
+		// 800 uncached + 200 cached input, 300 output.
+		{"muse-spark-1.3", 1000, 200, 300, (800*1.25 + 200*0.15 + 300*4.25) / 1_000_000},
+		{"muse-spark-1.1", 1000, 200, 300, (800*1.25 + 200*0.15 + 300*4.25) / 1_000_000},
+		{"muse-spark-1.2-contributor", 1000, 200, 300, (800*0.10 + 200*0.002 + 300*0.20) / 1_000_000},
+		{"muse-wonder-1.0", 1000, 200, 300, (800*4.00 + 200*0.20 + 300*20.00) / 1_000_000},
+		{"muse-ember-1.1", 300000, 0, 300, (300000*0.07 + 300*0.35) / 1_000_000},
+		// Ember 1.0: 200K input is the short tier; one token more bills the
+		// whole request, cached tokens included, at the long-context rates.
+		{"muse-ember-1.0", 200000, 50000, 100, (150000*0.10 + 50000*0.004 + 100*0.50) / 1_000_000},
+		{"muse-ember-1.0", 200001, 50000, 100, (150001*0.30 + 50000*0.012 + 100*1.50) / 1_000_000},
+	}
+	for _, tt := range tests {
+		usage := Usage{InputTokens: tt.input, OutputTokens: tt.output, TotalTokens: tt.input + tt.output}
+		usage.Cache.CachedInputTokens = tt.cached
+		cost, ok := catalog.EstimateChatCostWithInferenceProvider("meta", tt.model, usage)
+		if !ok {
+			t.Fatalf("%s: expected cost estimate", tt.model)
+		}
+		assertNearlyEqual(t, cost.Total, tt.want)
+	}
 }
 
 func TestPricingExampleYAMLMetaProviderDoesNotMatchGroqLlama(t *testing.T) {

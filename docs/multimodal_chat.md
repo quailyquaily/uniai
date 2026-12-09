@@ -98,7 +98,7 @@ References:
 - OpenAI GPT-5: <https://developers.openai.com/api/docs/models/gpt-5>
 - OpenAI GPT-4.1: <https://developers.openai.com/api/docs/models/gpt-4.1>
 - OpenAI o3: <https://developers.openai.com/api/docs/models/o3>
-- Meta Muse Spark 1.1: <https://ai.meta.com/blog/introducing-muse-spark-meta-model-api/>
+- Meta Muse Spark: <https://dev.meta.ai/docs/muse-spark> (Muse Spark 1.3 audio understanding is not fully supported; Meta recommends 1.2 for audio)
 - Anthropic model overview: <https://platform.claude.com/docs/en/about-claude/models/overview>
 - Anthropic files docs (Claude 3+ image support note): <https://platform.claude.com/docs/en/build-with-claude/files>
 - Anthropic vision docs: <https://platform.claude.com/docs/en/build-with-claude/vision>

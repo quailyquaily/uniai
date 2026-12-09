@@ -54,7 +54,35 @@ cost or selecting an input-length tier. `CountTokens` estimates do not populate
 The latest catalog refresh is dated 2026-12-09. Model rates and official sources
 are recorded in [`pricing.example.yaml`](../pricing.example.yaml).
 
-The 2026-12-09 refresh covers three releases, all checked that day:
+The 2026-12-09 refresh also covers Meta Muse, from
+[Meta's pricing page](https://dev.meta.ai/docs/pricing-rate-limits):
+
+| Model | Input | Cached input | Output |
+| --- | --- | --- | --- |
+| `muse-spark-1.3`, `muse-spark-1.2`, `muse-spark-1.1` | $1.25 | $0.15 | $4.25 |
+| `muse-spark-1.3-contributor`, `muse-spark-1.2-contributor` | $0.10 | $0.002 | $0.20 |
+| `muse-wonder-1.0` | $4.00 | $0.20 | $20.00 |
+| `muse-ember-1.1` | $0.07 | $0.002 | $0.35 |
+| `muse-ember-1.0`, up to 200K input tokens | $0.10 | $0.004 | $0.50 |
+| `muse-ember-1.0`, above 200K input tokens | $0.30 | $0.012 | $1.50 |
+
+Limits of the Muse entries:
+
+- `muse-ember-1.0` bills the whole request at the higher rates once input,
+  cached tokens included, passes 200K. Meta writes "200K"; the catalog uses
+  200000.
+- `muse-ember-1.1` is free until 23:59 Pacific on 2026-12-15. The catalog holds
+  its list rates, so estimates overstate cost during the promotion.
+- Meta does not document whether a response echoes the `-contributor` ID. If it
+  returns the Standard ID, Contributor requests are estimated at Standard
+  rates; supply an override in that case.
+- Caching is automatic, with no write or storage charge. Reasoning tokens are
+  part of the output total. Web search ($2.50 per 1,000 queries) is not
+  modelled.
+- `muse-image-1.0` ($0.01 per image) and `muse-voice-transcribe-1.0` ($0.18 per
+  hour) have no entry; `uniai` does not call those endpoints.
+
+The same refresh covers three other releases, all checked that day:
 
 - Gemini Nano Banana 3 (`gemini-nano-banana-3`, alias `nano-banana-3`) uses
   $1.50 input for text and images, $7.50 text and thinking output, and $30

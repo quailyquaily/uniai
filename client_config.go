@@ -9,7 +9,7 @@ const (
 	xaiAPIBase      = "https://api.x.ai/v1"
 	groqAPIBase     = "https://api.groq.com/openai/v1"
 	sakanaAPIBase   = "https://api.sakana.ai/v1"
-	metaAPIBase     = "https://api.ai.meta.com/v1"
+	metaAPIBase     = "https://api.meta.ai/v1"
 	// arkAPIBase is Volcengine Ark's Beijing region. Other regions, such as
 	// BytePlus ModelArk (https://ark.ap-southeast.bytepluses.com/api/v3), are
 	// selected through Config.OpenAIAPIBase.

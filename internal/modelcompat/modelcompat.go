@@ -72,6 +72,57 @@ func Gemini4OpenAIReasoningEffortSupported(model, effort string) bool {
 	return Gemini4ThinkingLevelSupported(model, effort)
 }
 
+// museModels lists the Meta Model API chat model IDs with confirmed request
+// rules. Contributor-mode IDs (`<id>-contributor`) match by prefix. Rules were
+// checked on 2026-12-09 against https://dev.meta.ai/docs/reasoning.md,
+// https://dev.meta.ai/docs/protocols/chat-completions.md,
+// https://dev.meta.ai/docs/tool-calling.md, and
+// https://dev.meta.ai/docs/choose-a-model.md. Other Muse IDs are not covered.
+var museModels = []string{
+	"muse-spark-1-3",
+	"muse-spark-1-2",
+	"muse-spark-1-1",
+	"muse-wonder-1-0",
+	"muse-ember-1-1",
+	"muse-ember-1-0",
+}
+
+// IsMuse reports whether model is a Meta Muse Spark, Wonder, or Ember chat
+// model with confirmed API rules. These models always reason, accept only
+// tool_choice auto, reject stop, n above 1, logprobs, and logit_bias, do not
+// support presence or frequency penalties, and take max_completion_tokens
+// (reasoning included) as the output limit.
+func IsMuse(model string) bool {
+	model = Normalize(model)
+	for _, id := range museModels {
+		if modelHasPrefix(model, id) {
+			return true
+		}
+	}
+	return false
+}
+
+// MuseReasoningEffortSupported reports whether a Muse model accepts effort.
+// Meta lists none, minimal, low, medium, high, xhigh, and max; none returns
+// HTTP 400 on every Muse model, and max is available only on muse-wonder-1.0,
+// muse-spark-1.3 in Standard mode, muse-ember-1.1, and muse-ember-1.0. An
+// empty effort leaves the model default (high on Spark, max on Wonder and
+// Ember).
+func MuseReasoningEffortSupported(model, effort string) bool {
+	switch effort {
+	case "", "minimal", "low", "medium", "high", "xhigh":
+		return true
+	case "max":
+		model = Normalize(model)
+		return model == "muse-spark-1-3" ||
+			modelHasPrefix(model, "muse-wonder-1-0") ||
+			modelHasPrefix(model, "muse-ember-1-1") ||
+			modelHasPrefix(model, "muse-ember-1-0")
+	default:
+		return false
+	}
+}
+
 func DeepSeekUsesThinkingMode(model string) bool {
 	model = Normalize(model)
 	return modelHasPrefix(model, "deepseek-flash") ||
@@ -355,6 +406,9 @@ func OpenAIReasoningEffortSupported(model, effort string) bool {
 	}
 	if IsGPT62(model) {
 		return effort != "none"
+	}
+	if IsMuse(model) {
+		return MuseReasoningEffortSupported(model, effort)
 	}
 	if !openAIUsesGPT6Parameters(Normalize(model)) {
 		return true

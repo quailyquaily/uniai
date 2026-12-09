@@ -236,3 +236,42 @@ func TestGPT62Rules(t *testing.T) {
 		t.Fatal("unexpected GPT-6.2 match")
 	}
 }
+
+func TestMuseRules(t *testing.T) {
+	for _, model := range []string{
+		"muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1",
+		"muse-spark-1.3-contributor", "muse-spark-1.2-contributor",
+		"muse-wonder-1.0", "muse-ember-1.1", "muse-ember-1.0", "meta/Muse-Spark-1.3",
+	} {
+		if !IsMuse(model) {
+			t.Errorf("%s: expected IsMuse", model)
+		}
+		if OpenAIReasoningEffortSupported(model, "none") || OpenAIReasoningEffortSupported(model, "ultra") {
+			t.Errorf("%s: none and unknown efforts must be rejected", model)
+		}
+		for _, effort := range []string{"", "minimal", "low", "medium", "high", "xhigh"} {
+			if !OpenAIReasoningEffortSupported(model, effort) {
+				t.Errorf("%s: effort %q should be accepted", model, effort)
+			}
+		}
+	}
+	for model, want := range map[string]bool{
+		"muse-spark-1.3":             true,
+		"muse-wonder-1.0":            true,
+		"muse-ember-1.1":             true,
+		"muse-ember-1.0":             true,
+		"muse-spark-1.3-contributor": false,
+		"muse-spark-1.2":             false,
+		"muse-spark-1.2-contributor": false,
+		"muse-spark-1.1":             false,
+	} {
+		if got := OpenAIReasoningEffortSupported(model, "max"); got != want {
+			t.Errorf("%s: max supported = %v, want %v", model, got, want)
+		}
+	}
+	for _, model := range []string{"muse-spark-1.4", "muse-spark", "muse-image-1.0", "muse-spark-open", "muse-wonder-1.01"} {
+		if IsMuse(model) {
+			t.Errorf("%s: unexpected IsMuse match", model)
+		}
+	}
+}

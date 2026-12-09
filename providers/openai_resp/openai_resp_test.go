@@ -1942,3 +1942,42 @@ func writeOpenAIResponseSSE(t *testing.T, w http.ResponseWriter, payload map[str
 		t.Fatalf("write sse: %v", err)
 	}
 }
+
+func TestBuildParamsMuseRules(t *testing.T) {
+	newReq := func() *chat.Request {
+		return &chat.Request{Model: "muse-spark-1.3", Messages: []chat.Message{chat.User("hello")}}
+	}
+
+	req := newReq()
+	auto := chat.ToolChoiceAuto()
+	effort := chat.ReasoningEffortMax
+	req.ToolChoice = &auto
+	req.Options.ReasoningEffort = &effort
+	params, err := buildParams(req, "", false)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if params.Reasoning.Effort != "max" {
+		t.Fatalf("effort = %q, want max", params.Reasoning.Effort)
+	}
+
+	req = newReq()
+	required := chat.ToolChoiceRequired()
+	req.ToolChoice = &required
+	if _, err := buildParams(req, "", false); err == nil || !strings.Contains(err.Error(), "tool choice auto") {
+		t.Fatalf("expected forced tool choice to be rejected, got %v", err)
+	}
+
+	req = newReq()
+	req.Options.OpenAI = structs.JSONMap{"tool_choice": "required"}
+	if _, err := buildParams(req, "", false); err == nil || !strings.Contains(err.Error(), "tool choice auto") {
+		t.Fatalf("expected raw forced tool choice to be rejected, got %v", err)
+	}
+
+	req = newReq()
+	none := chat.ReasoningEffortNone
+	req.Options.ReasoningEffort = &none
+	if _, err := buildParams(req, "", false); err == nil || !strings.Contains(err.Error(), "none") {
+		t.Fatalf("expected effort none to be rejected, got %v", err)
+	}
+}

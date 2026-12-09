@@ -345,6 +345,11 @@ func buildParams(req *chat.Request, defaultModel string, openAICodex bool) (resp
 			return responses.ResponseNewParams{}, err
 		}
 	}
+	if modelcompat.IsMuse(model) && !param.IsOmitted(params.ToolChoice) &&
+		!(params.ToolChoice.OfToolChoiceMode.Valid() && params.ToolChoice.OfToolChoiceMode.Value == responses.ToolChoiceOptionsAuto) {
+		// Meta accepts only tool_choice auto on the Responses API too.
+		return responses.ResponseNewParams{}, fmt.Errorf("meta model %q supports only tool choice auto", model)
+	}
 
 	applyModelParameterOverlay(&params, opts.HasKey("prompt_cache_options"))
 	if openAICodex {

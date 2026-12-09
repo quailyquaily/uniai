@@ -183,7 +183,7 @@ func TestListModelsRouting(t *testing.T) {
 		{"", "api.openai.com", "/v1/models"}, {"openai_resp", "api.openai.com", "/v1/models"},
 		{"openai_codex", "api.openai.com", "/v1/models"}, {"deepseek", "api.deepseek.com", "/models"},
 		{"xai", "api.x.ai", "/v1/models"}, {"groq", "api.groq.com", "/openai/v1/models"},
-		{"meta", "api.ai.meta.com", "/v1/models"}, {"sakana", "api.sakana.ai", "/v1/models"},
+		{"meta", "api.meta.ai", "/v1/models"}, {"sakana", "api.sakana.ai", "/v1/models"},
 	} {
 		t.Run(tt.provider, func(t *testing.T) {
 			c := New(Config{Provider: "anthropic", OpenAIAPIKey: "test", ModelsHTTPClient: &http.Client{Transport: rootRoundTripFunc(func(r *http.Request) (*http.Response, error) {

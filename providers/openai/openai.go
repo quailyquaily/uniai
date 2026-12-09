@@ -298,6 +298,11 @@ func buildChatParams(req *chat.Request, defaultModel string, route chatRoute) (o
 		// minimal itself.
 		return openai.ChatCompletionNewParams{}, fmt.Errorf("ark model %q supports stop only with thinking disabled; set reasoning effort none or minimal", model)
 	}
+	if modelcompat.IsMuse(model) {
+		if err := validateMuseParams(model, &params); err != nil {
+			return openai.ChatCompletionNewParams{}, err
+		}
+	}
 	applyModelParameterOverlay(&params, openAIOptions.HasKey("prompt_cache_options"), route)
 
 	return params, nil
@@ -323,11 +328,42 @@ func validateCacheControl(req *chat.Request, model string) error {
 	return chat.ValidateNoScopedCacheControl(req, "openai")
 }
 
+// validateMuseParams refuses the merged public and raw options that Meta's
+// Chat Completions endpoint rejects for Muse models and that cannot be dropped
+// without changing what the caller asked for. See modelcompat.IsMuse.
+func validateMuseParams(model string, params *openai.ChatCompletionNewParams) error {
+	if len(params.Stop.OfStringArray) > 0 || params.Stop.OfString.Valid() {
+		return fmt.Errorf("meta model %q does not support stop sequences", model)
+	}
+	if params.N.Valid() && params.N.Value > 1 {
+		return fmt.Errorf("meta model %q supports only n=1", model)
+	}
+	if !param.IsOmitted(params.ToolChoice) && !(params.ToolChoice.OfAuto.Valid() && params.ToolChoice.OfAuto.Value == string(openai.ChatCompletionToolChoiceOptionAutoAuto)) {
+		return fmt.Errorf("meta model %q supports only tool choice auto", model)
+	}
+	if params.Verbosity != "" {
+		return fmt.Errorf("meta model %q does not support verbosity on Chat Completions", model)
+	}
+	if len(params.Modalities) > 0 {
+		return fmt.Errorf("meta model %q does not support modalities on Chat Completions", model)
+	}
+	return nil
+}
+
 func applyModelParameterOverlay(params *openai.ChatCompletionNewParams, hasPromptCacheOptions bool, route chatRoute) {
 	if params == nil {
 		return
 	}
 	model := string(params.Model)
+	if modelcompat.IsMuse(model) {
+		// Runs after public and raw options are merged. Meta does not support
+		// the penalties, and returns HTTP 400 for logprobs and logit_bias.
+		params.PresencePenalty = param.Opt[float64]{}
+		params.FrequencyPenalty = param.Opt[float64]{}
+		params.Logprobs = param.Opt[bool]{}
+		params.TopLogprobs = param.Opt[int64]{}
+		params.LogitBias = nil
+	}
 	arkSeedThinking := route.ark && modelcompat.ArkSeedUsesThinkingMode(model)
 	if (modelcompat.DeepSeekUsesThinkingMode(model) || arkSeedThinking) && params.ReasoningEffort == "none" {
 		params.SetExtraFields(map[string]any{"thinking": map[string]string{"type": "disabled"}})
@@ -383,6 +419,7 @@ func useMaxCompletionTokens(model string) bool {
 	model = modelcompat.Normalize(model)
 	return strings.HasPrefix(model, "gpt") ||
 		modelcompat.IsKimiK3(model) ||
+		modelcompat.IsMuse(model) ||
 		strings.HasPrefix(model, "o1") ||
 		strings.HasPrefix(model, "o3") ||
 		strings.HasPrefix(model, "o4")
