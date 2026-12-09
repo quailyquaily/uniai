@@ -69,6 +69,31 @@ func TestGeminiCreateImagesInputVerify_SupportedModels(t *testing.T) {
 		}
 	})
 
+	t.Run("nano banana 3", func(t *testing.T) {
+		in := &GeminiCreateImagesInput{
+			Model:              "gemini-nano-banana-3",
+			Prompt:             "p",
+			NumberOfImages:     1,
+			AspectRatio:        AspectRatioLandscape81,
+			ResponseModalities: []string{"TEXT", "IMAGE"},
+			ImageSize:          "8K",
+		}
+		if err := in.Verify(); err != nil {
+			t.Fatalf("expected nil error, got %v", err)
+		}
+		in.ImageSize = "512"
+		if err := in.Verify(); err == nil {
+			t.Fatal("expected 512 to be rejected for nano banana 3")
+		}
+	})
+
+	t.Run("8K only on nano banana 3", func(t *testing.T) {
+		in := &GeminiCreateImagesInput{Model: "gemini-3-pro-image", Prompt: "p", NumberOfImages: 1, ImageSize: "8K"}
+		if err := in.Verify(); err == nil {
+			t.Fatal("expected 8K to be rejected for nano banana pro")
+		}
+	})
+
 	for _, model := range []string{"gemini-3-pro-image-preview", "gemini-3.1-flash-image-preview"} {
 		t.Run("retired "+model, func(t *testing.T) {
 			in := &GeminiCreateImagesInput{Model: model, Prompt: "p", NumberOfImages: 1}

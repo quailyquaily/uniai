@@ -1,5 +1,28 @@
 # Example pricing catalog for uniai.
 #
+# Latest refresh on 2026-12-09:
+# - Gemini Nano Banana 3 (`gemini-nano-banana-3`, GA 2026-12-08, paid tier only):
+#   $1.50 input (text/image/video), $7.50 text and thinking output, $30 image
+#   output per million tokens. No cached-input rate is published. Batch is half
+#   price and is not modelled. Sources:
+#   https://aistudio.google.com/docs/models/gemini-nano-banana-3 and
+#   https://aistudio.google.com/docs/pricing.
+# - Qwen4-35B-A3B (`qwen4-35b-a3b`, Model Studio, released 2026-12-04) at the
+#   Singapore (International) USD rates: $0.06 input, $0.36 output, $0.003
+#   cache hit per million tokens, one price for thinking and non-thinking.
+#   Beijing, Frankfurt, Virginia, Tokyo, and Hong Kong list $0.057 / $0.339;
+#   explicit cache creation ($0.075 for 5 minutes, $0.12 for 1 hour; $0.071 /
+#   $0.113 elsewhere) and Beijing half-price batch are not modelled. Supply an
+#   override for those. Source:
+#   https://www.alibabacloud.com/help/en/model-studio/qwen4-35b-a3b.
+# - Gemini 4 Live (`gemini-4-live`) and Gemini 4 Live Translate
+#   (`gemini-4-live-translate`), released 2026-12-02, were checked and have no
+#   entry: Google lists them for the Live API (WebSocket) only, which uniai
+#   does not call. Published rates per million tokens: Live $0.75 text input,
+#   $3 audio input, $1 image/video input, $4.50 text output, $12 audio output;
+#   Live Translate $3.50 audio input, $21 audio output. Neither supports
+#   context caching. Sources: https://aistudio.google.com/docs/models/gemini-4-live
+#   and https://aistudio.google.com/docs/models/gemini-4-live-translate.
 # Checked on 2026-12-08: Doubao Speech TTS 3.0 billing; no entry added, see the
 # comment above the `audio` section.
 # Previous refresh on 2026-12-07: added the `audio` section (Realtime speech and OpenAI
@@ -221,7 +244,7 @@ pricing_references:
     meta: "https://ai.meta.com/blog/introducing-muse-spark-meta-model-api/"
     cloudflare: "https://developers.cloudflare.com/workers-ai/platform/pricing/"
     sakana: "https://console.sakana.ai/pricing"
-    qwen: "https://help.aliyun.com/zh/model-studio/model-pricing"
+    qwen: "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
     # BytePlus ModelArk USD pricing, used for the `ark` entries.
     ark: "https://docs.byteplus.com/en/docs/modelark/model-pricing"
     # Volcengine CNY pricing; not used for catalog entries (USD only, no
@@ -310,6 +333,14 @@ image:
     output_usd_per_million: 8.00
 
   # Gemini native image generation
+  - inference_provider: gemini
+    model: gemini-nano-banana-3
+    aliases:
+      - nano-banana-3
+    text_input_usd_per_million: 1.50
+    image_input_usd_per_million: 1.50
+    text_output_usd_per_million: 7.50
+    output_usd_per_million: 30.00
   - inference_provider: gemini
     model: gemini-3.1-flash-image
     aliases:
@@ -1021,6 +1052,13 @@ chat:
     input_usd_per_million: 1.10
     cached_input_usd_per_million: 0.22
     output_usd_per_million: 4.50
+
+  # Alibaba Qwen (Model Studio, Singapore / International USD rates)
+  - inference_provider: qwen
+    model: qwen4-35b-a3b
+    input_usd_per_million: 0.06
+    cached_input_usd_per_million: 0.003
+    output_usd_per_million: 0.36
 
   # Moonshot Kimi
   # Cache-write defaults use the 5m rate. The 1h rate is twice as high;

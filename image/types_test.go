@@ -14,6 +14,7 @@ func TestNormalizeModelAlias(t *testing.T) {
 	}{
 		{name: "nano banana pro", in: " nano-banana-pro ", want: "gemini-3-pro-image"},
 		{name: "nano banana 2", in: "nano-banana-2", want: "gemini-3.1-flash-image"},
+		{name: "nano banana 3", in: "Nano-Banana-3", want: "gemini-nano-banana-3"},
 		{name: "unknown", in: "gpt-image-2", want: "gpt-image-2"},
 	}
 

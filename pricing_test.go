@@ -2102,6 +2102,14 @@ func TestPricingExampleYAMLEstimateImageCostMatchesGeminiImagePriceMath(t *testi
 			imageOutputRate: 120.00,
 			expectedCost:    0.13464,
 		},
+		{
+			name:            "nano banana 3 alias",
+			model:           "nano-banana-3",
+			inputRate:       1.50,
+			textOutputRate:  7.50,
+			imageOutputRate: 30.00,
+			expectedCost:    0.0337575,
+		},
 	}
 
 	for _, tt := range tests {

@@ -156,6 +156,8 @@ func NormalizeModelAlias(model string) string {
 		return "gemini-3-pro-image"
 	case "nano-banana-2":
 		return "gemini-3.1-flash-image"
+	case "nano-banana-3":
+		return "gemini-nano-banana-3"
 	default:
 		return strings.TrimSpace(model)
 	}

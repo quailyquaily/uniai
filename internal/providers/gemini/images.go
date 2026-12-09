@@ -141,6 +141,7 @@ const (
 	GeminiModelNanoBananaPro   = "gemini-3-pro-image"
 	GeminiModelNanoBanana2     = "gemini-3.1-flash-image"
 	GeminiModelNanoBanana2Lite = "gemini-3.1-flash-lite-image"
+	GeminiModelNanoBanana3     = "gemini-nano-banana-3"
 )
 
 var (
@@ -165,7 +166,7 @@ func CreateImages(ctx context.Context, token, model, prompt string, count int, o
 	switch geminiInput.Model {
 	case GeminiModelImagen3:
 		result, raw, err = geminiPredictImagen(ctx, token, geminiInput)
-	case GeminiModelNanoBanana, GeminiModelNanoBananaPro, GeminiModelNanoBanana2, GeminiModelNanoBanana2Lite:
+	case GeminiModelNanoBanana, GeminiModelNanoBananaPro, GeminiModelNanoBanana2, GeminiModelNanoBanana2Lite, GeminiModelNanoBanana3:
 		result, raw, err = geminiGenerateContentImages(ctx, token, geminiInput)
 	default:
 		err = fmt.Errorf("%w: %s", errInvalidGeminiModel, geminiInput.Model)
@@ -192,7 +193,7 @@ func EditImages(ctx context.Context, token, model, prompt string, images []Input
 	}
 
 	switch geminiInput.Model {
-	case GeminiModelNanoBananaPro, GeminiModelNanoBanana2, GeminiModelNanoBanana2Lite:
+	case GeminiModelNanoBananaPro, GeminiModelNanoBanana2, GeminiModelNanoBanana2Lite, GeminiModelNanoBanana3:
 		result, raw, err := geminiGenerateContentImages(ctx, token, geminiInput)
 		if err != nil {
 			return nil, raw, err
@@ -200,7 +201,7 @@ func EditImages(ctx context.Context, token, model, prompt string, images []Input
 		out, err := json.Marshal(result)
 		return out, raw, err
 	default:
-		return nil, nil, fmt.Errorf("%w: %s (image edit supported: %s, %s, %s)", errInvalidGeminiModel, geminiInput.Model, GeminiModelNanoBananaPro, GeminiModelNanoBanana2, GeminiModelNanoBanana2Lite)
+		return nil, nil, fmt.Errorf("%w: %s (image edit supported: %s, %s, %s, %s)", errInvalidGeminiModel, geminiInput.Model, GeminiModelNanoBananaPro, GeminiModelNanoBanana2, GeminiModelNanoBanana2Lite, GeminiModelNanoBanana3)
 	}
 }
 
@@ -269,7 +270,7 @@ func (i *GeminiCreateImagesInput) Verify() error {
 		}
 		return nil
 
-	case GeminiModelNanoBanana, GeminiModelNanoBananaPro, GeminiModelNanoBanana2, GeminiModelNanoBanana2Lite:
+	case GeminiModelNanoBanana, GeminiModelNanoBananaPro, GeminiModelNanoBanana2, GeminiModelNanoBanana2Lite, GeminiModelNanoBanana3:
 		aspectRatios := []string{
 			AspectRatioSquare,
 			AspectRatioPortrait23,
@@ -283,7 +284,7 @@ func (i *GeminiCreateImagesInput) Verify() error {
 			AspectRatioLandscape219,
 		}
 		imageSizes := []string{"1K", "2K", "4K"}
-		if i.Model == GeminiModelNanoBanana2 || i.Model == GeminiModelNanoBanana2Lite {
+		if i.Model == GeminiModelNanoBanana2 || i.Model == GeminiModelNanoBanana2Lite || i.Model == GeminiModelNanoBanana3 {
 			aspectRatios = append(aspectRatios,
 				AspectRatioPortrait14,
 				AspectRatioLandscape41,
@@ -296,6 +297,8 @@ func (i *GeminiCreateImagesInput) Verify() error {
 			imageSizes = []string{"512", "1K", "2K", "4K"}
 		case GeminiModelNanoBanana2Lite:
 			imageSizes = []string{"1K"}
+		case GeminiModelNanoBanana3:
+			imageSizes = []string{"1K", "2K", "4K", "8K"}
 		}
 		if i.AspectRatio != "" && !slices.Contains(aspectRatios, i.AspectRatio) {
 			return fmt.Errorf("aspect ratio must be one of %v", aspectRatios)
@@ -325,7 +328,7 @@ func (i *GeminiCreateImagesInput) Verify() error {
 		}
 		return nil
 	default:
-		return fmt.Errorf("%w: %s (supported: %s, %s, %s, %s, %s)", errInvalidGeminiModel, i.Model, GeminiModelImagen3, GeminiModelNanoBanana, GeminiModelNanoBananaPro, GeminiModelNanoBanana2, GeminiModelNanoBanana2Lite)
+		return fmt.Errorf("%w: %s (supported: %s, %s, %s, %s, %s, %s)", errInvalidGeminiModel, i.Model, GeminiModelImagen3, GeminiModelNanoBanana, GeminiModelNanoBananaPro, GeminiModelNanoBanana2, GeminiModelNanoBanana2Lite, GeminiModelNanoBanana3)
 	}
 }
 

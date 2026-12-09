@@ -51,8 +51,27 @@ cost or selecting an input-length tier. `CountTokens` estimates do not populate
 
 ## Current Catalog Rates
 
-The latest catalog refresh is dated 2026-11-18. Model rates and official sources
+The latest catalog refresh is dated 2026-12-09. Model rates and official sources
 are recorded in [`pricing.example.yaml`](../pricing.example.yaml).
+
+The 2026-12-09 refresh covers three releases, all checked that day:
+
+- Gemini Nano Banana 3 (`gemini-nano-banana-3`, alias `nano-banana-3`) uses
+  $1.50 input for text and images, $7.50 text and thinking output, and $30
+  image output per million tokens. Google publishes no cached-input rate and
+  no free tier for it. Batch costs half and needs an override. See the
+  [model page](https://aistudio.google.com/docs/models/gemini-nano-banana-3).
+- Qwen4-35B-A3B (`qwen4-35b-a3b`, `inference_provider: qwen`) uses the Model
+  Studio Singapore (International) rates: $0.06 input, $0.36 output, and
+  $0.003 cache hits per million tokens, the same in thinking and non-thinking
+  mode. The other regions list $0.057 / $0.339. Explicit cache creation
+  ($0.075 for five minutes, $0.12 for one hour) and Beijing half-price batch
+  are not modelled; supply an override for these or for another region. See
+  the [model page](https://www.alibabacloud.com/help/en/model-studio/qwen4-35b-a3b).
+- Gemini 4 Live (`gemini-4-live`) and Gemini 4 Live Translate
+  (`gemini-4-live-translate`) have no entry. Google lists them for the Live
+  API over WebSocket only, which `uniai` does not call. Their published rates
+  are recorded in the catalog header.
 
 The `audio` section was added on 2026-12-07 from the OpenAI pricing, model, and
 deprecation pages. `gpt-realtime-2.1-mini` costs $0.60 text input ($0.06
@@ -420,6 +439,14 @@ image:
     image_input_usd_per_million: 10.00
     cached_image_input_usd_per_million: 2.50
     output_usd_per_million: 40.00
+  - inference_provider: gemini
+    model: gemini-nano-banana-3
+    aliases:
+      - nano-banana-3
+    text_input_usd_per_million: 1.50
+    image_input_usd_per_million: 1.50
+    text_output_usd_per_million: 7.50
+    output_usd_per_million: 30.00
   - inference_provider: gemini
     model: gemini-3.1-flash-image
     aliases:
