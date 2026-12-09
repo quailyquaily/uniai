@@ -140,8 +140,8 @@ Bedrock, Azure, and Cloudflare are not supported yet.
 - GPT-6 entries use `openai_resp`, because the `openai` provider rejects GPT-6
   tool calls with reasoning on api.openai.com.
 - Every run uses a new prompt prefix, so the first cache request is always a
-  cold write. On api.openai.com the cache case also sends a per-run
-  `prompt_cache_key`.
+  cold write. On api.openai.com and the `meta` route the cache case also sends
+  a per-run `prompt_cache_key`.
 - Implicit caches can lag. The cache case waits 2 seconds before each repeat.
 - Some gateways do not report cached tokens. The cache case fails there even if
   caching works upstream.

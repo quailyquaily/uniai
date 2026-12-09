@@ -1373,7 +1373,11 @@ All configuration is provided via `uniai.Config`. Only the fields required for t
     and custom tools need Meta's Responses API; `uniai` applies only the effort
     and tool-choice checks on that route.
   - Prompt caching is automatic and reported as
-    `prompt_tokens_details.cached_tokens`.
+    `prompt_tokens_details.cached_tokens`. Set a stable `prompt_cache_key`
+    through `WithOpenAIOptions` for prefixes you reuse: Meta routes on it. In
+    live checks on 2026-12-09 without a key, `muse-ember-1.0` reported no cache
+    hits in seven identical requests and other models hit only on the second
+    or third repeat; with a key, both Ember models hit on the first repeat.
   - Other Muse IDs get no local checks. `muse-image-1.0` and
     `muse-voice-transcribe-1.0` are not supported by `Image` or `Audio`.
 - Volcengine Ark (Doubao): use `Provider: "ark"` (or the alias `"doubao"`) with `OpenAIAPIKey` and `OpenAIModel`. The built-in base is Ark Beijing, `https://ark.cn-beijing.volces.com/api/v3`; set `OpenAIAPIBase` to use another region, such as BytePlus ModelArk at `https://ark.ap-southeast.bytepluses.com/api/v3`. Requests use `Authorization: Bearer <OpenAIAPIKey>`. See [Ark (Doubao)](#ark-doubao) for scope and limits.

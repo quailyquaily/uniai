@@ -296,7 +296,9 @@ func (r *runner) cacheOptions() (*uniai.CacheControl, uniai.ChatOption) {
 	officialOpenAI := (provider == "openai" || provider == "openai_resp") && modelcompat.IsOfficialOpenAIBase(r.apiBase)
 
 	var extra uniai.ChatOption
-	if officialOpenAI {
+	// Meta routes a request toward a backend that already holds its prefix
+	// when prompt_cache_key is set (https://dev.meta.ai/docs/prompt-caching.md).
+	if officialOpenAI || provider == "meta" {
 		extra = uniai.WithOpenAIOptions(structs.JSONMap{"prompt_cache_key": "uniai-modelcheck-" + r.nonce})
 	}
 
