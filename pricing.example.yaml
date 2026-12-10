@@ -1,6 +1,18 @@
 # Example pricing catalog for uniai.
 #
-# Latest refresh on 2026-12-09:
+# Latest refresh on 2026-12-10:
+# - Gemini Decision 1 (`gemini-decision-1`, Decisions API, Gemini Developer API
+#   v1beta only) added to the `evaluate` section: $0.10 per million input
+#   tokens for every modality (text, image, video, audio, PDF) on the paid
+#   tier, and no output charge because the API generates zero output tokens.
+#   Shared input is billed once per request; each question adds its own
+#   instructions and criteria. The free tier ("Free of charge") is not
+#   modelled, so the estimate overstates a free-tier call. No context caching,
+#   Batch, Flex or Priority rate exists for this model, and Google lists no
+#   alias or dated ID. Sources: https://aistudio.google.com/docs/pricing and
+#   https://aistudio.google.com/docs/models/gemini-decision-1.
+#
+# Previous refresh on 2026-12-09:
 # - Meta Muse (https://dev.meta.ai/docs/pricing-rate-limits): Muse Spark 1.3 and
 #   1.2 at the Spark 1.1 Standard rates, the $0.15 cached-input rate for all
 #   three, the `-contributor` IDs of 1.3 and 1.2, Muse Wonder 1.0 (preview),
@@ -269,6 +281,16 @@ evaluate:
   # Regional processing and long-context multipliers are not included.
   - inference_provider: openai
     model: gpt-6-luna
+    input_usd_per_million: 0.10
+    output_usd_per_million: 0
+  # Gemini Decision 1 on the Gemini Developer API (Decisions API, v1beta),
+  # verified 2026-12-10: https://aistudio.google.com/docs/pricing#gemini-decision
+  # and https://aistudio.google.com/docs/models/gemini-decision-1#pricing.
+  # Paid tier: one input rate for text, image, video, audio and PDF tokens; no
+  # output tokens are generated. The free tier is not modelled. Context
+  # caching, Batch, Flex and Priority are not available for this model.
+  - inference_provider: gemini
+    model: gemini-decision-1
     input_usd_per_million: 0.10
     output_usd_per_million: 0
   # TypeSafe models and aliases verified 2026-09-21: https://docs.typesafe.ai/models

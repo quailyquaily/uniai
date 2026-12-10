@@ -39,6 +39,7 @@ export JINA_API_BASE=https://api.jina.ai
 # jev          -> typesafe / jev-1.13.0 / off / 不发送生成参数
 # gpt-6-luna  -> openai / force / max_tokens=256 / reasoning_effort=none
 # gpt-6-luna-decisions -> openai / gpt-6-luna / off / 不发送生成参数
+# gemini-decision-1 -> gemini / gemini-decision-1 / off / 不发送生成参数（读取 GEMINI_API_KEY）
 # 示例（各模型使用同一份完整测试集）：
 #   go run ./cmd/evalbench --preset gpt-4o-mini --output out/eval-gpt-4o-mini.json
 #   go run ./cmd/evalbench --preset jev --output out/eval-jev.json

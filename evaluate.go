@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/quailyquaily/uniai/evaluate"
+	geminidecisions "github.com/quailyquaily/uniai/providers/gemini_decisions"
 	openaidecisions "github.com/quailyquaily/uniai/providers/openai_decisions"
 	"github.com/quailyquaily/uniai/providers/typesafe"
 )
@@ -38,7 +39,13 @@ func (c *Client) Evaluate(ctx context.Context, req evaluate.Request) (*evaluate.
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if (req.Provider == "typesafe" || req.Provider == "openai") && req.EmulationMode != evaluate.EmulationForce {
+	// Gemini is native only for the documented Decisions model IDs; any other
+	// Gemini model keeps the Chat emulation path.
+	geminiDecisions := req.Provider == "gemini" && geminidecisions.IsDecisionsModel(req.Model)
+	if geminiDecisions && req.EmulationMode == evaluate.EmulationForce {
+		return nil, fmt.Errorf("%w: gemini model %q is served only by the Decisions API and has no Chat emulation path; use emulation mode off or fallback", evaluate.ErrUnsupported, req.Model)
+	}
+	if (req.Provider == "typesafe" || req.Provider == "openai" || geminiDecisions) && req.EmulationMode != evaluate.EmulationForce {
 		req.EmulationMode = evaluate.EmulationOff
 		var out *evaluate.Result
 		var err error
@@ -55,6 +62,12 @@ func (c *Client) Evaluate(ctx context.Context, req evaluate.Request) (*evaluate.
 				return nil, initErr
 			}
 			out, err = p.Evaluate(ctx, &req)
+		case "gemini":
+			p, initErr := geminidecisions.New(geminidecisions.Config{APIKey: c.cfg.GeminiAPIKey, BaseURL: c.cfg.GeminiAPIBase, HTTPClient: c.cfg.EvaluateHTTPClient, Debug: c.cfg.Debug})
+			if initErr != nil {
+				return nil, initErr
+			}
+			out, err = p.Evaluate(ctx, &req)
 		}
 		if out != nil && out.Usage != nil {
 			if cost, ok := c.cfg.Pricing.EstimateEvaluateCost(out.Provider, out.Model, *out.Usage); ok {
@@ -64,6 +77,9 @@ func (c *Client) Evaluate(ctx context.Context, req evaluate.Request) (*evaluate.
 		return out, err
 	}
 	if req.EmulationMode == evaluate.EmulationOff {
+		if req.Provider == "gemini" {
+			return nil, fmt.Errorf("%w: provider %q has a native Evaluate path only for model %q", evaluate.ErrUnsupported, req.Provider, geminidecisions.ModelGeminiDecision1)
+		}
 		return nil, fmt.Errorf("%w: provider %q has no native Evaluate path", evaluate.ErrUnsupported, req.Provider)
 	}
 	switch req.Provider {

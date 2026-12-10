@@ -90,6 +90,19 @@ func TestEstimateEvaluateCostStrictMatching(t *testing.T) {
 			t.Fatalf("default %s: %+v %v", model, cost, ok)
 		}
 	}
+	// Gemini Decision 1: $0.10 per million input tokens of any modality, no
+	// output charge, and no alias or other provider.
+	if cost, ok := DefaultPricingCatalog().EstimateEvaluateCost("gemini", "gemini-decision-1", usage); !ok || cost.Input != 0.1 || cost.Output != 0 || cost.Total != 0.1 || cost.Currency != "USD" || !cost.Estimated {
+		t.Fatalf("default gemini-decision-1: %+v %v", cost, ok)
+	}
+	for _, target := range [][2]string{{"gemini", "gemini-decision-1-latest"}, {"gemini", "gemini-decision-2"}, {"openai", "gemini-decision-1"}, {"vertex", "gemini-decision-1"}} {
+		if cost, ok := DefaultPricingCatalog().EstimateEvaluateCost(target[0], target[1], usage); ok || cost != nil {
+			t.Fatalf("unexpected default match: %v %+v", target, cost)
+		}
+	}
+	if cost, ok := DefaultPricingCatalog().EstimateChatCost("gemini-decision-1", Usage{InputTokens: 1000}); ok || cost != nil {
+		t.Fatalf("Decisions model priced as Chat: %+v", cost)
+	}
 }
 
 func TestEvaluateNativeCost(t *testing.T) {
