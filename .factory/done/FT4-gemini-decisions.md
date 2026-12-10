@@ -106,3 +106,6 @@ notes:
 - [P3] docs/evaluate.md:148: Docs say Google gives no confidence formula, contradicting the cited API reference (NoulAnswer: max(noul, 1-noul); Choice/Score: winning probability). Cite the official definition and describe local rounding tolerance separately.
 
 Codex review: go vet ./... && go test ./... passed offline under TMPDIR (throwaway HOME), git diff --check passed, protected paths (.github/workflows/, .factory/factory.toml) and go.sum unchanged, golang.org/x/net v0.57.0 direct with a real idna call site. Worktree clean, no installs. No live Gemini calls, so upstream numeric precision and blocked-400 vs 200+prompt_feedback shape remain unverified.
+
+## factory · 2026-12-10 12:56
+Merged into `master` at `9c0cd6b` (merge of `921919c`). Tagged `v0.1.85` and pushed `master` and the tag. `go vet ./... && go test ./...` passed on the merged base. No linked issue or PR to close. Branch `factory/FT4-gemini-decisions` not deleted (`clean` not in `ship` actions).
