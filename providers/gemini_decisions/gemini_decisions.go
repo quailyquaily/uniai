@@ -82,19 +82,29 @@ func New(cfg Config) (*Provider, error) {
 	}
 	// Accept the same base forms as the Gemini Chat adapter, which shares
 	// GeminiAPIBase: a bare origin, or one ending in a version or OpenAI
-	// compatibility suffix.
-	base = strings.TrimRight(base, "/")
+	// compatibility suffix. Only the parsed path is normalized. Trimming the
+	// whole base string would let a suffix match eat into the authority
+	// ("https://v1" would become host "v1beta"), sending the key and the
+	// request body to a host the caller never configured.
+	const decisionsPath = "/v1beta/decisions"
+	path := strings.TrimRight(u.EscapedPath(), "/")
 	for _, suffix := range []string{"/v1beta/openai", "/v1/openai", "/openai", "/v1beta", "/v1"} {
-		if trimmed, ok := strings.CutSuffix(base, suffix); ok {
-			base = trimmed
+		if trimmed, ok := strings.CutSuffix(path, suffix); ok {
+			path = strings.TrimRight(trimmed, "/")
 			break
 		}
 	}
-	endpoint, err := url.Parse(base + "/v1beta/decisions")
-	if err != nil || endpoint.Host == "" {
-		return nil, fmt.Errorf("%w: gemini base URL must be an HTTP(S) URL without credentials, query or fragment", evaluate.ErrInvalidRequest)
+	built := &url.URL{Scheme: u.Scheme, Host: u.Host, RawPath: path + decisionsPath}
+	if built.Path, err = url.PathUnescape(built.RawPath); err != nil {
+		return nil, fmt.Errorf("%w: gemini base URL path is not valid", evaluate.ErrInvalidRequest)
 	}
-	cfg.BaseURL = base
+	// Check the URL that will actually be requested, after serialization,
+	// against the configured origin.
+	endpoint, err := url.Parse(built.String())
+	if err != nil || endpoint.Scheme != u.Scheme || endpoint.Host != u.Host || endpoint.User != nil || endpoint.Opaque != "" || endpoint.RawQuery != "" || endpoint.Fragment != "" {
+		return nil, fmt.Errorf("%w: gemini base URL origin could not be preserved", evaluate.ErrInvalidRequest)
+	}
+	cfg.BaseURL = strings.TrimSuffix(endpoint.String(), decisionsPath)
 	return &Provider{cfg: cfg, endpoint: endpoint, official: official}, nil
 }
 

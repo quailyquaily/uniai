@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -158,6 +159,69 @@ func TestNewValidation(t *testing.T) {
 		if IsDecisionsModel(model) {
 			t.Fatalf("%q accepted", model)
 		}
+	}
+}
+
+// The base URL's path is normalized without ever changing its scheme or
+// authority, including when the host itself looks like a trimmed suffix.
+func TestNewPreservesConfiguredOrigin(t *testing.T) {
+	for base, want := range map[string]string{
+		"https://v1":                           "https://v1/v1beta/decisions",
+		"https://v1/":                          "https://v1/v1beta/decisions",
+		"https://v1beta":                       "https://v1beta/v1beta/decisions",
+		"https://openai":                       "https://openai/v1beta/decisions",
+		"http://openai:8080":                   "http://openai:8080/v1beta/decisions",
+		"https://v1/v1":                        "https://v1/v1beta/decisions",
+		"https://v1beta/openai":                "https://v1beta/v1beta/decisions",
+		"https://openai/v1/openai/":            "https://openai/v1beta/decisions",
+		"https://gateway.example//v1":          "https://gateway.example/v1beta/decisions",
+		"https://gateway.example/proxy/v1beta": "https://gateway.example/proxy/v1beta/decisions",
+		"https://gateway.example/a%2Fb/v1":     "https://gateway.example/a%2Fb/v1beta/decisions",
+		"https://gateway.example/a%2Fv1":       "https://gateway.example/a%2Fv1/v1beta/decisions",
+		"https://gateway.example/my%20proxy/":  "https://gateway.example/my%20proxy/v1beta/decisions",
+		"https://GATEWAY.example:8443/openai":  "https://GATEWAY.example:8443/v1beta/decisions",
+		"http://[::1]:8080/v1":                 "http://[::1]:8080/v1beta/decisions",
+		"http://[fe80::1%25eth0]:8080/v1":      "http://[fe80::1%25eth0]:8080/v1beta/decisions",
+	} {
+		configured, err := url.Parse(base)
+		if err != nil {
+			t.Fatalf("%q: %v", base, err)
+		}
+		p, err := New(Config{APIKey: "k", BaseURL: base})
+		if err != nil {
+			t.Fatalf("%q: %v", base, err)
+		}
+		if p.endpoint.Scheme != configured.Scheme || p.endpoint.Host != configured.Host || p.endpoint.User != nil {
+			t.Fatalf("%q: origin changed to %s://%s", base, p.endpoint.Scheme, p.endpoint.Host)
+		}
+		if got := p.endpoint.String(); got != want {
+			t.Fatalf("%q: endpoint=%q want %q", base, got, want)
+		}
+		if p.official {
+			t.Fatalf("%q: treated as the official host", base)
+		}
+	}
+	for _, base := range []string{"https:///v1", "https:v1", "https://", "https://gateway.example/%zz/v1"} {
+		if _, err := New(Config{APIKey: "k", BaseURL: base}); !errors.Is(err, evaluate.ErrInvalidRequest) {
+			t.Fatalf("%q: %v", base, err)
+		}
+	}
+}
+
+// The request leaves for the configured host even when that host is named
+// like a path suffix. The transport is a stub; nothing is sent.
+func TestEvaluateSendsToConfiguredOrigin(t *testing.T) {
+	var got string
+	p, err := New(Config{APIKey: "test-key", BaseURL: "https://v1", HTTPClient: &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		got = r.URL.String()
+		return &http.Response{StatusCode: 500, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+	})}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = p.Evaluate(context.Background(), request())
+	if got != "https://v1/v1beta/decisions" {
+		t.Fatalf("request sent to %q", got)
 	}
 }
 
