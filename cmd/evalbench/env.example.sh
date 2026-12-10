@@ -30,6 +30,10 @@ export OPENAI_API_BASE=https://api.openai.com/v1
 export TYPESAFE_API_KEY=""
 export TYPESAFE_API_BASE=https://api.typesafe.ai/v1
 
+# Gemini Decisions 原生接口凭证。API base 不包含 /v1beta，留空使用 SDK 默认值。
+export GEMINI_API_KEY=""
+export GEMINI_API_BASE=""
+
 # Jina 分类接口凭证。API base 不包含 /v1。
 export JINA_API_KEY=""
 export JINA_API_BASE=https://api.jina.ai
@@ -45,6 +49,7 @@ export JINA_API_BASE=https://api.jina.ai
 #   go run ./cmd/evalbench --preset jev --output out/eval-jev.json
 #   go run ./cmd/evalbench --preset gpt-6-luna --output out/eval-gpt-6-luna.json
 #   go run ./cmd/evalbench --preset gpt-6-luna-decisions --output out/eval-gpt-6-luna-decisions.json
+#   go run ./cmd/evalbench --preset gemini-decision-1 --output out/eval-gemini-decision-1.json
 # 256 是当前单题案例的生成上限；自定义多题案例可用 --max-tokens 覆盖。
 
 # 自定义 Jina 使用 --preset "" --provider jina；可用 --model jina-embeddings-v5-text-nano 切换模型。
@@ -65,8 +70,7 @@ export JINA_API_BASE=https://api.jina.ai
 
 # 其他 Chat provider：清除 EVALUATE_PRESET，设置 provider、model 和 force 模式，
 # 再按所选 provider 填写对应凭证。API base 不填时使用 SDK 默认值。
-# export GEMINI_API_KEY=""
-# export GEMINI_API_BASE=""
+# Gemini Chat 模型共用上面的 GEMINI_API_KEY / GEMINI_API_BASE。
 # export ANTHROPIC_API_KEY=""
 # export ANTHROPIC_API_BASE=""
 # export AZURE_OPENAI_API_KEY=""

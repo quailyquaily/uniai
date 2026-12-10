@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# compare.sh — 跑四个默认预设（同一份 614 条数据集）并横向对比。
+# compare.sh — 跑五个默认预设（同一份 614 条数据集）并横向对比。
 #
 # 用法（在仓库任意目录执行）：
 #   bash cmd/evalbench/compare.sh                 # 全量 614 条
@@ -10,6 +10,7 @@
 # 凭证（按预设需要的环境变量，缺少对应 key 的预设会被跳过）：
 #   gpt-4o-mini / gpt-6-luna / gpt-6-luna-decisions -> OPENAI_API_KEY（共用 OPENAI_API_BASE）
 #   jev                          -> TYPESAFE_API_KEY
+#   gemini-decision-1            -> GEMINI_API_KEY（可选 GEMINI_API_BASE）
 # 参考 cmd/evalbench/env.example.sh。
 #
 # 报告写到 $EVALBENCH_OUT（默认 out/）：eval-<preset>.json，
@@ -17,7 +18,7 @@
 set -euo pipefail
 
 usage() {
-  sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
   exit 0
 }
 [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]] && usage
@@ -27,8 +28,8 @@ ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 cd "$ROOT"
 
 OUT_DIR="${EVALBENCH_OUT:-out}"
-PRESETS=(gpt-4o-mini jev gpt-6-luna gpt-6-luna-decisions)
-KEY_ENV=(OPENAI_API_KEY TYPESAFE_API_KEY OPENAI_API_KEY OPENAI_API_KEY)
+PRESETS=(gpt-4o-mini jev gpt-6-luna gpt-6-luna-decisions gemini-decision-1)
+KEY_ENV=(OPENAI_API_KEY TYPESAFE_API_KEY OPENAI_API_KEY OPENAI_API_KEY GEMINI_API_KEY)
 
 if [[ $# -gt 0 ]]; then
   EXTRA=("$@")

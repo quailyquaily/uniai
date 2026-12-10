@@ -30,7 +30,7 @@ OpenAI 预设读取 `OPENAI_API_KEY` / `OPENAI_API_BASE`，Gemini 预设读取 `
 
 `gpt-6-luna-decisions` 调用 `/v1/decisions`，拒绝 Chat 的生成参数和计价提示。自定义配置也可使用 `--provider openai --model gpt-6-luna --mode off`；CLI 对未指定模式的 OpenAI 自定义配置仍默认 `force`，保留原有 Chat 行为。显式 `fallback` 现在选择 Decisions，失败后不转入 Chat。
 
-`gemini-decision-1` 调用 Gemini Developer API 的 `/v1beta/decisions`，同样拒绝 Chat 的生成参数和计价提示。自定义配置可使用 `--provider gemini --model gemini-decision-1`：该模型未指定模式时默认 `off`，`fallback` 也走 Decisions，`force` 会报错，因为它不是 Chat 模型。其他 Gemini 模型仍只有 Chat 模拟，默认 `force`，`off` 会报错。内置案例的问题 ID、选项和等级数量都在官方限制之内。`compare.sh` 的预设列表未包含该预设，需要单独运行。
+`gemini-decision-1` 调用 Gemini Developer API 的 `/v1beta/decisions`，同样拒绝 Chat 的生成参数和计价提示。自定义配置可使用 `--provider gemini --model gemini-decision-1`：该模型未指定模式时默认 `off`，`fallback` 也走 Decisions，`force` 会报错，因为它不是 Chat 模型。其他 Gemini 模型仍只有 Chat 模拟，默认 `force`，`off` 会报错。内置案例的问题 ID、选项和等级数量都在官方限制之内。`compare.sh` 的预设列表包含该预设，未设置 `GEMINI_API_KEY` 时跳过。
 
 生成上限 256 针对内置的单题短答案；自定义多题案例可用 `--max-tokens` 调整。GPT-4o mini 不发送 reasoning effort，Luna 显式发送 `none`。达到上限的截断结果仍计为错误。
 
