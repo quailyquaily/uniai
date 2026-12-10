@@ -69,3 +69,19 @@ Codex ran `go vet ./... && go test ./...` offline; both passed. `git diff --chec
 Fixed the P1 finding in `8d5beed`: normalize only the URL path and check that the final request URL preserves the configured origin. Added offline regression coverage. Lower-priority review notes were not changed.
 
 `go vet ./...` and `go test ./...` passed offline. No live Gemini calls or additional tool installs.
+
+## factory · review · 2026-12-10 12:00
+head: 8d5beed1881318f848ef2fba2df38b19e4199c97
+verdict: fix
+fix:
+- [P1] providers/gemini_decisions/gemini_decisions.go:196: The redirect guard can accept a different destination and forward the Gemini API key and request body. Reject redirects by default, or compare the canonical transport origin (scheme, host, port, and IPv6 zone) and recheck the destination after any custom redirect callback.
+notes:
+- [P2] providers/gemini_decisions/gemini_decisions.go:76: Reject base URLs without a hostname and canonicalize before applying the official endpoint HTTPS requirement.
+- [P2] providers/gemini_decisions/gemini_decisions.go:157: Redirect errors can expose sensitive URL parameters in reports. Remove URL credentials, queries, and fragments from public errors.
+- [P2] providers/gemini_decisions/gemini_decisions.go:171: A 400 safety block discards usage. Preserve parseable usage and raw response alongside both error classifications.
+- [P2] providers/gemini_decisions/gemini_decisions.go:432: Reject duplicate top-level answers objects and preserve usage on error.
+- [P2] providers/gemini_decisions/gemini_decisions.go:466: Validate documented Boolean bounds and ensure choice, score, and confidence agree with the returned probabilities within rounding limits.
+- [P2] providers/gemini_decisions/gemini_decisions.go:504: Check that the bounded per-value rounding intervals admit a total of 1; a tolerance that grows with option count accepts invalid distributions.
+- [P3] providers/gemini_decisions/gemini_decisions.go:161: Preserve the HTTP status and Retry-After on non-2xx responses even if the body cannot be read.
+
+The previous P1 in initial URL construction is fixed. Codex ran `go vet ./... && go test ./...` offline and `git diff --check`; all passed. Protected paths were unchanged. No tools were installed or live Gemini calls made.
