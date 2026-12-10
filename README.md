@@ -12,7 +12,7 @@
 - Multimodal chat input via `Message.Parts` (`text`, `image_url`, `image_base64`) with provider-aware validation.
 - Streaming support via callback — same `Chat()` signature, opt-in with `WithOnStream`.
 - Embedding, image, audio transcription, speech synthesis, rerank, and classify helpers with provider-specific options.
-- Structured judgments with native TypeSafe/Jev and Chat emulation, including self-hosted Qwen (see [`docs/evaluate.md`](docs/evaluate.md)).
+- Structured judgments with native TypeSafe/Jev, OpenAI Decisions, Gemini Decisions, and Chat emulation, including self-hosted Qwen (see [`docs/evaluate.md`](docs/evaluate.md)).
 - Optional OpenAI-compatible adapter to reuse the official `github.com/openai/openai-go/v3` request types.
 - Tool calling with emulation, to support models which do not natively support tool calling (see [`docs/tool_emulation.md`](docs/tool_emulation.md)).
 - Prompt-cache usage reporting and explicit cache boundaries for supported providers (see [`docs/cache.md`](docs/cache.md)).
@@ -863,6 +863,18 @@ client := uniai.New(uniai.Config{
 
 The native adapter sends text or JSON-encoded state to `/v1/decisions`. It supports all three question kinds; a refusal returns an error with usage and raw response preserved. Image inputs are not yet mapped.
 
+To use Gemini Decisions, select provider `gemini` with the Decisions model:
+
+```go
+client := uniai.New(uniai.Config{
+    GeminiAPIKey: "...",
+    EvaluateProvider: "gemini",
+    EvaluateModel: "gemini-decision-1",
+})
+```
+
+This calls `POST /v1beta/decisions` on the Gemini Developer API with the existing `GeminiAPIKey` and `GeminiAPIBase`, sending the key in the `x-goog-api-key` header. Only the exact model ID `gemini-decision-1` selects the native path; Google lists no alias. All three question kinds are supported, with probabilities and per-answer confidence in `ProviderMetadata["gemini"]`. A blocked input or an invalid answer returns an error with usage preserved when the response carries it. State is sent as text; image, audio, video, and PDF input blocks are not mapped, and Vertex AI is not supported. Checked on 2026-12-10 against the [Decisions API guide](https://aistudio.google.com/docs/decisions-api).
+
 To run the same questions through a self-hosted OpenAI-compatible Chat service:
 
 ```go
@@ -875,7 +887,7 @@ client := uniai.New(uniai.Config{
 })
 ```
 
-`off` requires native Evaluate (`typesafe` or `openai`); `fallback` selects Chat only when the chosen provider has no native path; `force` selects Chat directly. OpenAI-compatible Chat services must use `force` now that `openai` has a native Decisions path. Native errors never trigger Chat fallback. Jev and Decisions return `ProbabilityTrue`; emulation returns `BooleanValue` without invented probabilities. See [Evaluate usage and generation controls](docs/evaluate.md).
+`off` requires native Evaluate (`typesafe`, `openai`, or `gemini` with `gemini-decision-1`); `fallback` selects Chat only when the chosen provider has no native path; `force` selects Chat directly. OpenAI-compatible Chat services must use `force` now that `openai` has a native Decisions path. `gemini-decision-1` is not a chat model, so `force` with it returns `ErrUnsupported`; other Gemini models keep Chat emulation under `fallback` and `force`. Native errors never trigger Chat fallback. Jev and Decisions return `ProbabilityTrue`; emulation returns `BooleanValue` without invented probabilities. See [Evaluate usage and generation controls](docs/evaluate.md).
 
 Use [`cmd/evalbench`](cmd/evalbench/README.md) to benchmark latency and judgments with credentials from environment variables. It includes 614 labeled cases across 18 scenarios, balanced Chinese and Japanese subsets, per-call answers, latency percentiles, and JSON reports:
 

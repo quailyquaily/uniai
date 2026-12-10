@@ -12,6 +12,7 @@ import (
 	"github.com/quailyquaily/uniai"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/evaluate"
+	geminidecisions "github.com/quailyquaily/uniai/providers/gemini_decisions"
 )
 
 type cliOptions struct {
@@ -28,10 +29,10 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	o := cliOptions{}
 	fs := flag.NewFlagSet("evalbench", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.StringVar(&o.preset, "preset", getenv("EVALUATE_PRESET"), "comparison preset: gpt-4o-mini|jev|gpt-6-luna|gpt-6-luna-decisions; empty uses custom configuration")
+	fs.StringVar(&o.preset, "preset", getenv("EVALUATE_PRESET"), "comparison preset: gpt-4o-mini|jev|gpt-6-luna|gpt-6-luna-decisions|gemini-decision-1; empty uses custom configuration")
 	provider := fs.String("provider", getenv("EVALUATE_PROVIDER"), "Evaluate provider (default typesafe)")
 	model := fs.String("model", getenv("EVALUATE_MODEL"), "model; required for Chat emulation")
-	mode := fs.String("mode", getenv("EVALUATE_EMULATION_MODE"), "off|fallback|force (default off for typesafe, force for Chat)")
+	mode := fs.String("mode", getenv("EVALUATE_EMULATION_MODE"), "off|fallback|force (default off for typesafe and Gemini Decisions models, force for Chat)")
 	effort := fs.String("reasoning-effort", getenv("EVALUATE_REASONING_EFFORT"), "Chat reasoning effort; empty leaves provider default")
 	tokens := fs.String("max-tokens", getenv("EVALUATE_MAX_TOKENS"), "positive Chat generation token limit")
 	timeout := fs.String("timeout", getenv("EVALUATE_TIMEOUT"), "per-call duration, e.g. 90s (default 90s)")
@@ -74,6 +75,11 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 			values["reasoning-effort"] = "none"
 		case "gpt-6-luna-decisions":
 			values["model"] = "gpt-6-luna"
+			values["mode"] = "off"
+			values["max-tokens"] = ""
+		case "gemini-decision-1":
+			values["provider"] = "gemini"
+			values["model"] = geminidecisions.ModelGeminiDecision1
 			values["mode"] = "off"
 			values["max-tokens"] = ""
 		default:
@@ -126,10 +132,13 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	if o.request.Model == "" && !o.list {
 		return o, fmt.Errorf("set EVALUATE_MODEL, %s or --model", modelEnv)
 	}
+	// Gemini is native only for a documented Decisions model, which has no Chat
+	// path; every other Gemini model is Chat only.
+	geminiDecisions := o.request.Provider == "gemini" && geminidecisions.IsDecisionsModel(o.request.Model)
 	o.request.EmulationMode = evaluate.EmulationMode(strings.TrimSpace(*mode))
 	if o.request.EmulationMode == "" {
 		o.request.EmulationMode = evaluate.EmulationForce
-		if o.request.Provider == "typesafe" || o.request.Provider == "jina" {
+		if o.request.Provider == "typesafe" || o.request.Provider == "jina" || geminiDecisions {
 			o.request.EmulationMode = evaluate.EmulationOff
 		}
 	}
@@ -144,7 +153,10 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	if o.request.Provider == "jina" && o.request.EmulationMode != evaluate.EmulationOff {
 		return o, fmt.Errorf("jina uses Classify; Chat emulation mode must be off")
 	}
-	if o.request.Provider != "typesafe" && o.request.Provider != "jina" && o.request.Provider != "openai" && o.request.EmulationMode == evaluate.EmulationOff {
+	if geminiDecisions && o.request.EmulationMode == evaluate.EmulationForce {
+		return o, fmt.Errorf("gemini model %s is served only by the Decisions API and has no Chat path; use off or fallback", o.request.Model)
+	}
+	if o.request.Provider != "typesafe" && o.request.Provider != "jina" && o.request.Provider != "openai" && !geminiDecisions && o.request.EmulationMode == evaluate.EmulationOff {
 		return o, fmt.Errorf("%s has no native Evaluate path; use force or fallback", o.request.Provider)
 	}
 	if *effort != "" || *tokens != "" {
@@ -169,7 +181,7 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 			o.request.EmulationOptions.MaxTokens = &v
 		}
 	}
-	native := o.request.Provider == "typesafe" || o.request.Provider == "jina" || (o.request.Provider == "openai" && o.request.EmulationMode != evaluate.EmulationForce)
+	native := o.request.Provider == "typesafe" || o.request.Provider == "jina" || (o.request.Provider == "openai" && o.request.EmulationMode != evaluate.EmulationForce) || geminiDecisions
 	if native && (o.request.EmulationOptions != nil || o.request.InferenceProvider != "") {
 		return o, fmt.Errorf("%s does not accept Chat emulation options or inference-provider", o.request.Provider)
 	}

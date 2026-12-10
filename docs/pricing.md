@@ -384,6 +384,10 @@ evaluate:
     model: gpt-6-luna
     input_usd_per_million: 0.10
     output_usd_per_million: 0
+  - inference_provider: gemini
+    model: gemini-decision-1
+    input_usd_per_million: 0.10
+    output_usd_per_million: 0
   - inference_provider: typesafe
     model: jev-1.13.0
     aliases: [jev-latest, jev-preview]
@@ -400,6 +404,19 @@ The OpenAI Decisions standard rates were checked on 2026-10-13 against the
 This estimate excludes regional processing and long-context multipliers. Set a
 custom Evaluate rule when those rates apply; the Chat rate for the same model
 does not affect Decisions pricing.
+
+The Gemini Decision 1 rate was checked on 2026-12-10 against the
+[pricing page](https://aistudio.google.com/docs/pricing#gemini-decision) and the
+[model page](https://aistudio.google.com/docs/models/gemini-decision-1#pricing).
+The paid tier charges $0.10 per million input tokens for text, image, video,
+audio, and PDF input alike. The API generates no output tokens, so the output
+rate is 0. Shared input is billed once per request; each question adds its own
+instructions and criteria. There is no context caching, Batch, Flex, Priority,
+or long-context rate for this model, and Google lists no alias or dated ID, so
+the rule matches `gemini-decision-1` on provider `gemini` only. The estimate
+does not model the free tier, where the same call is free of charge; override
+or clear the Evaluate rule when a key is on the free tier. The model is not in
+the `chat` group, because it does not serve Chat.
 
 Chat-emulated Evaluate uses the `chat` group and the existing Chat cache rates.
 Its `Request.InferenceProvider` is a Chat pricing hint; it does not change the
