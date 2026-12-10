@@ -1,3 +1,7 @@
+---
+branch: factory/FT4-gemini-decisions
+round: 1
+---
 # Gemini Decisions for Evaluate
 
 ## lyricat · 2026-12-10 10:17
@@ -33,3 +37,16 @@ Mapping, following `providers/openai_decisions` where the two APIs agree and Goo
 Follow the AGENTS.md compatibility checks. Tests: offline `httptest` or transport tests for the request path, headers and body for all three kinds, a successful result, an HTTP error, a refusal, invalid probabilities, and the routing rules above (`gemini` + Decisions model goes native; `gemini` + chat model is unchanged; force emulation with a Decisions model errors). Add a pricing test for the new rule. No live API calls.
 
 Docs: `docs/evaluate.md` (native paths now three), `README.md`, `docs/pricing.md` and the `pricing.example.yaml` header, with source links and the check date. Report confirmed behaviour, gaps and anything the docs leave open separately.
+
+## factory · plan · 2026-12-10 10:58
+- **Behaviour:** Route the documented Gemini Decision 1 model to native Evaluate with existing Gemini configuration; other Gemini models retain Chat fallback and remain unsupported with emulation off. Reject forced Chat for Decision 1. Serialize questions deterministically, validate official-host limits, map Boolean/Choice/Score, and preserve usage when a response is invalid or blocked.
+- **Scope:** Gemini Developer API with text state, evalbench, pricing and documentation. No Vertex AI, new public types, or live provider calls.
+- **Decisions:** Use Google's documented exact model ID and API contract. Preserve existing question descriptions where the wire types permit, expose confidence as provider metadata, and price at the documented paid tier.
+- **Checking:** Offline wire, response validation, routing, evalbench and pricing tests. Run `go vet ./... && go test ./...`.
+
+## factory · 2026-12-10 10:58
+Built in `611a9f7` using Claude Code, resuming the stopped build. Native `gemini-decision-1` support uses `POST /v1beta/decisions` with `x-goog-api-key`. Added Boolean, Choice and zero-based Score mapping, probabilities, confidence metadata, usage and cost estimation, official-host validation, and an evalbench preset. Other Gemini models retain Chat emulation; forcing Chat for Decision 1 returns an error.
+
+Google's API guide, reference, model and pricing snapshots checked on 2026-12-10 are linked in the docs. The paid rate is $0.10 per million input tokens, with no output charge. Free-tier pricing, multimodal state and Vertex AI are not supported by this integration. The official docs disagree on the safety-block response shape; both documented forms are handled. Probability normalization allows for rounding in Google's examples.
+
+`go vet ./... && go test ./...` passed offline. No live API calls, so upstream acceptance and which block format is returned were not checked. No non-pinned installs.
