@@ -873,7 +873,7 @@ client := uniai.New(uniai.Config{
 })
 ```
 
-This calls `POST /v1beta/decisions` on the Gemini Developer API with the existing `GeminiAPIKey` and `GeminiAPIBase`, sending the key in the `x-goog-api-key` header. Only the exact model ID `gemini-decision-1` selects the native path; Google lists no alias. All three question kinds are supported, with probabilities and per-answer confidence in `ProviderMetadata["gemini"]`. A blocked input or an invalid answer returns an error with usage preserved when the response carries it. State is sent as text; image, audio, video, and PDF input blocks are not mapped, and Vertex AI is not supported. Checked on 2026-12-10 against the [Decisions API guide](https://aistudio.google.com/docs/decisions-api).
+This calls `POST /v1beta/decisions` on the Gemini Developer API with the existing `GeminiAPIKey` and `GeminiAPIBase`, sending the key in the `x-goog-api-key` header. Only the exact model ID `gemini-decision-1` selects the native path; Google lists no alias. All three question kinds are supported, with probabilities and per-answer confidence in `ProviderMetadata["gemini"]`. A blocked input or an invalid answer returns an error with usage preserved when the response carries it; answers that repeat a key or disagree with their own probabilities are rejected. Redirects are never followed, so the key and state go only to the configured endpoint. State is sent as text; image, audio, video, and PDF input blocks are not mapped, and Vertex AI is not supported. Checked on 2026-12-10 against the [Decisions API guide](https://aistudio.google.com/docs/decisions-api).
 
 To run the same questions through a self-hosted OpenAI-compatible Chat service:
 

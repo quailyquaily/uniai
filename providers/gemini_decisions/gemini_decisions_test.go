@@ -132,6 +132,16 @@ func TestNewValidation(t *testing.T) {
 		{APIKey: "k", BaseURL: "https://example.com#x"},
 		{APIKey: "k", BaseURL: "example.com"},
 		{APIKey: "k", BaseURL: "http://generativelanguage.googleapis.com"},
+		// The official host is recognized in every spelling the transport
+		// resolves to it, and may not be reached over plain HTTP.
+		{APIKey: "k", BaseURL: "http://GenerativeLanguage.GoogleAPIs.com.:8080/v1beta"},
+		{APIKey: "k", BaseURL: "http://ｇenerativelanguage.googleapis.com"},
+		{APIKey: "k", BaseURL: "http://generativelanguage.googleapis。com"},
+		// No hostname.
+		{APIKey: "k", BaseURL: "https://:443"},
+		{APIKey: "k", BaseURL: "https://:443/v1beta"},
+		{APIKey: "k", BaseURL: "https://."},
+		{APIKey: "k", BaseURL: "https://.example.com"},
 	} {
 		if _, err := New(cfg); !errors.Is(err, evaluate.ErrInvalidRequest) {
 			t.Fatalf("%+v: %v", cfg, err)
@@ -143,12 +153,15 @@ func TestNewValidation(t *testing.T) {
 		"https://generativelanguage.googleapis.com/v1beta/openai": "https://generativelanguage.googleapis.com/v1beta/decisions",
 		"http://127.0.0.1:8080/v1":                                "http://127.0.0.1:8080/v1beta/decisions",
 		"https://gateway.example/gemini":                          "https://gateway.example/gemini/v1beta/decisions",
+		"https://ｇenerativelanguage.googleapis.com":               "https://%EF%BD%87enerativelanguage.googleapis.com/v1beta/decisions",
+		"https://GENERATIVELANGUAGE.googleapis.com.":              "https://GENERATIVELANGUAGE.googleapis.com./v1beta/decisions",
+		"https://bücher.example/v1":                               "https://b%C3%BCcher.example/v1beta/decisions",
 	} {
 		p, err := New(Config{APIKey: "k", BaseURL: base})
 		if err != nil || p.endpoint.String() != want {
 			t.Fatalf("%q: endpoint=%v err=%v", base, p, err)
 		}
-		if p.official != strings.Contains(want, officialHost) {
+		if p.official != strings.Contains(strings.ToLower(want), "enerativelanguage.googleapis.com") {
 			t.Fatalf("%q: official=%v", base, p.official)
 		}
 	}
@@ -358,6 +371,39 @@ func TestHTTPErrors(t *testing.T) {
 	}
 }
 
+type failingBody struct{}
+
+func (failingBody) Read([]byte) (int, error) { return 0, errors.New("connection reset") }
+func (failingBody) Close() error             { return nil }
+
+// A failure whose body cannot be read still reports its status and Retry-After.
+func TestHTTPErrorWithUnreadableBody(t *testing.T) {
+	for _, status := range []int{429, 503} {
+		p, err := New(Config{APIKey: "test-key", BaseURL: "https://service.example", HTTPClient: &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: status, Header: http.Header{"Retry-After": {"7"}}, Body: failingBody{}}, nil
+		})}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := p.Evaluate(context.Background(), request())
+		var apiErr *evaluate.APIError
+		if out != nil || !errors.As(err, &apiErr) || apiErr.Provider != "gemini" || apiErr.StatusCode != status || apiErr.RetryAfter != "7" || apiErr.Body != nil {
+			t.Fatalf("%d: out=%v err=%#v", status, out, err)
+		}
+		if !strings.Contains(err.Error(), "connection reset") || errors.Is(err, evaluate.ErrInvalidResponse) {
+			t.Fatalf("%d: %v", status, err)
+		}
+	}
+	// A successful status with an unreadable body is not an HTTP failure.
+	p, _ := New(Config{APIKey: "test-key", BaseURL: "https://service.example", HTTPClient: &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: failingBody{}}, nil
+	})}})
+	var apiErr *evaluate.APIError
+	if out, err := p.Evaluate(context.Background(), request()); out != nil || err == nil || errors.As(err, &apiErr) {
+		t.Fatalf("out=%v err=%v", out, err)
+	}
+}
+
 func TestBlockedInput(t *testing.T) {
 	// Guide form: HTTP 400 with a string error code.
 	for _, code := range []string{"safety", "prohibited_content", "blocklist", "image_safety", "content_blocked"} {
@@ -370,6 +416,34 @@ func TestBlockedInput(t *testing.T) {
 		if !strings.Contains(err.Error(), "input blocked ("+code+")") || strings.Contains(err.Error(), "secret") {
 			t.Fatal(err)
 		}
+	}
+	// A blocked 400 that carries usage keeps it, with the raw body, under both
+	// error classifications.
+	for body, wantUsage := range map[string]bool{
+		`{"error":{"code":"safety","message":"secret detail"},"usage":{"total_input_tokens":12,"total_output_tokens":0}}`: true,
+		`{"error":{"code":"safety"},"usage":{"total_input_tokens":-1}}`:                                                   false,
+		`{"error":{"code":"safety"},"usage":{"total_input_tokens":"12"}}`:                                                 false,
+		`{"error":{"code":"safety"},"usage":{"total_input_tokens":1,"total_input_tokens":12}}`:                            false,
+		`{"error":{"code":"safety"},"usage":{"total_input_tokens":1},"Usage":{"total_input_tokens":12}}`:                  false,
+	} {
+		out, err := respond(t, 400, body).Evaluate(context.Background(), request())
+		var apiErr *evaluate.APIError
+		if !errors.Is(err, evaluate.ErrInvalidResponse) || !errors.As(err, &apiErr) || apiErr.StatusCode != 400 || string(apiErr.Body) != body || strings.Contains(err.Error(), "secret") {
+			t.Fatalf("%s: err=%v", body, err)
+		}
+		if !wantUsage {
+			if out != nil {
+				t.Fatalf("%s: out=%+v", body, out)
+			}
+			continue
+		}
+		if out == nil || out.Answers != nil || *out.Usage.InputTokens != 12 || *out.Usage.TotalTokens != 12 || string(out.Raw) != body || out.Provider != "gemini" || out.Model != ModelGeminiDecision1 {
+			t.Fatalf("%s: out=%+v", body, out)
+		}
+	}
+	// Usage on any other failure is not turned into a result.
+	if out, _ := respond(t, 400, `{"error":{"code":"invalid_argument"},"usage":{"total_input_tokens":12}}`).Evaluate(context.Background(), request()); out != nil {
+		t.Fatalf("out=%+v", out)
 	}
 	// The same code on another status, or an undocumented code, stays a plain HTTP failure.
 	for status, body := range map[int]string{403: `{"error":{"code":"safety"}}`, 400: `{"error":{"code":"invalid_argument"}}`} {
@@ -436,6 +510,37 @@ func TestInvalidResponses(t *testing.T) {
 		"score out of range":    replace(`"score":1.12`, `"score":2.5`),
 		"missing score":         replace(`"score":1.12,`, ``),
 		"string number":         replace(`"score":1.12`, `"score":"1.12"`),
+
+		// Repeated keys: encoding/json would silently keep the last value.
+		"duplicate answers object":      replace(`"usage":{`, `"answers":{},"usage":{`),
+		"duplicate answers, other case": replace(`"usage":{`, `"Answers":{},"usage":{`),
+		"duplicate prompt_feedback":     replace(`"usage":{`, `"prompt_feedback":{"block_reason":""},"prompt_feedback":{},"usage":{`),
+		"duplicate answer field":        replace(`"noul":0.03`, `"noul":0.9,"noul":0.03`),
+		"duplicate field, other case":   replace(`"noul":0.03`, `"NOUL":0.9,"noul":0.03`),
+		"duplicate confidence":          replace(`"confidence":0.97`, `"confidence":0.5,"confidence":0.97`),
+		"duplicate probability":         replace(`"billing":0.99`, `"billing":0.5,"billing":0.99`),
+		"duplicate score level":         replace(`"0":0.03`, `"0":0.9,"0":0.03`),
+
+		// Documented noul bounds are 0.01 to 0.99.
+		"noul below bound": replace(`"noul":0.03,"confidence":0.97`, `"noul":0,"confidence":1`),
+		"noul 0.009":       replace(`"noul":0.03,"confidence":0.97`, `"noul":0.009,"confidence":0.991`),
+		"noul above bound": replace(`"noul":0.03,"confidence":0.97`, `"noul":1,"confidence":1`),
+
+		// Headline values and confidence must agree with the probabilities.
+		"noul confidence":       replace(`"noul":0.03,"confidence":0.97`, `"noul":0.03,"confidence":0.95`),
+		"noul low confidence":   replace(`"noul":0.03,"confidence":0.97`, `"noul":0.03,"confidence":0.03`),
+		"choice not the top":    replace(`"choice":"billing","probabilities":{"billing":0.99,"other team":0.01},"confidence":0.99`, `"choice":"other team","probabilities":{"billing":0.99,"other team":0.01},"confidence":0.01`),
+		"choice confidence":     replace(`"other team":0.01},"confidence":0.99`, `"other team":0.01},"confidence":0.9`),
+		"score not expectation": replace(`"score":1.12`, `"score":1.2`),
+		"score is the mode":     replace(`"score":1.12`, `"score":1`),
+		"score confidence":      replace(`"2":0.15},"confidence":0.83`, `"2":0.15},"confidence":0.8`),
+		"score confidence low":  replace(`"2":0.15},"confidence":0.83`, `"2":0.15},"confidence":0.15`),
+
+		// Rounding intervals must admit a total of 1.
+		"sum above rounding":     replace(`"0":0.03,"1":0.83,"2":0.15`, `"0":0.03,"1":0.83,"2":0.16`),
+		"sum below rounding":     replace(`"0":0.03,"1":0.83,"2":0.15`, `"0":0.03,"1":0.83,"2":0.12`),
+		"three-decimal sum":      replace(`"billing":0.99,"other team":0.01`, `"billing":0.993,"other team":0.003`),
+		"three-decimal sum high": replace(`"billing":0.99,"other team":0.01`, `"billing":0.993,"other team":0.009`),
 	}
 	for name, body := range withUsage {
 		t.Run(name, func(t *testing.T) {
@@ -453,6 +558,11 @@ func TestInvalidResponses(t *testing.T) {
 		"missing usage":  `{"answers":{}}`,
 		"negative usage": replace(`"total_input_tokens":324`, `"total_input_tokens":-1`),
 		"usage type":     replace(`"total_input_tokens":324`, `"total_input_tokens":"324"`),
+		// Which usage is meant cannot be told, so none is reported.
+		"duplicate usage":            replace(`"usage":{`, `"usage":{"total_input_tokens":1},"usage":{`),
+		"duplicate usage other case": replace(`"usage":{`, `"Usage":{"total_input_tokens":1},"usage":{`),
+		"duplicate usage field":      replace(`"total_input_tokens":324`, `"total_input_tokens":1,"total_input_tokens":324`),
+		"duplicate usage field case": replace(`"total_input_tokens":324`, `"Total_Input_Tokens":1,"total_input_tokens":324`),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if out, err := respond(t, 200, body).Evaluate(context.Background(), request()); out != nil || !errors.Is(err, evaluate.ErrInvalidResponse) {
@@ -470,49 +580,159 @@ func TestPartialUsageIsNotInvented(t *testing.T) {
 	}
 }
 
-func TestRedirectsStayOnOrigin(t *testing.T) {
-	var leaked []string
-	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+// Values that agree within the rounding of two- and three-decimal numbers
+// are accepted, including distributions of many options.
+func TestRoundedResponsesAreAccepted(t *testing.T) {
+	const usage = `"usage":{"total_input_tokens":1,"total_output_tokens":0}`
+	options := func(n int) map[string]any {
+		out := make(map[string]any, n)
+		for i := range n {
+			out[fmt.Sprintf("o%d", i)] = nil
+		}
+		return out
+	}
+	uniform := func(n int, value string) string {
+		parts := make([]string, n)
+		for i := range parts {
+			parts[i] = fmt.Sprintf(`"o%d":%s`, i, value)
+		}
+		return strings.Join(parts, ",")
+	}
+	boolean := evaluate.Question{Kind: evaluate.Boolean, Instructions: "Q?"}
+	three := evaluate.Question{Kind: evaluate.Choice, Instructions: "Q?", Options: options(3)}
+	score := evaluate.Question{Kind: evaluate.Score, Instructions: "Q?", Levels: []any{"a", "b", "c"}}
+	for _, tc := range []struct {
+		name     string
+		question evaluate.Question
+		answer   string
+		valid    bool
+	}{
+		{"noul bounds", boolean, `{"type":"noul","noul":0.01,"confidence":0.99}`, true},
+		{"noul upper bound", boolean, `{"type":"noul","noul":0.99,"confidence":0.99}`, true},
+		{"noul three decimals", boolean, `{"type":"noul","noul":0.034,"confidence":0.97}`, true},
+		{"noul near half", boolean, `{"type":"noul","noul":0.5,"confidence":0.5}`, true},
+		{"thirds", three, `{"type":"choice","choice":"o1","probabilities":{"o0":0.33,"o1":0.33,"o2":0.33},"confidence":0.33}`, true},
+		{"thirds, three decimals", three, `{"type":"choice","choice":"o0","probabilities":{"o0":0.333,"o1":0.333,"o2":0.333},"confidence":0.33}`, true},
+		{"near tie", three, `{"type":"choice","choice":"o1","probabilities":{"o0":0.34,"o1":0.33,"o2":0.33},"confidence":0.33}`, true},
+		{"clear loser chosen", three, `{"type":"choice","choice":"o1","probabilities":{"o0":0.36,"o1":0.32,"o2":0.32},"confidence":0.32}`, false},
+		{"certain", three, `{"type":"choice","choice":"o0","probabilities":{"o0":1,"o1":0,"o2":0},"confidence":1}`, true},
+		// 200 options of 0.005 each may each be reported as 0.01 or 0.
+		{"200 rounded up", evaluate.Question{Kind: evaluate.Choice, Instructions: "Q?", Options: options(200)}, `{"type":"choice","choice":"o7","probabilities":{` + uniform(200, "0.01") + `},"confidence":0.01}`, true},
+		{"200 rounded down", evaluate.Question{Kind: evaluate.Choice, Instructions: "Q?", Options: options(200)}, `{"type":"choice","choice":"o7","probabilities":{` + uniform(200, "0") + `},"confidence":0}`, true},
+		// No 255 values of at most 0.0035 total 1, whatever the rounding.
+		{"255 too small", evaluate.Question{Kind: evaluate.Choice, Instructions: "Q?", Options: options(255)}, `{"type":"choice","choice":"o7","probabilities":{` + uniform(255, "0.003") + `},"confidence":0.003}`, false},
+		// The old allowance of 0.005 per option accepted this total of 1.5.
+		{"100 options summing to 1.5", evaluate.Question{Kind: evaluate.Choice, Instructions: "Q?", Options: options(100)}, `{"type":"choice","choice":"o7","probabilities":{` + uniform(100, "0.015") + `},"confidence":0.015}`, false},
+		{"score expectation", score, `{"type":"score","score":1.5,"probabilities":{"0":0,"1":0.5,"2":0.5},"confidence":0.5}`, true},
+		{"score rounding edge", score, `{"type":"score","score":1.13,"probabilities":{"0":0.03,"1":0.83,"2":0.15},"confidence":0.83}`, true},
+		{"score past rounding", score, `{"type":"score","score":1.14,"probabilities":{"0":0.03,"1":0.83,"2":0.15},"confidence":0.83}`, false},
+		{"score endpoint", score, `{"type":"score","score":2,"probabilities":{"0":0,"1":0,"2":1},"confidence":1}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"answers":{"q":` + tc.answer + `},` + usage + `}`
+			out, err := respond(t, 200, body).Evaluate(context.Background(), &evaluate.Request{Model: ModelGeminiDecision1, State: "s", Questions: map[string]evaluate.Question{"q": tc.question}})
+			if tc.valid && (err != nil || len(out.Answers) != 1) {
+				t.Fatalf("out=%+v err=%v", out, err)
+			}
+			if !tc.valid && (!errors.Is(err, evaluate.ErrInvalidResponse) || out == nil || out.Answers != nil || *out.Usage.InputTokens != 1) {
+				t.Fatalf("out=%+v err=%v", out, err)
+			}
+		})
+	}
+}
+
+// No redirect is followed, whatever its destination, so the key and the
+// request body are sent to the configured endpoint only.
+func TestRedirectsAreNotFollowed(t *testing.T) {
+	var followed []string
+	record := func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		leaked = append(leaked, r.Header.Get("x-goog-api-key")+string(body))
+		followed = append(followed, r.URL.Path+" "+r.Header.Get("x-goog-api-key")+string(body))
 		_, _ = io.WriteString(w, validResponse)
-	}))
+	}
+	other := httptest.NewServer(http.HandlerFunc(record))
 	defer other.Close()
 	var target string
+	status := http.StatusTemporaryRedirect
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/moved" {
-			if r.Header.Get("x-goog-api-key") != "test-key" {
-				t.Errorf("same-origin redirect lost the key")
-			}
-			_, _ = io.WriteString(w, validResponse)
+		if r.URL.Path != "/v1beta/decisions" {
+			record(w, r)
 			return
 		}
-		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
+		w.Header().Set("Retry-After", "7")
+		http.Redirect(w, r, target, status)
 	}))
 	defer origin.Close()
+	originURL, _ := url.Parse(origin.URL)
 
-	p, err := New(Config{APIKey: "test-key", BaseURL: origin.URL})
+	callerPolicyCalls := 0
+	clients := map[string]*http.Client{
+		"default client": nil,
+		// A caller policy that rewrites the destination or approves everything
+		// is never consulted.
+		"rewriting caller policy": {CheckRedirect: func(next *http.Request, _ []*http.Request) error {
+			callerPolicyCalls++
+			next.URL, _ = url.Parse(other.URL + "/rewritten")
+			return nil
+		}},
+	}
+	targets := []string{
+		other.URL + "/v1beta/decisions?sig=location-secret#frag",
+		"http://user:location-secret@" + originURL.Host + "/moved",
+		// Same scheme and port under another name for the same listener.
+		"http://localhost:" + originURL.Port() + "/moved?sig=location-secret",
+		"http://[::1]:" + originURL.Port() + "/moved",
+		"https://" + originURL.Host + "/moved",
+		"/moved?sig=location-secret",
+	}
+	for name, client := range clients {
+		for _, code := range []int{301, 302, 303, 307, 308} {
+			for _, target = range targets {
+				status = code
+				p, err := New(Config{APIKey: "test-key", BaseURL: origin.URL, HTTPClient: client})
+				if err != nil {
+					t.Fatal(err)
+				}
+				out, err := p.Evaluate(context.Background(), request())
+				var apiErr *evaluate.APIError
+				if out != nil || !errors.As(err, &apiErr) || apiErr.StatusCode != code || apiErr.RetryAfter != "7" || !strings.Contains(err.Error(), "redirect refused") {
+					t.Fatalf("%s %d %s: out=%v err=%v", name, code, target, out, err)
+				}
+				for _, secret := range []string{"test-key", "location-secret", "sig=", "frag", "moved", other.URL} {
+					if strings.Contains(err.Error(), secret) {
+						t.Fatalf("%s %d %s: error exposes %q: %v", name, code, target, secret, err)
+					}
+				}
+			}
+		}
+	}
+	if len(followed) != 0 || callerPolicyCalls != 0 {
+		t.Fatalf("redirect followed: %q, caller policy calls: %d", followed, callerPolicyCalls)
+	}
+	// The caller's client is left as it was.
+	if clients["rewriting caller policy"].CheckRedirect == nil {
+		t.Fatal("caller client modified")
+	}
+}
+
+// Transport errors name the endpoint without credentials, query or fragment.
+func TestTransportErrorHidesURLDetails(t *testing.T) {
+	cause := errors.New("dial failed")
+	p, err := New(Config{APIKey: "test-key", BaseURL: "https://service.example/proxy", HTTPClient: &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		return nil, &url.Error{Op: "Get", URL: "https://user:pw@elsewhere.example/x?sig=location-secret#frag", Err: cause}
+	})}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	target = other.URL + "/v1beta/decisions"
-	out, err := p.Evaluate(context.Background(), request())
-	if out != nil || err == nil || !strings.Contains(err.Error(), "must stay on the configured origin") || strings.Contains(err.Error(), "test-key") {
-		t.Fatalf("out=%v err=%v", out, err)
+	_, err = p.Evaluate(context.Background(), request())
+	var urlErr *url.Error
+	if !errors.Is(err, cause) || !errors.As(err, &urlErr) || urlErr.URL != "https://service.example/proxy/v1beta/decisions" {
+		t.Fatalf("err=%v", err)
 	}
-	if len(leaked) != 0 {
-		t.Fatalf("cross-origin redirect was followed: %q", leaked)
-	}
-	target = "/moved"
-	if out, err := p.Evaluate(context.Background(), request()); err != nil || len(out.Answers) != 3 {
-		t.Fatalf("same-origin redirect: out=%v err=%v", out, err)
-	}
-	// A caller's own redirect policy still applies to allowed redirects.
-	p, _ = New(Config{APIKey: "test-key", BaseURL: origin.URL, HTTPClient: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
-		return errors.New("caller policy")
-	}}})
-	if _, err := p.Evaluate(context.Background(), request()); err == nil || !strings.Contains(err.Error(), "caller policy") {
-		t.Fatal(err)
+	for _, secret := range []string{"location-secret", "user", "pw@", "frag", "test-key"} {
+		if strings.Contains(err.Error(), secret) {
+			t.Fatalf("error exposes %q: %v", secret, err)
+		}
 	}
 }
 

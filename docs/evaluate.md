@@ -115,7 +115,7 @@ result, err := client.Evaluate(ctx, evaluate.Request{
 })
 ```
 
-复用 `GeminiAPIKey`、`GeminiAPIBase`、`EvaluateHTTPClient` 和 `Debug`，没有新增配置字段。Base 默认是 `https://generativelanguage.googleapis.com`；与 Gemini Chat 共用的 base 可以带 `/v1beta`、`/v1`、`/v1beta/openai` 等后缀，适配器去掉后缀再追加 `/v1beta/decisions`。API key 只通过 `x-goog-api-key` 请求头发送，不放入 URL；调试日志中的 key 会被替换。重定向只在同一 origin 内跟随，避免 key 和状态被转发到其他主机。
+复用 `GeminiAPIKey`、`GeminiAPIBase`、`EvaluateHTTPClient` 和 `Debug`，没有新增配置字段。Base 默认是 `https://generativelanguage.googleapis.com`；与 Gemini Chat 共用的 base 可以带 `/v1beta`、`/v1`、`/v1beta/openai` 等后缀，适配器去掉后缀再追加 `/v1beta/decisions`。API key 只通过 `x-goog-api-key` 请求头发送，不放入 URL；调试日志中的 key 会被替换。适配器不跟随任何重定向，也不调用 `EvaluateHTTPClient` 自带的 `CheckRedirect`，避免 key 和状态被转发到其他地址；收到重定向时返回带原始 3xx 状态码的 `*evaluate.APIError`，错误文本不含 `Location`。传输错误中的 URL 只保留端点的 scheme、主机和路径。Base 必须带主机名；主机名按传输层实际解析的形式（IDNA 转换、小写、去掉末尾的点）判断是否为官方主机，官方主机只接受 `https`。
 
 以下内容于 2026-12-10 对照 Google 官方文档核对：[Decisions API 指南](https://aistudio.google.com/docs/decisions-api)、[接口参考](https://aistudio.google.com/api-reference/decisions)、[Gemini Decision 1 模型页](https://aistudio.google.com/docs/models/gemini-decision-1)、[价格页](https://aistudio.google.com/docs/pricing#gemini-decision)。
 
@@ -134,16 +134,25 @@ result, err := client.Evaluate(ctx, evaluate.Request{
 - `Score` 的 `criteria` 是按 Levels 顺序排列的描述数组，等级索引从 0 开始。
 - `questions` 以问题 ID 为键。问题和选项按键排序后序列化，请求体稳定；上游也会按 UTF-8 字节序排列选项键。调用方的请求不会被修改。
 
-答案映射：`noul` 写入 `ProbabilityTrue`（上游取值 0.01 到 0.99）；`choice` 写入 `Selected` 和 `Probabilities`；`score` 是按概率加权的期望等级，写入 `ScoreValue`，`Probabilities` 的键是从 0 开始的等级索引字符串。每个答案的 `confidence` 保存在 `ProviderMetadata["gemini"].answers[问题ID].confidence` 中。`score` 答案中的 `legend` 只是等级描述的回显，可在 `Raw` 中读取。响应不含模型字段，`Result.Model` 使用请求的模型 ID。
+答案映射：`noul` 写入 `ProbabilityTrue`（上游取值 0.01 到 0.99，超出此范围的响应会被拒绝）；`choice` 写入 `Selected` 和 `Probabilities`；`score` 是按概率加权的期望等级，写入 `ScoreValue`，`Probabilities` 的键是从 0 开始的等级索引字符串。每个答案的 `confidence` 保存在 `ProviderMetadata["gemini"].answers[问题ID].confidence` 中。`score` 答案中的 `legend` 只是等级描述的回显，可在 `Raw` 中读取。响应不含模型字段，`Result.Model` 使用请求的模型 ID。
 
-以下情况返回 `ErrInvalidResponse`，`Answers` 为 nil，已解析的 `Raw` 和 usage 保留：未知、重复、缺失或类型不符的答案；缺少 confidence 或概率；概率超出 [0,1]；`choice`、`score` 的概率和不为 1。官方示例把每个概率舍入到两到三位小数（其中一例的和为 1.01），因此求和允许每项 0.005 的舍入误差。
+以下情况返回 `ErrInvalidResponse`，`Answers` 为 nil，已解析的 `Raw` 和 usage 保留：未知、重复、缺失或类型不符的答案；重复的对象键（包括顶层重复的 `answers`，以及仅大小写不同的字段名）；缺少 confidence 或概率；`noul` 超出 [0.01, 0.99]；概率超出 [0,1]；`choice`、`score` 的概率和不为 1；答案与概率不一致。`usage` 自身重复或含重复键时无法确定用量，不返回结果。
+
+官方示例把每个数值舍入到两到三位小数（其中一例的概率和为 1.01），因此一致性按舍入区间判断：两位小数的值代表 ±0.005 的区间，其余代表 ±0.0005，并截断到 [0,1]。
+
+- 概率和：各区间下界之和不超过 1 且上界之和不小于 1，不再按选项数量放宽固定误差。
+- `choice`：所选项的概率在舍入范围内不低于其他选项；`confidence` 与所选项的概率相符。
+- `score`：分数落在这些区间允许的期望等级范围内；`confidence` 与最高概率相符。
+- `noul`：`confidence` 与 `max(noul, 1 - noul)` 相符。
+
+`confidence` 的含义取自官方示例（示例中分别为 0.97、0.99、0.83），文档没有给出公式；这些一致性检查未经线上验证。
 
 输入被安全过滤拦截有两种文档形式，适配器都按 `ErrInvalidResponse` 处理，不返回答案，也不改用 Chat：
 
-- 指南：HTTP 400，`error.code` 为 `safety`、`prohibited_content`、`blocklist`、`image_safety` 或 `content_blocked`。错误同时可用 `errors.As` 取得 `*evaluate.APIError`；此时没有 usage。
+- 指南：HTTP 400，`error.code` 为 `safety`、`prohibited_content`、`blocklist`、`image_safety` 或 `content_blocked`。错误同时可用 `errors.As` 取得 `*evaluate.APIError`；响应体顶层带有效 `usage` 时，返回只含 `Raw` 和 usage 的结果，否则结果为 nil。
 - 接口参考：HTTP 200，`prompt_feedback.block_reason` 非空且 `answers` 为空。响应带 usage 时予以保留。
 
-其他非 2xx 响应是 provider 为 `gemini` 的 `*evaluate.APIError`。
+其他非 2xx 响应是 provider 为 `gemini` 的 `*evaluate.APIError`。响应体读取失败时仍保留状态码和 `Retry-After`，`Body` 为空。
 
 官方限制只在官方主机 `generativelanguage.googleapis.com` 上本地检查，自定义 base 不受约束：模型必须是 `gemini-decision-1`；`State` 编码后不能为空；1 到 1,000 个问题；问题 ID 为 1 到 64 个 `[A-Za-z0-9_-]` 字符；Choice 有 2 到 255 个选项，选项 ID 为 1 到 128 个字符（不超过 512 个 UTF-8 字节），不含首尾空格、控制字符和非 ASCII 空格；Score 有 2 到 255 个非空等级。262,144 token 的上下文窗口、JSON 嵌套深度和媒体限制无法在本地判断，由上游校验。
 

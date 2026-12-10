@@ -16,9 +16,12 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/net/idna"
 
 	"github.com/quailyquaily/uniai/evaluate"
 	"github.com/quailyquaily/uniai/internal/diag"
@@ -76,7 +79,15 @@ func New(cfg Config) (*Provider, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return nil, fmt.Errorf("%w: gemini base URL must be an HTTP(S) URL without credentials, query or fragment", evaluate.ErrInvalidRequest)
 	}
-	official := strings.EqualFold(strings.TrimSuffix(u.Hostname(), "."), officialHost)
+	// Compare the name the transport will actually resolve. net/http maps a
+	// non-ASCII host through IDNA before dialing, so a host spelled with
+	// fullwidth or other compatibility characters reaches the official
+	// endpoint and must be held to the same HTTPS requirement.
+	host, ok := canonicalHostname(u.Hostname())
+	if !ok {
+		return nil, fmt.Errorf("%w: gemini base URL must name a valid host", evaluate.ErrInvalidRequest)
+	}
+	official := host == officialHost
 	if official && u.Scheme != "https" {
 		return nil, fmt.Errorf("%w: gemini base URL on %s must use https", evaluate.ErrInvalidRequest, officialHost)
 	}
@@ -106,6 +117,24 @@ func New(cfg Config) (*Provider, error) {
 	}
 	cfg.BaseURL = strings.TrimSuffix(endpoint.String(), decisionsPath)
 	return &Provider{cfg: cfg, endpoint: endpoint, official: official}, nil
+}
+
+// canonicalHostname returns the lower-case ASCII form of a URL hostname
+// without a trailing dot, or false when the name is empty or cannot be
+// converted. ASCII names are not run through IDNA, matching net/http.
+func canonicalHostname(host string) (string, bool) {
+	for i := 0; i < len(host); i++ {
+		if host[i] >= utf8.RuneSelf {
+			ascii, err := idna.Lookup.ToASCII(host)
+			if err != nil {
+				return "", false
+			}
+			host = ascii
+			break
+		}
+	}
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	return host, host != "" && !strings.HasPrefix(host, ".")
 }
 
 func (p *Provider) Evaluate(ctx context.Context, req *evaluate.Request) (*evaluate.Result, error) {
@@ -152,23 +181,47 @@ func (p *Provider) Evaluate(ctx context.Context, req *evaluate.Request) (*evalua
 	if client == nil {
 		client = httputil.ClientForContext(ctx)
 	}
-	resp, err := sameOriginClient(client, p.endpoint).Do(httpReq)
+	// net/http re-sends custom headers, including x-goog-api-key, and replays
+	// the body on a 307 or 308, so following a redirect could hand the key and
+	// the evaluated state to another destination. The Decisions endpoint does
+	// not redirect, so no redirect is followed: the 3xx response is returned
+	// as it arrived and reported below. The caller's client is not modified
+	// and its CheckRedirect is never consulted, so it cannot alter the
+	// destination either.
+	redirected := false
+	noRedirect := *client
+	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error {
+		redirected = true
+		return http.ErrUseLastResponse
+	}
+	resp, err := noRedirect.Do(httpReq)
 	if err != nil {
-		return nil, fmt.Errorf("gemini evaluate: %w", err)
+		return nil, fmt.Errorf("gemini evaluate: %w", p.publicError(err))
 	}
 	defer resp.Body.Close()
+	failed := resp.StatusCode < 200 || resp.StatusCode >= 300
 	body, err := httputil.ReadBody(resp.Body)
 	if err != nil {
+		if failed {
+			// Keep the status and Retry-After of a failure whose body is lost.
+			return nil, fmt.Errorf("%w: read response body: %w", &evaluate.APIError{Provider: "gemini", StatusCode: resp.StatusCode, RetryAfter: resp.Header.Get("Retry-After")}, err)
+		}
 		return nil, fmt.Errorf("gemini evaluate: %w", err)
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	if failed {
 		diag.LogText(p.cfg.Debug, nil, "gemini.evaluate.error", p.redact(string(body)))
 		apiErr := &evaluate.APIError{Provider: "gemini", StatusCode: resp.StatusCode, Body: body, RetryAfter: resp.Header.Get("Retry-After")}
+		if redirected {
+			// The Location target is left out: it may carry credentials or
+			// signed query parameters.
+			return nil, fmt.Errorf("gemini Decisions: redirect refused: %w", apiErr)
+		}
 		if code := blockedErrorCode(resp.StatusCode, body); code != "" {
 			// The guide documents an input safety block as HTTP 400 with a
 			// string error code. Report it as both a blocked evaluation and
-			// the HTTP failure it arrived as.
-			return nil, fmt.Errorf("%w: gemini Decisions: input blocked (%s): %w", evaluate.ErrInvalidResponse, code, apiErr)
+			// the HTTP failure it arrived as, with usage when the body
+			// carries a valid usage object.
+			return blockedResult(r.Model, body), fmt.Errorf("%w: gemini Decisions: input blocked (%s): %w", evaluate.ErrInvalidResponse, code, apiErr)
 		}
 		return nil, apiErr
 	}
@@ -184,27 +237,21 @@ func (p *Provider) redact(text string) string {
 	return strings.ReplaceAll(text, p.cfg.APIKey, "[redacted]")
 }
 
-// sameOriginClient returns a copy of client that follows only redirects that
-// stay on the request's origin. net/http re-sends custom headers, including
-// x-goog-api-key, and replays the body on a 307 or 308, so a redirect elsewhere
-// would hand the key and the evaluated state to another host. Allowed redirects
-// still go through the client's own policy.
-func sameOriginClient(client *http.Client, origin *url.URL) *http.Client {
-	out := *client
-	policy := client.CheckRedirect
-	out.CheckRedirect = func(next *http.Request, via []*http.Request) error {
-		if next.URL.Scheme != origin.Scheme || !strings.EqualFold(next.URL.Host, origin.Host) || next.URL.User != nil {
-			return errors.New("gemini evaluate redirect must stay on the configured origin")
-		}
-		if policy != nil {
-			return policy(next, via)
-		}
-		if len(via) >= 10 {
-			return errors.New("stopped after 10 redirects")
-		}
-		return nil
+// publicError replaces the URL of a transport error with the endpoint's
+// scheme, host and path, so no URL credentials, query or fragment reach a
+// caller's logs or reports. URL errors nested inside it (a transport may
+// report its own) are dropped in favor of their cause.
+func (p *Provider) publicError(err error) error {
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		return err
 	}
-	return &out
+	op, cause := urlErr.Op, urlErr.Err
+	for errors.As(cause, &urlErr) {
+		cause = urlErr.Err
+	}
+	public := url.URL{Scheme: p.endpoint.Scheme, Host: p.endpoint.Host, Path: p.endpoint.Path, RawPath: p.endpoint.RawPath}
+	return &url.Error{Op: op, URL: public.String(), Err: cause}
 }
 
 type wireCriteria struct {
@@ -419,6 +466,22 @@ type wireUsage struct {
 	TotalTokens  *int `json:"total_tokens"`
 }
 
+// blockedResult returns the usage and raw body of a blocked HTTP 400 response,
+// or nil when the body carries no valid usage object.
+func blockedResult(model string, body []byte) *evaluate.Result {
+	var wire struct {
+		Usage *wireUsage `json:"usage"`
+	}
+	if json.Unmarshal(body, &wire) != nil {
+		return nil
+	}
+	if inUsage, _ := duplicateKeys(body); inUsage {
+		return nil
+	}
+	out, _ := resultWithUsage(model, body, wire.Usage)
+	return out
+}
+
 // decodeResponse returns a result without answers alongside any error raised
 // after usage was read, so callers can still record what the request consumed.
 func decodeResponse(req *evaluate.Request, body []byte) (*evaluate.Result, error) {
@@ -432,8 +495,17 @@ func decodeResponse(req *evaluate.Request, body []byte) (*evaluate.Result, error
 	if err := json.Unmarshal(body, &wire); err != nil {
 		return nil, err
 	}
+	// encoding/json keeps the last of two values for one field, so a repeated
+	// key would let one response carry two different answers or usages.
+	usageRepeated, repeated := duplicateKeys(body)
+	if usageRepeated {
+		return nil, errors.New("usage repeats an object key")
+	}
 	// The response carries no model field, so the requested ID is reported.
 	out, usageErr := resultWithUsage(req.Model, body, wire.Usage)
+	if repeated != "" {
+		return out, fmt.Errorf("%s repeats an object key", repeated)
+	}
 	if wire.PromptFeedback != nil && wire.PromptFeedback.BlockReason != "" {
 		reason := "unrecognized reason"
 		switch wire.PromptFeedback.BlockReason {
@@ -463,8 +535,11 @@ func decodeResponse(req *evaluate.Request, body []byte) (*evaluate.Result, error
 		switch a.Type {
 		case "noul":
 			answer.Kind = evaluate.Boolean
-			if a.Noul == nil || !validProbability(*a.Noul) || a.Choice != nil || a.Score != nil || a.Probabilities != nil {
+			if a.Noul == nil || math.IsNaN(*a.Noul) || a.Choice != nil || a.Score != nil || a.Probabilities != nil {
 				return out, fmt.Errorf("answers[%q]: invalid noul fields", id)
+			}
+			if *a.Noul < minNoul || *a.Noul > maxNoul {
+				return out, fmt.Errorf("answers[%q]: noul must be in [%v,%v]", id, minNoul, maxNoul)
 			}
 			answer.ProbabilityTrue = a.Noul
 		case "choice":
@@ -490,19 +565,11 @@ func decodeResponse(req *evaluate.Request, body []byte) (*evaluate.Result, error
 				return out, fmt.Errorf("answers[%q]: probabilities are required", id)
 			}
 			answer.Probabilities = make(map[string]float64, len(a.Probabilities))
-			sum := 0.0
 			for key, value := range a.Probabilities {
 				if value == nil || !validProbability(*value) {
 					return out, fmt.Errorf("answers[%q].probabilities[%q] must be in [0,1]", id, key)
 				}
 				answer.Probabilities[key] = *value
-				sum += *value
-			}
-			// Google's examples round each probability to two or three
-			// decimals (one sums to 1.01), so allow half a unit of
-			// two-decimal rounding per entry.
-			if math.Abs(sum-1) > float64(len(a.Probabilities))*0.005+1e-9 {
-				return out, fmt.Errorf("answers[%q]: probabilities must sum to 1", id)
 			}
 		}
 		answers[id] = answer
@@ -513,6 +580,14 @@ func decodeResponse(req *evaluate.Request, body []byte) (*evaluate.Result, error
 		out.Answers = nil
 		return out, err
 	}
+	// ValidateResult has established that every answer has the question's
+	// kind and exactly its option or level keys.
+	for id, answer := range answers {
+		if err := checkConsistency(answer, *wireAnswers[id].Confidence); err != nil {
+			out.Answers = nil
+			return out, fmt.Errorf("answers[%q]: %v", id, err)
+		}
+	}
 	data, err := json.Marshal(map[string]any{"answers": metadata})
 	if err != nil {
 		out.Answers = nil
@@ -520,6 +595,170 @@ func decodeResponse(req *evaluate.Request, body []byte) (*evaluate.Result, error
 	}
 	out.ProviderMetadata = map[string]json.RawMessage{"gemini": data}
 	return out, nil
+}
+
+// Google documents noul as a probability from 0.01 to 0.99, and its examples
+// round every number to two or three decimals (one distribution sums to
+// 1.01). The values of one answer are therefore compared as intervals: each
+// reported number stands for any value that rounds to it.
+const (
+	minNoul = 0.01
+	maxNoul = 0.99
+	// slack absorbs float64 arithmetic only; it is not a rounding allowance.
+	slack = 1e-9
+)
+
+// roundingInterval returns the values that round to v: half a unit of the
+// second decimal for a two-decimal number, and of the third decimal otherwise.
+func roundingInterval(v float64) (lo, hi float64) {
+	half := 0.0005
+	if scaled := v * 100; math.Abs(scaled-math.Round(scaled)) < 1e-7 {
+		half = 0.005
+	}
+	return v - half, v + half
+}
+
+func probabilityInterval(v float64) (lo, hi float64) {
+	lo, hi = roundingInterval(v)
+	return math.Max(lo, 0), math.Min(hi, 1)
+}
+
+// checkConsistency verifies that the headline value and the confidence of an
+// answer agree with its probabilities. In Google's examples confidence is the
+// probability of the reported outcome: max(noul, 1-noul) for noul, and the
+// highest probability for choice and score.
+func checkConsistency(answer evaluate.Answer, confidence float64) error {
+	confLo, confHi := probabilityInterval(confidence)
+	confident := func(lo, hi float64) error {
+		if confHi < lo-slack || confLo > hi+slack {
+			return errors.New("confidence does not match the returned probabilities")
+		}
+		return nil
+	}
+	if answer.Kind == evaluate.Boolean {
+		a, b := probabilityInterval(*answer.ProbabilityTrue)
+		fa, fb := math.Max(a, 1-a), math.Max(b, 1-b)
+		lo := math.Min(fa, fb)
+		if a <= 0.5 && b >= 0.5 {
+			lo = 0.5
+		}
+		return confident(lo, math.Max(fa, fb))
+	}
+	// The true probabilities lie in per-value intervals and total 1. That is
+	// possible only when the lower bounds total at most 1 and the upper
+	// bounds at least 1; the bounds are clamped to [0,1], so the test does
+	// not loosen into a flat allowance per option.
+	type bound struct{ lo, hi float64 }
+	bounds := make(map[string]bound, len(answer.Probabilities))
+	sumLo, sumHi, topLo, topHi := 0.0, 0.0, 0.0, 0.0
+	for key, value := range answer.Probabilities {
+		lo, hi := probabilityInterval(value)
+		bounds[key] = bound{lo, hi}
+		sumLo, sumHi = sumLo+lo, sumHi+hi
+		topLo, topHi = math.Max(topLo, lo), math.Max(topHi, hi)
+	}
+	if sumLo > 1+slack || sumHi < 1-slack {
+		return errors.New("probabilities must sum to 1")
+	}
+	if answer.Kind == evaluate.Choice {
+		selected := bounds[answer.Selected]
+		if selected.hi < topLo-slack {
+			return errors.New("choice is not the most probable option")
+		}
+		return confident(selected.lo, selected.hi)
+	}
+	// score is the expected level. Find the least and greatest expectation
+	// the intervals allow: start every level at its lower bound, then give
+	// the remaining mass to the lowest (or highest) levels first.
+	levels := make([]bound, len(bounds))
+	for key, b := range bounds {
+		index, err := strconv.Atoi(key)
+		if err != nil || index < 0 || index >= len(levels) {
+			return errors.New("invalid score level")
+		}
+		levels[index] = b
+	}
+	expectation := func(order func(i int) int) float64 {
+		rest, total := math.Max(1-sumLo, 0), 0.0
+		for i := range levels {
+			index := order(i)
+			add := math.Min(rest, levels[index].hi-levels[index].lo)
+			rest -= add
+			total += float64(index) * (levels[index].lo + add)
+		}
+		return total
+	}
+	least := expectation(func(i int) int { return i })
+	greatest := expectation(func(i int) int { return len(levels) - 1 - i })
+	if lo, hi := roundingInterval(*answer.ScoreValue); hi < least-slack || lo > greatest+slack {
+		return errors.New("score does not match the returned probabilities")
+	}
+	return confident(topLo, topHi)
+}
+
+// duplicateKeys walks a valid JSON document and reports objects that repeat a
+// key: inUsage for the usage object or the usage key itself, and otherwise the
+// name of the first affected part of the response. Keys of objects decoded
+// into structs (the response, usage, prompt_feedback and each answer) are
+// compared the way encoding/json matches field names, ignoring case; option
+// and level keys are compared exactly.
+func duplicateKeys(data []byte) (inUsage bool, where string) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	fold := func(key string) string { return strings.ToLower(strings.ToUpper(key)) }
+	var walk func(path []string) error
+	walk = func(path []string) error {
+		tok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		switch tok {
+		case json.Delim('{'):
+			folded := len(path) == 0 ||
+				(len(path) == 1 && (path[0] == "usage" || path[0] == "prompt_feedback")) ||
+				(len(path) == 2 && path[0] == "answers")
+			seen := map[string]bool{}
+			for dec.More() {
+				tok, err := dec.Token()
+				if err != nil {
+					return err
+				}
+				key, _ := tok.(string)
+				if folded {
+					key = fold(key)
+				}
+				if seen[key] {
+					top := key
+					if len(path) > 0 {
+						top = path[0]
+					}
+					switch {
+					case top == "usage":
+						inUsage = true
+					case where != "":
+					case top == "answers" || top == "prompt_feedback":
+						where = top
+					default:
+						where = "response"
+					}
+				}
+				seen[key] = true
+				if err := walk(append(path[:len(path):len(path)], key)); err != nil {
+					return err
+				}
+			}
+			_, err = dec.Token()
+		case json.Delim('['):
+			for dec.More() {
+				if err := walk(append(path[:len(path):len(path)], "[]")); err != nil {
+					return err
+				}
+			}
+			_, err = dec.Token()
+		}
+		return err
+	}
+	_ = walk(nil)
+	return inUsage, where
 }
 
 func resultWithUsage(model string, body []byte, usage *wireUsage) (*evaluate.Result, error) {
