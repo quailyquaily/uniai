@@ -50,3 +50,17 @@ Built in `611a9f7` using Claude Code, resuming the stopped build. Native `gemini
 Google's API guide, reference, model and pricing snapshots checked on 2026-12-10 are linked in the docs. The paid rate is $0.10 per million input tokens, with no output charge. Free-tier pricing, multimodal state and Vertex AI are not supported by this integration. The official docs disagree on the safety-block response shape; both documented forms are handled. Probability normalization allows for rounding in Google's examples.
 
 `go vet ./... && go test ./...` passed offline. No live API calls, so upstream acceptance and which block format is returned were not checked. No non-pinned installs.
+
+## factory · review · 2026-12-10 11:04
+head: 611a9f79b3e3865ece7c1f695fe9be26d9f979ca
+verdict: fix
+fix:
+- [P1] providers/gemini_decisions/gemini_decisions.go:88: Trimming path suffixes from the full base URL can change the configured host and send the API key and request body to an unintended destination. Normalize only the parsed URL path and verify that the final scheme and authority match the configured origin.
+notes:
+- [P2] providers/gemini_decisions/gemini_decisions.go:161: An HTTP 400 safety block discards any usage in the body. Preserve parseable usage and raw response while retaining both error classifications.
+- [P2] providers/gemini_decisions/gemini_decisions.go:422: Duplicate top-level answers objects are silently overwritten before duplicate question ID checks. Reject duplicate answers objects and preserve usage on error.
+- [P2] providers/gemini_decisions/gemini_decisions.go:465: A returned choice can contradict its own probability distribution. Validate that the selected choice has the highest probability, accounting for rounding. Also enforce the documented Boolean probability range at line 456.
+- [P2] providers/gemini_decisions/gemini_decisions.go:494: The count-based tolerance can accept distributions with a total of 2 at high option counts. Verify that the per-value rounding bounds admit a total of 1.
+- [P3] providers/gemini_decisions/gemini_decisions.go:152: A non-2xx response with an unreadable body loses the HTTP status and Retry-After. Preserve those fields in an evaluate.APIError even when the body cannot be read.
+
+Codex ran `go vet ./... && go test ./...` offline; both passed. `git diff --check` passed, and protected paths were unchanged. No extra tools were installed. Live Gemini behavior was not verified.
