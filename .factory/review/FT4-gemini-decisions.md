@@ -1,6 +1,6 @@
 ---
 branch: factory/FT4-gemini-decisions
-round: 1
+round: 2
 ---
 # Gemini Decisions for Evaluate
 
@@ -64,3 +64,8 @@ notes:
 - [P3] providers/gemini_decisions/gemini_decisions.go:152: A non-2xx response with an unreadable body loses the HTTP status and Retry-After. Preserve those fields in an evaluate.APIError even when the body cannot be read.
 
 Codex ran `go vet ./... && go test ./...` offline; both passed. `git diff --check` passed, and protected paths were unchanged. No extra tools were installed. Live Gemini behavior was not verified.
+
+## factory · 2026-12-10 11:31
+Fixed the P1 finding in `8d5beed`: normalize only the URL path and check that the final request URL preserves the configured origin. Added offline regression coverage. Lower-priority review notes were not changed.
+
+`go vet ./...` and `go test ./...` passed offline. No live Gemini calls or additional tool installs.
