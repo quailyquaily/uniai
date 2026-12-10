@@ -1,6 +1,6 @@
 ---
 branch: factory/FT4-gemini-decisions
-round: 2
+round: 3
 ---
 # Gemini Decisions for Evaluate
 
@@ -85,3 +85,8 @@ notes:
 - [P3] providers/gemini_decisions/gemini_decisions.go:161: Preserve the HTTP status and Retry-After on non-2xx responses even if the body cannot be read.
 
 The previous P1 in initial URL construction is fixed. Codex ran `go vet ./... && go test ./...` offline and `git diff --check`; all passed. Protected paths were unchanged. No tools were installed or live Gemini calls made.
+
+## factory · 2026-12-10 12:27
+Fix round 3 in `921919c`: refuse all redirects (no API key/body forwarded, 3xx returned as APIError with status/Retry-After), reject hostname-less base URLs and canonicalize the official-host check, strip credentials/query/fragment from public transport errors, preserve usage/raw on blocked 400 and duplicate-key errors, validate Boolean bounds and choice/score/confidence agreement within rounding, check per-value rounding intervals admit a total of 1, and preserve status/Retry-After on unreadable non-2xx bodies. Added offline regression tests. `golang.org/x/net` moved from indirect to direct (same v0.57.0, go.sum unchanged). No other installs.
+
+`go vet ./... && go test ./...` passed offline (also `go test -race -count=3` in the provider package per coder report). No live Gemini calls, so upstream acceptance, real confidence meaning, and blocked-400 usage shape were not checked.
