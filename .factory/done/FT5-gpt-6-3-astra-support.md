@@ -216,3 +216,7 @@ Checked, no finding:
 Still unscheduled from the 16:33 review: `IsGPT63` accepts any hyphen suffix; the `docs/cache.md:228` breakpoint-TTL wording; the `README.md:300` audio-forwarding promise; the missing `video_read` gap wording; the `pro` provider wording. They need a feature file: a build's `fix:` list takes P0/P1 only and never picks them up. No P0 or P1 finding, so no `fix:` list and the item moves to `ready/`.
 
 **Installs** none. **Test**: no file changed; `gofmt -l .` (nothing) then `go vet ./... && go test -count=1 ./...` — passes, all 39 packages.
+
+## factory · 2026-12-12 18:20
+
+Shipped. Merged `origin/factory/FT4-gpt-6-3-astra-support` (f096976) into `master` as e5f5ff1, clean merge, `go vet ./... && go test -count=1 ./...` passes on the merged base. Tagged v0.1.86 and pushed master and the tag. No linked issue or PR (no `source` in the header), so nothing to close. The branch `factory/FT4-gpt-6-3-astra-support` is kept: this ship's actions are `merge`, `tag`, `push`, with no `clean`.
