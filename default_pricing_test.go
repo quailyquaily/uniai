@@ -69,6 +69,7 @@ func TestDefaultPricingCatalogCurrentTierBoundaries(t *testing.T) {
 		longInput, longCached, longOutput float64
 	}{
 		{"openai", "gpt-6.1-sol", 272000, 2.00, 0.10, 10.00, 4.00, 0.20, 15.00},
+		{"openai", "gpt-6.3-astra", 272000, 8.00, 0.40, 40.00, 16.00, 0.80, 60.00},
 		{"openai", "gpt-6.2-astra", 272000, 8.00, 0.40, 40.00, 16.00, 0.80, 60.00},
 		{"openai", "gpt-6.2-sol", 272000, 2.00, 0.10, 10.00, 4.00, 0.20, 15.00},
 		{"openai", "gpt-6.1-terra", 272000, 1.00, 0.05, 5.00, 2.00, 0.10, 7.50},

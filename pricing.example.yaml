@@ -1,6 +1,15 @@
 # Example pricing catalog for uniai.
 #
-# Latest refresh on 2026-12-10:
+# Latest refresh on 2026-12-12:
+# - GPT-6.3 Astra (`gpt-6.3-astra`, released 2026-12-11) standard rates, 30-minute
+#   cache writes, and the long-context tier; every rate equals GPT-6.2 Astra's.
+#   OpenAI lists no alias or dated ID. The 12-hour cache-write rate ($20, or $40
+#   for long context), Batch, Fast mode, and discounted background windows are
+#   not modelled; supply an override for those. Sources:
+#   https://developers.openai.com/api/docs/models/gpt-6.3-astra and
+#   https://developers.openai.com/api/docs/pricing.
+#
+# Previous refresh on 2026-12-10:
 # - Gemini Decision 1 (`gemini-decision-1`, Decisions API, Gemini Developer API
 #   v1beta only) added to the `evaluate` section: $0.10 per million input
 #   tokens for every modality (text, image, video, audio, PDF) on the paid
@@ -143,6 +152,7 @@
 # - OpenAI GPT-6.1 Terra: https://developers.openai.com/api/docs/models/gpt-6.1-terra
 # - OpenAI GPT-6.2 Astra: https://developers.openai.com/api/docs/models/gpt-6.2-astra
 # - OpenAI GPT-6.2 Sol: https://developers.openai.com/api/docs/models/gpt-6.2-sol
+# - OpenAI GPT-6.3 Astra: https://developers.openai.com/api/docs/models/gpt-6.3-astra
 # - OpenAI GPT Image 2.6: https://developers.openai.com/api/docs/models/gpt-image-2.6-sunburst
 # - OpenAI GPT Image 2.6 Flare: https://developers.openai.com/api/docs/models/gpt-image-2.6-flare
 # - OpenAI GPT Image 2.5: https://developers.openai.com/api/docs/models/gpt-image-2.5-sunburst
@@ -199,7 +209,7 @@
 # - OpenAI `gpt-5.6` is an alias for `gpt-5.6-sol` per the model guidance page.
 #   GPT-6 and GPT-5.6 cache writes use `cache_creation_input_usd_per_million`.
 # - GPT-6.1 Sol and Terra cache-write rates are the 30-minute TTL rates. The
-#   12-hour TTL costs twice as much; usage does not identify the TTL, so
+#   12-hour TTL costs twice as much; uniai does not read the per-TTL usage, so
 #   override pricing when requesting 12-hour retention.
 # - GPT-5.6 Sol promotional rates apply at least through 2026-11-21.
 # - Anthropic cache prices below are derived from Anthropic's published prompt-caching multipliers:
@@ -470,6 +480,20 @@ audio:
 
 chat:
   # OpenAI
+  # GPT-6.3 Astra rates checked on 2026-12-12 against
+  # https://developers.openai.com/api/docs/models/gpt-6.3-astra.
+  - inference_provider: openai
+    model: gpt-6.3-astra
+    tiers:
+      - max_input_tokens: 272000
+        input_usd_per_million: 8.00
+        cached_input_usd_per_million: 0.40
+        cache_creation_input_usd_per_million: 10.00
+        output_usd_per_million: 40.00
+      - input_usd_per_million: 16.00
+        cached_input_usd_per_million: 0.80
+        cache_creation_input_usd_per_million: 20.00
+        output_usd_per_million: 60.00
   - inference_provider: openai
     model: gpt-6.2-astra
     tiers:
