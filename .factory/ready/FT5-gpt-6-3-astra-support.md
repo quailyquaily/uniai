@@ -196,3 +196,23 @@ called, so nothing here proves the API accepts these requests. No newer
 breakpoint-TTL table, the `README.md` audio-forwarding promise, the `pro` provider
 wording, the `video_read` gap wording, and the `docs/pricing.md` Ultrafast wording.
 This round did not act on them: the `fix:` list is only P0/P1, per "Review".
+
+## factory · review · 2026-12-12 18:10
+head: f0969761a2f86aad61ae5320fd996495995e9566
+verdict: pass
+notes:
+- [P2] internal/modelcompat/modelcompat.go:433: with `BaseURL` left empty and `OPENAI_BASE_URL` pointing at a gateway, a GPT-6.3 Astra tool request is refused before it is sent. `providers/openai.New` derives `officialAPI` from `Config.BaseURL` alone (`providers/openai/openai.go:87`), but the SDK still reads `OPENAI_BASE_URL` into the client, so the refusal lands on a request that would have gone to the gateway. Reproduced: `openai.New(Config{APIKey:"sk-test"})` with `OPENAI_BASE_URL=https://gateway.example.com/v1` returns `openai model "gpt-6.3-astra" requires the Responses API for tool calling; use provider openai_resp`, 0 requests sent. Derive `officialAPI` from the base the client actually uses. Not introduced by this branch: `IsOfficialOpenAIBase` and that derivation are on `master` (`f6c477f`), which already refuses the same way for `gpt-6-astra` and `gpt-6.2-astra`; this branch only widens the set of refusals by one model ID. Recorded, not fixed here.
+- [P3] pricing.example.yaml:483: the catalog prices only the exact `gpt-6.3-astra` and `gpt-6-3-astra` names. A dated request (`openai/gpt-6.3-astra-2026-12-01`) matches no rule and returns no estimate (probe: `gpt-6.3-astra` priced at both 272000 and 272001; the dated ID priced nil). The compatibility layer accepts dated IDs, so the two layers disagree, but the plan asked only for the two spellings and the GPT-6.2 rows are name-exact the same way.
+- [P3] docs/pricing.md:187: the sentence says the GPT-6.3 models offer 12-hour cache retention at twice the 30-minute write rate, while `pricing.example.yaml:205` says the 12-hour rate is not modelled and the catalog charges 30-minute writes. Both hold, but they read as a contradiction at one glance; the GPT-6.1/6.2 rows already use the same two-part wording.
+- [P3] docs/pricing.md:193: the "supply an override for these windows, Batch, fast, or Ultrafast modes" advice moved onto the GPT-6.3 sentence while README:292 states `service_tier: "ultrafast"` is unsupported for this model. Consistent; nothing to change.
+
+Checked, no finding:
+- `gofmt -l .` prints nothing; `go vet ./... && go test -count=1 ./...` passes, all 39 packages, offline.
+- Branch merges cleanly with `origin/master` (`f6c477f`); nothing under `never` changed against it; `f6c477f..HEAD` holds only the item's two commits (`b9c39f2`, `f096976`).
+- Model matching probed for 10 IDs: `gpt-6.3-astra`, `gpt-6-3-astra`, `GPT-6.3-ASTRA`, `openai/gpt-6-3-astra-2026-12-01` and `models/GPT-6.3-ASTRA` all take the 6.3 rules (sampling drop, Responses-only tools, `pro` rejected, `minimal` rejected, cache options); `gpt-6.3-astral`, `gpt-6.3` and `gpt-6.3-sol` take none of them. `gpt-6.3-astra-custom` also matches, which is the known unscheduled note below, identical in shape to `IsGPT62`.
+- Pricing end to end against the embedded catalog: `gpt-6.3-astra`, `gpt-6-3-astra`, `GPT-6.3-ASTRA` and `openai/gpt-6.3-astra` all price; 272000 is inclusive ($8 in / $40 out) and 272001 switches to $16 / $60, i.e. GPT-6.2 Astra's rates, as the plan decided.
+- The 16:33 review did not grade a stale tree, and the 17:56 correction is right: `921919c` (`factory/FT4-gemini-decisions`) has neither `IsGPT63` nor any GPT-6.3 mention, while `f096976` has both, so both earlier `head:` values name this branch's head.
+
+Still unscheduled from the 16:33 review: `IsGPT63` accepts any hyphen suffix; the `docs/cache.md:228` breakpoint-TTL wording; the `README.md:300` audio-forwarding promise; the missing `video_read` gap wording; the `pro` provider wording. They need a feature file: a build's `fix:` list takes P0/P1 only and never picks them up. No P0 or P1 finding, so no `fix:` list and the item moves to `ready/`.
+
+**Installs** none. **Test**: no file changed; `gofmt -l .` (nothing) then `go vet ./... && go test -count=1 ./...` — passes, all 39 packages.
