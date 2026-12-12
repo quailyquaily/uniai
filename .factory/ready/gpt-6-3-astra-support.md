@@ -132,3 +132,14 @@ is its base. Nothing under `never` changed.
 
 **Not checked**: OpenAI's docs and API were not rechecked this round, and no
 newer `origin/master` was fetched.
+
+## factory · review · 2026-12-12 16:33
+head: f0969761a2f86aad61ae5320fd996495995e9566
+verdict: pass
+notes:
+- [P2] internal/modelcompat/modelcompat.go:397: `IsGPT63` is `modelHasPrefix(Normalize(model), "gpt-6-3-astra")`, so it takes any hyphen suffix: `gpt-6.3-astra-custom` and `gpt-6.3-astra-xyz` match, and inherit the sampling drop and Responses-only tool rule. Confirmed by probe. Restrict the suffix to the base ID and a date form after dropping the namespace, and add a non-date suffix as a counter-example. Matches the existing shape of `IsGPT62`, so not a regression of this branch.
+- [P2] docs/cache.md:228: the table says a non-`30m` TTL errors locally, but a raw Responses text breakpoint with `ttl: "12h"` is emitted as-is when the message `type` is omitted, and silently drops the TTL when `type: "message"` is set explicitly. Validate the breakpoint TTL before the SDK decodes it, and cover both message forms.
+- [P2] README.md:300: the promise that `input_audio` is forwarded as-is is too broad: with a raw `type: "message"` message carrying audio, serialization drops the whole `content` without an error. Say which message forms keep audio, and state the limit.
+- [P3] README.md:288: the local error for `pro` happens only on `openai_resp`; `openai` ignores a raw `reasoning.mode: "pro"` and builds the request. Name the provider that applies.
+- [P3] README.md:298: the hosted `video_read` tool is said to be rejected, but the video-input gap the plan asked to record separately is missing. Say the shared message interface cannot express video input.
+- [P3] docs/pricing.md:195: it lists Ultrafast as a mode a price override can handle, contradicting README's statement that GPT-6.3 Astra has no such service tier. Scope that advice to the models it applies to.
