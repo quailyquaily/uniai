@@ -8,10 +8,11 @@ import (
 
 	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/internal/modelcompat"
 )
 
 func TestGPT6ChatParameters(t *testing.T) {
-	for _, model := range []string{"gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-6.1-terra", "openai/gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol", "openai/gpt-6.2-sol"} {
+	for _, model := range []string{"gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-6.1-terra", "openai/gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol", "openai/gpt-6.2-sol", "gpt-6.3-astra"} {
 		temperature, topP, maxTokens := 0.7, 0.9, 1024
 		for _, explicit := range []bool{false, true} {
 			opts := structs.JSONMap{"prompt_cache_retention": "24h", "logprobs": true, "top_logprobs": 3}
@@ -204,11 +205,12 @@ func TestNewSetsOfficialAPI(t *testing.T) {
 	}
 }
 
-// GPT-6.2 rejects effort none, so sampling and logprobs are always dropped and
-// tool calling always requires Responses on api.openai.com. Only none is
-// rejected locally because OpenAI has not published the full effort list.
-func TestGPT62ChatParameters(t *testing.T) {
-	for _, model := range []string{"gpt-6.2-astra", "gpt-6.2-sol", "openai/gpt-6-2-sol"} {
+// GPT-6.2 and GPT-6.3 reject effort none, so sampling and logprobs are always
+// dropped and tool calling always requires Responses on api.openai.com. Only
+// none is rejected locally for GPT-6.2 because OpenAI has not published its full
+// effort list; the GPT-6.3 Astra list starts at low, so minimal fails too.
+func TestGPT62And63ChatParameters(t *testing.T) {
+	for _, model := range []string{"gpt-6.2-astra", "gpt-6.2-sol", "openai/gpt-6-2-sol", "gpt-6.3-astra", "openai/gpt-6-3-astra"} {
 		for _, effort := range []string{"", "none", "minimal", "low", "medium", "high", "xhigh", "max"} {
 			for _, raw := range []bool{false, true} {
 				t.Run(model+"/"+effort+fmt.Sprint("/raw=", raw), func(t *testing.T) {
@@ -224,7 +226,7 @@ func TestGPT62ChatParameters(t *testing.T) {
 						req.Options.ReasoningEffort = &value
 					}
 					params, err := buildParams(req, "")
-					if effort == "none" {
+					if effort == "none" || (effort == "minimal" && modelcompat.IsGPT63(model)) {
 						if err == nil || !strings.Contains(err.Error(), "reasoning effort") {
 							t.Fatalf("expected effort error, got %v", err)
 						}

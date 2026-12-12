@@ -11,7 +11,7 @@ import (
 
 // These cases mirror the OpenAI cache compatibility table in docs/cache.md.
 func TestPromptCachePolicyByModel(t *testing.T) {
-	cacheOptionModels := []string{"gpt-5.6", "gpt-6-sol", "gpt-6.1-sol", "openai/gpt-6.1-sol", "GPT-6.1-Sol-2026-09-30"}
+	cacheOptionModels := []string{"gpt-5.6", "gpt-6-sol", "gpt-6.1-sol", "openai/gpt-6.1-sol", "GPT-6.1-Sol-2026-09-30", "gpt-6.3-astra"}
 	for _, model := range cacheOptionModels {
 		for _, tc := range []struct {
 			name          string

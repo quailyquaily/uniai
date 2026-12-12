@@ -128,6 +128,14 @@ func TestOpenAIReasoningEffortModelBoundaries(t *testing.T) {
 		{"gpt-6.2-sol", "minimal", true},
 		{"gpt-6.2-sol", "max", true},
 		{"gpt-6.2-solar", "none", true},
+		{"gpt-6.3-astra", "", true},
+		{"gpt-6.3-astra", "none", false},
+		{"gpt-6.3-astra", "minimal", false},
+		{"gpt-6.3-astra", "low", true},
+		{"gpt-6.3-astra", "max", true},
+		{"openai/gpt-6-3-astra-2026-12-01", "none", false},
+		{"gpt-6.3-astral", "none", true},
+		{"gpt-6.3-sol", "none", true},
 	} {
 		t.Run(tt.model+"/"+tt.effort, func(t *testing.T) {
 			if got := OpenAIReasoningEffortSupported(tt.model, tt.effort); got != tt.want {
@@ -179,6 +187,9 @@ func TestOpenAIPromptCachePolicy(t *testing.T) {
 		{"gpt-6.2-astra", true, false},
 		{"openai/gpt-6.2-sol", true, false},
 		{"gpt-6.2-solar", false, false},
+		{"gpt-6.3-astra", true, false},
+		{"openai/gpt-6-3-astra-2026-12-01", true, false},
+		{"gpt-6.3-astral", false, false},
 		{"gpt-5.5", false, true},
 		{"gpt-5.5-pro", false, true},
 		{"openai/gpt-5.4", false, true},
@@ -234,6 +245,29 @@ func TestGPT62Rules(t *testing.T) {
 	}
 	if IsGPT62("gpt-6.2-astral") || IsGPT62("gpt-6.2") || IsGPT62("gpt-6.2-terra") {
 		t.Fatal("unexpected GPT-6.2 match")
+	}
+}
+
+func TestGPT63Rules(t *testing.T) {
+	for _, model := range []string{"gpt-6.3-astra", "gpt-6.3-astra-2026-12-01", "openai/gpt-6-3-astra", "models/GPT-6.3-ASTRA"} {
+		if !IsGPT63(model) || IsGPT62(model) || IsGPT6(model) {
+			t.Errorf("%s: IsGPT63=%v IsGPT62=%v IsGPT6=%v", model, IsGPT63(model), IsGPT62(model), IsGPT6(model))
+		}
+		if !OpenAIDropsSampling(model, "", false) || !OpenAIRequiresResponsesForTools(model) {
+			t.Errorf("%s: expected sampling drop and Responses-only tools", model)
+		}
+		// Unlike GPT-6.2, GPT-6.3 Astra does not support Pro mode.
+		for mode, want := range map[string]bool{"": true, "standard": true, "pro": false, "invalid": false} {
+			if got := OpenAIReasoningModeSupported(model, mode); got != want {
+				t.Errorf("%s: mode %q supported = %v, want %v", model, mode, got, want)
+			}
+		}
+		if !OpenAIReasoningContextSupported(model, "anything") {
+			t.Errorf("%s: reasoning context is not documented and should not be validated", model)
+		}
+	}
+	if IsGPT63("gpt-6.3-astral") || IsGPT63("gpt-6.3") || IsGPT63("gpt-6.3-sol") {
+		t.Fatal("unexpected GPT-6.3 match")
 	}
 }
 
