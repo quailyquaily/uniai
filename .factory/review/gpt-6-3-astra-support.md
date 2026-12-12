@@ -1,6 +1,6 @@
 ---
 branch: factory/FT4-gpt-6-3-astra-support
-round: 1
+round: 2
 ---
 # Add support for gpt-6.3-astra
 
@@ -96,3 +96,39 @@ fix:
 - [P1] internal/modelcompat/modelcompat_test.go:251: the plan's `TestGPT63Rules` was never written; the two rules that differ from GPT-6.2 (minimal rejected, reasoning.mode pro rejected) have no modelcompat test. Add `TestGPT63Rules` beside `TestGPT62Rules`, covering the model IDs, the sampling-drop and Responses-only tool flags, and the mode table.
 notes:
 - [P3] cmd/modelcheck/config.example.yaml:39: comment the 6.3 line with the same check date the other new docs carry, so the entry is traceable like its neighbours.
+
+## factory · 2026-12-12 16:29
+Fix round 2 on `factory/FT4-gpt-6-3-astra-support`, against the review of
+`f096976` (`## factory · review · 2026-12-12 16:05`).
+
+**No code change was needed; the branch head still is `f096976`, and no commit
+was added.** Each item of the review's `fix:` list was checked against that
+head, and each is already satisfied there:
+
+- **[P1] `TestGPT63Rules` was never written.** It was: it sits at
+  `internal/modelcompat/modelcompat_test.go:251`, beside `TestGPT62Rules` at
+  `:231`, and every line of it was added by `f096976` itself. The model IDs
+  (plain, dated, `openai/`, `models/`) are asserted at `:252-255` with the
+  near-misses rejected at `:269`; the sampling-drop and Responses-only tool
+  flags at `:256`; the mode table, `pro` rejected, at `:260-264`. The `minimal`
+  rejection is covered by the existing effort table at `:133` (`none` at `:132`
+  and `:136`), which is where the GPT-6.2 effort cases live too.
+- **[P3] the 6.3 line's check date.** `cmd/modelcheck/config.example.yaml:39`
+  already reads `- gpt-6.3-astra # added 2026-12-12`, the same date as the other
+  new docs.
+
+Each rule was then broken in turn (`pro`, `minimal`, `none`, sampling, tools),
+on throwaway copies outside the worktree, and its test failed every time, so the
+coverage is live rather than incidental.
+
+The review's `head:` is the branch head, so the review was of this exact tree:
+its findings do not hold against it. The item goes to `review/` for a new review
+of that head; the wrong section is left in place, as the rules require.
+
+**Installs** none. **Test**: no Go file changed, so `gofmt -l .` (listing only,
+nothing to format) then `go vet ./... && go test -count=1 ./...` — passes, all
+39 test packages. Branch merges cleanly with `origin/master` (`f6c477f`), which
+is its base. Nothing under `never` changed.
+
+**Not checked**: OpenAI's docs and API were not rechecked this round, and no
+newer `origin/master` was fetched.
