@@ -154,3 +154,45 @@ The two review sections already in the file are dated 2026-12-12 16:05 and 2026-
 Nothing was reviewed under this run. Once the item has a number of its own, the next review takes it from a clean state.
 
 **Test**: not run; no branch of this item was checked out, so nothing was built or tested here.
+
+## factory · 2026-12-12 17:56
+Fix round 3 on `factory/FT4-gpt-6-3-astra-support`, against the review of
+`f096976` at `## factory · review · 2026-12-12 16:05`. Branch head unchanged:
+no commit was added this round.
+
+**The one `fix:` item is already satisfied at the head.** `TestGPT63Rules` is
+at `internal/modelcompat/modelcompat_test.go:251`, added by `f096976` itself: the
+model IDs (plain, dated, `openai/`, `models/`) at `:252-255` with the near-misses
+rejected at `:269`; the sampling-drop and Responses-only tool flags at `:256`; the
+mode table with `pro` rejected at `:260-264`; `minimal` by the effort table at
+`:133`. Broken one rule at a time on throwaway overlays, outside the worktree, and
+the matching test failed each time. Nothing to add; adding a second test would be
+duplicate coverage.
+
+**Correction to this file's 17:35 section and to the run before this one.** The
+16:33 review did *not* grade another branch. It graded `f096976`. Evidence:
+`921919c` contains neither `IsGPT63` nor `TestGPT63Rules` and its README and
+`docs/` never mention GPT-6.3, so the section's `IsGPT63` note and its
+`modelcompat.go:397` line reference can only come from `f096976`, which is the
+`head:` the review itself carries. The two reviews before it are therefore *not*
+stale, and the 16:33 section's `verdict: pass` stands against the current head.
+The earlier claim that the branch was reviewed on a stale tree is wrong.
+
+**The ID collision alone** is what the 17:35 section got right: `FT4` already
+belongs to the done `FT4-gemini-decisions`, so this item took `FT5`, the next
+number above every folder. Its branch keeps the `factory/FT4-gpt-6-3-astra-support`
+name it was created with; per "An item file" a branch named in the header stays.
+
+**Installs** none. **Test**: `gofmt -l .` listed nothing; `go vet ./... && go
+test ./...` exits 0, all 39 packages, under a throwaway `HOME`. Branch still
+merges cleanly with `origin/master` (`f6c477f`). Nothing under `never` changed.
+
+**Not checked**: OpenAI's docs were not rechecked this round and no paid API was
+called, so nothing here proves the API accepts these requests. No newer
+`origin/master` was fetched.
+
+**Left for the owner.** The 16:33 review's six P2/P3 notes are real and unscheduled:
+`IsGPT63` takes any hyphen suffix (`gpt-6.3-astra-custom`), the `docs/cache.md`
+breakpoint-TTL table, the `README.md` audio-forwarding promise, the `pro` provider
+wording, the `video_read` gap wording, and the `docs/pricing.md` Ultrafast wording.
+This round did not act on them: the `fix:` list is only P0/P1, per "Review".
