@@ -88,3 +88,11 @@ Two commits: `b9c39f2` pricing, `f096976` compatibility.
 
 **Installs** none. **Test**: `gofmt -w .` (no change) then
 `go vet ./... && go test ./...` — passes, all 39 test packages.
+
+## factory · review · 2026-12-12 16:05
+head: f0969761a2f86aad61ae5320fd996495995e9566
+verdict: fix
+fix:
+- [P1] internal/modelcompat/modelcompat_test.go:251: the plan's `TestGPT63Rules` was never written; the two rules that differ from GPT-6.2 (minimal rejected, reasoning.mode pro rejected) have no modelcompat test. Add `TestGPT63Rules` beside `TestGPT62Rules`, covering the model IDs, the sampling-drop and Responses-only tool flags, and the mode table.
+notes:
+- [P3] cmd/modelcheck/config.example.yaml:39: comment the 6.3 line with the same check date the other new docs carry, so the entry is traceable like its neighbours.
