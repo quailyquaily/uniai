@@ -313,8 +313,8 @@ func NormalizeKimiReasoningEffort(model, effort string) (string, bool) {
 
 func OpenAIDropsSampling(model, reasoningEffort string, reasoningRequested bool) bool {
 	model = Normalize(model)
-	if IsGPT62(model) {
-		// GPT-6.2 rejects effort none, so sampling and logprobs are never accepted.
+	if IsGPT62(model) || IsGPT63(model) {
+		// Both reject effort none, so sampling and logprobs are never accepted.
 		return true
 	}
 	if IsGPT6(model) {
@@ -343,7 +343,7 @@ func OpenAIRequires24hPromptCacheRetention(model string) bool {
 // of the legacy prompt_cache_retention field. Keep in sync with docs/cache.md.
 func OpenAIUsesPromptCacheOptions(model string) bool {
 	model = Normalize(model)
-	return openAIUsesGPT6Parameters(model) || modelHasPrefix(model, "gpt-6-1-sol") || IsGPT62(model)
+	return openAIUsesGPT6Parameters(model) || modelHasPrefix(model, "gpt-6-1-sol") || IsGPT62(model) || IsGPT63(model)
 }
 
 // OpenAIRejectsPromptCacheOptions reports whether model is known to use only the
@@ -361,7 +361,7 @@ func IsGPT6(model string) bool {
 }
 
 func OpenAIRequiresResponsesForTools(model string) bool {
-	return IsGPT6Astra(model) || modelHasPrefix(Normalize(model), "gpt-6-1-terra") || IsGPT62(model)
+	return IsGPT6Astra(model) || modelHasPrefix(Normalize(model), "gpt-6-1-terra") || IsGPT62(model) || IsGPT63(model)
 }
 
 // IsGPT62 reports whether model is GPT-6.2 Astra or Sol. Rules were checked on
@@ -376,6 +376,26 @@ func OpenAIRequiresResponsesForTools(model string) bool {
 func IsGPT62(model string) bool {
 	model = Normalize(model)
 	return modelHasPrefix(model, "gpt-6-2-astra") || modelHasPrefix(model, "gpt-6-2-sol")
+}
+
+// IsGPT63 reports whether model is GPT-6.3 Astra. Rules were checked on
+// 2026-12-12 against:
+//   - https://developers.openai.com/api/docs/models/gpt-6.3-astra and
+//     https://developers.openai.com/api/docs/guides/reasoning: effort is low,
+//     medium, high, xhigh, or max, and reasoning.mode pro is not supported.
+//   - https://developers.openai.com/api/docs/guides/prompt-caching: it uses
+//     prompt_cache_options, like every model from GPT-5.6 on.
+//   - https://developers.openai.com/api/docs/guides/latest-model/gpt-6.3-astra:
+//     other GPT-6.2 Astra settings stay the same when migrating.
+//
+// The sampling, logprob, and Responses-only tool calling rules come from that
+// last statement and the GPT-6.2 guide
+// (https://developers.openai.com/api/docs/guides/latest-model/gpt-6.2-astra);
+// OpenAI does not yet publish them for GPT-6.3 by name. It also does not
+// publish the default effort or reasoning.context support, so context is not
+// validated. Other GPT-6.3 IDs are not covered.
+func IsGPT63(model string) bool {
+	return modelHasPrefix(Normalize(model), "gpt-6-3-astra")
 }
 
 // IsOfficialOpenAIBase reports whether a Chat Completions base URL points at
@@ -410,12 +430,12 @@ func OpenAIReasoningEffortSupported(model, effort string) bool {
 	if IsMuse(model) {
 		return MuseReasoningEffortSupported(model, effort)
 	}
-	if !openAIUsesGPT6Parameters(Normalize(model)) {
+	if !openAIUsesGPT6Parameters(Normalize(model)) && !IsGPT63(model) {
 		return true
 	}
 	switch effort {
 	case "none":
-		return !IsGPT6Astra(model)
+		return !IsGPT6Astra(model) && !IsGPT63(model)
 	case "", "low", "medium", "high", "xhigh", "max":
 		return true
 	default:
@@ -424,6 +444,9 @@ func OpenAIReasoningEffortSupported(model, effort string) bool {
 }
 
 func OpenAIReasoningModeSupported(model, mode string) bool {
+	if IsGPT63(model) {
+		return mode == "" || mode == "standard"
+	}
 	if !openAIUsesGPT6Parameters(Normalize(model)) && !IsGPT62(model) {
 		return true
 	}

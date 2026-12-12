@@ -280,8 +280,27 @@ sessions and independent subtasks. Subscription requests still use `store: false
 and both TTL options remain filtered. Ordinary `openai_resp` requests retain their
 existing cache behavior and do not derive session headers from the cache key.
 
-Current model compatibility (OpenAI GPT-6.2 checked 2026-11-18; OpenAI Terra, Claude 5.5, DeepSeek, and Kimi checked 2026-10-27):
+Current model compatibility (OpenAI GPT-6.3 Astra checked 2026-12-12; OpenAI GPT-6.2 checked 2026-11-18; OpenAI Terra, Claude 5.5, DeepSeek, and Kimi checked 2026-10-27):
 
+- `gpt-6.3-astra`: accepts `low`, `medium`, `high`, `xhigh`, and `max`
+  reasoning effort; `none` and `minimal` return a local error on `openai` and
+  `openai_resp`. OpenAI does not publish the default effort, so an omitted
+  effort is left to the API. `reasoning.mode` accepts only `standard`: unlike
+  GPT-6.2 Astra, this model has no Pro mode, so `pro` returns a local error.
+  `reasoning.context` is not validated locally. Sampling and logprob fields are
+  always omitted, tool calling requires `openai_resp`, and cache retention and
+  text breakpoints use the GPT-6 mapping, all as for GPT-6.2 Astra: OpenAI's
+  migration guide says to keep other settings the same, but does not restate
+  the sampling and tool rules for this model. `service_tier: "ultrafast"` is
+  not supported upstream and is not checked locally; use `"fast"`.
+  Known gaps on `openai_resp`: persistent reasoning does not work, because
+  `reasoning.experimental` is dropped from raw options without an error and the
+  hosted `clock` tool is rejected locally. The hosted `video_read` tool is also
+  rejected locally. Audio has no shared message part; raw `input` items of type
+  `input_audio` are forwarded unchanged. See
+  [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra),
+  the [reasoning guide](https://developers.openai.com/api/docs/guides/reasoning), and
+  the [migration guide](https://developers.openai.com/api/docs/guides/latest-model/gpt-6.3-astra).
 - `gpt-6.2-astra` and `gpt-6.2-sol`: both reject reasoning effort `none`
   locally on `openai` and `openai_resp`. OpenAI has not published the full
   effort list or default, so other values, including `minimal`, are sent

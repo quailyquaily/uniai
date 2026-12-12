@@ -10,17 +10,22 @@ import (
 	"github.com/lyricat/goutils/structs"
 	"github.com/openai/openai-go/v3/responses"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/internal/modelcompat"
 )
 
 func TestGPT6ResponsesParameters(t *testing.T) {
-	for _, model := range []string{"gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-6.1-terra", "openai/gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol"} {
+	for _, model := range []string{"gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-6.1-terra", "openai/gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"} {
 		temperature, topP := 0.7, 0.9
+		mode := "pro"
+		if modelcompat.IsGPT63(model) {
+			mode = "standard" // GPT-6.3 Astra does not support Pro mode.
+		}
 		for _, explicit := range []bool{false, true} {
 			opts := structs.JSONMap{
 				"prompt_cache_retention": "24h",
 				"top_logprobs":           3,
 				"include":                []string{"message.output_text.logprobs", "reasoning.encrypted_content"},
-				"reasoning":              map[string]any{"effort": "high", "mode": "pro", "context": "all_turns"},
+				"reasoning":              map[string]any{"effort": "high", "mode": mode, "context": "all_turns"},
 			}
 			if explicit {
 				opts["prompt_cache_options"] = map[string]any{"mode": "explicit", "ttl": "30m"}
@@ -192,11 +197,16 @@ func TestGPT6ResponsesIncludePreservation(t *testing.T) {
 	}
 }
 
-// GPT-6.2 drops sampling and logprob include fields at every accepted effort,
-// including when no reasoning is requested. Only none is rejected locally;
-// reasoning.context is forwarded because OpenAI has not documented it for 6.2.
-func TestGPT62ResponsesParameters(t *testing.T) {
-	for _, model := range []string{"gpt-6.2-astra", "gpt-6.2-sol", "openai/gpt-6-2-astra"} {
+// GPT-6.2 and GPT-6.3 drop sampling and logprob include fields at every accepted
+// effort, including when no reasoning is requested. Only none is rejected
+// locally for 6.2; 6.3 Astra also rejects minimal and Pro mode.
+// reasoning.context is forwarded because OpenAI has not documented it for them.
+func TestGPT62And63ResponsesParameters(t *testing.T) {
+	for _, model := range []string{"gpt-6.2-astra", "gpt-6.2-sol", "openai/gpt-6-2-astra", "gpt-6.3-astra", "openai/gpt-6-3-astra"} {
+		isGPT63, mode := modelcompat.IsGPT63(model), "pro"
+		if isGPT63 {
+			mode = "standard"
+		}
 		for _, effort := range []string{"", "none", "minimal", "low", "medium", "high", "xhigh", "max"} {
 			for _, raw := range []bool{false, true} {
 				t.Run(model+"/"+effort+fmt.Sprint("/raw=", raw), func(t *testing.T) {
@@ -208,12 +218,12 @@ func TestGPT62ResponsesParameters(t *testing.T) {
 					}
 					value := chat.ReasoningEffort(effort)
 					if raw {
-						req.Options.OpenAI["reasoning"] = map[string]any{"effort": effort, "mode": "pro", "context": "all_turns"}
+						req.Options.OpenAI["reasoning"] = map[string]any{"effort": effort, "mode": mode, "context": "all_turns"}
 					} else if effort != "" {
 						req.Options.ReasoningEffort = &value
 					}
 					params, err := buildParams(req, "", false)
-					if effort == "none" {
+					if effort == "none" || (effort == "minimal" && isGPT63) {
 						if err == nil || !strings.Contains(err.Error(), "reasoning effort") {
 							t.Fatalf("expected effort error, got %v", err)
 						}
@@ -241,15 +251,21 @@ func TestGPT62ResponsesParameters(t *testing.T) {
 					if len(params.Tools) != 1 || string(params.Reasoning.Effort) != effort {
 						t.Errorf("lost tools or effort: %s", data)
 					}
-					if raw && (params.Reasoning.Mode != "pro" || params.Reasoning.Context != "all_turns") {
+					if raw && (string(params.Reasoning.Mode) != mode || params.Reasoning.Context != "all_turns") {
 						t.Errorf("lost reasoning mode or context: %s", data)
 					}
 				})
 			}
 		}
 	}
-	req := &chat.Request{Model: "gpt-6.2-sol", Messages: []chat.Message{chat.User("hello")}, Options: chat.Options{OpenAI: structs.JSONMap{"reasoning": map[string]any{"mode": "invalid"}}}}
-	if _, err := buildParams(req, "", false); err == nil || !strings.Contains(err.Error(), "reasoning mode") {
-		t.Errorf("expected invalid reasoning mode error, got %v", err)
+	for _, tt := range []struct{ model, mode string }{
+		{"gpt-6.2-sol", "invalid"},
+		{"gpt-6.3-astra", "invalid"},
+		{"gpt-6.3-astra", "pro"},
+	} {
+		req := &chat.Request{Model: tt.model, Messages: []chat.Message{chat.User("hello")}, Options: chat.Options{OpenAI: structs.JSONMap{"reasoning": map[string]any{"mode": tt.mode}}}}
+		if _, err := buildParams(req, "", false); err == nil || !strings.Contains(err.Error(), "reasoning mode") {
+			t.Errorf("%s: expected reasoning mode %q error, got %v", tt.model, tt.mode, err)
+		}
 	}
 }

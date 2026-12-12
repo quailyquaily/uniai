@@ -894,6 +894,7 @@ func TestPricingExampleYAML(t *testing.T) {
 	catalog := loadExamplePricingCatalog(t)
 
 	mustHave := []string{
+		"gpt-6.3-astra",
 		"gpt-6-astra",
 		"gpt-5.6",
 		"gpt-5.6-sol",

@@ -51,7 +51,7 @@ cost or selecting an input-length tier. `CountTokens` estimates do not populate
 
 ## Current Catalog Rates
 
-The latest catalog refresh is dated 2026-12-09. Model rates and official sources
+The latest catalog refresh is dated 2026-12-12. Model rates and official sources
 are recorded in [`pricing.example.yaml`](../pricing.example.yaml).
 
 The 2026-12-09 refresh also covers Meta Muse, from
@@ -164,6 +164,17 @@ cache writes per million tokens for 30-minute retention. Above 272,000 input
 tokens, input and cache rates double and output costs $7.50.
 See [Terra pricing](https://developers.openai.com/api/docs/models/gpt-6.1-terra).
 
+GPT-6.3 Astra keeps the GPT-6.2 Astra rates: $8 input / $40 output, $0.40
+cached input, and $10 cache writes per million tokens for 30-minute retention.
+Above 272,000 input tokens the whole request uses $16 input / $60 output, $0.80
+cached input, and $20 cache writes. OpenAI bills audio input to this model at
+the text input rate, as 1,200 tokens per minute; its guide does not say whether
+the reported usage already uses that count, so check audio estimates against
+your bill. See
+[GPT-6.3 Astra pricing](https://developers.openai.com/api/docs/models/gpt-6.3-astra)
+and [audio understanding](https://developers.openai.com/api/docs/guides/audio-understanding),
+checked on 2026-12-12.
+
 GPT-6.2 Astra uses $8 input / $40 output, $0.40 cached input, and $10
 cache writes per million tokens for 30-minute retention. GPT-6.2 Sol uses
 $2 input / $10 output, $0.10 cached input, and $2.50 cache writes. Above
@@ -172,13 +183,15 @@ $2 input / $10 output, $0.10 cached input, and $2.50 cache writes. Above
 and [Sol pricing](https://developers.openai.com/api/docs/models/gpt-6.2-sol),
 checked on 2026-11-18.
 
-The GPT-6.1 and GPT-6.2 models also offer 12-hour cache retention at twice the
-30-minute write rate. Usage payloads do not identify the write TTL, so the catalog
-charges the 30-minute rate; supply a pricing override for 12-hour caching.
+The GPT-6.1, GPT-6.2, and GPT-6.3 models also offer 12-hour cache retention at
+twice the 30-minute write rate. The Responses API reports writes per TTL in
+`input_tokens_details.cache_write_tokens_details`, but `uniai` does not read that
+field, so the catalog charges the 30-minute rate; supply a pricing override for
+12-hour caching.
 
-GPT-6.2 Astra and Sol, GPT-6.1 Terra, and GPT-6 Luna also have beta background
-completion windows on the Responses API, at 30% (two-hour) or 40% (eight-hour)
-below Standard. The catalog prices Standard only; supply an override for
+GPT-6.3 Astra, GPT-6.2 Astra and Sol, GPT-6.1 Terra, and GPT-6 Luna also have
+beta background completion windows on the Responses API, at 30% (two-hour) or 40%
+(eight-hour) below Standard. The catalog prices Standard only; supply an override for
 these windows, Batch, fast, or Ultrafast modes.
 
 GPT Image 2.6 Sunburst and Flare use the same token rates as GPT Image 2.5:
