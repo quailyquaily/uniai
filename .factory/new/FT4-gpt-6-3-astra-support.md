@@ -143,3 +143,14 @@ notes:
 - [P3] README.md:288: the local error for `pro` happens only on `openai_resp`; `openai` ignores a raw `reasoning.mode: "pro"` and builds the request. Name the provider that applies.
 - [P3] README.md:298: the hosted `video_read` tool is said to be rejected, but the video-input gap the plan asked to record separately is missing. Say the shared message interface cannot express video input.
 - [P3] docs/pricing.md:195: it lists Ultrafast as a mode a price override can handle, contradicting README's statement that GPT-6.3 Astra has no such service tier. Scope that advice to the models it applies to.
+
+## factory · review · 2026-12-12 17:35
+verdict: n/a — the item was reviewed on a stale tree, and its number collides with a done item.
+
+`FT4` is already the ID of the shipped item `.factory/done/FT4-gemini-decisions.md` (`factory/FT4-gemini-decisions`, merged into `master` at `9c0cd6b`, tagged `v0.1.85`). A manager commit, `ebf5242` ("factory: FT4 new → review", 2026-12-12 16:29 +09:00), renamed this file from `gpt-6-3-astra-support.md` to `FT4-gpt-6-3-astra-support.md` although the folder's highest number covers FT1–FT4 already; per "An item file" the older item keeps its number, so this file must not carry `FT4`. The review step has no rule for undoing another manager commit, so the file was returned to `new/` with the `FT4-` prefix dropped, which is how it sat before that commit (`024f04e` added it as `gpt-6-3-astra-support.md`). A build run numbers it above the highest number in every folder.
+
+The two review sections already in the file are dated 2026-12-12 16:05 and 2026-12-12 16:33 and both carry `head: f096976`, which is `origin/factory/FT4-gpt-6-3-astra-support`. `origin/factory/FT4-gemini-decisions` is `921919c`, so the 16:33 review — the one that graded this file `verdict: pass` at 16:33 and moved it — reviewed the wrong tree. `921919c` is not even that branch's head of record: it is a commit of the merged, done `FT4-gemini-decisions`, and `185f7ef`…`1d6eb08` show the gemini branch moved past the pass review of 2026-12-10 12:34 before it was shipped. The 16:29 fix-round section shows the same mismatch: it argues against `921919c` while the worktree was on `f096976`, which is why it correctly calls the 16:05 findings stale.
+
+Nothing was reviewed under this run. Once the item has a number of its own, the next review takes it from a clean state.
+
+**Test**: not run; no branch of this item was checked out, so nothing was built or tested here.
