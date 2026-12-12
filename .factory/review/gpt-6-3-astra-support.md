@@ -1,0 +1,90 @@
+---
+branch: factory/FT4-gpt-6-3-astra-support
+round: 1
+---
+# Add support for gpt-6.3-astra
+
+## lyricat · 2026-12-12 15:44
+add support for gpt-6.3-astra
+
+## factory · plan · 2026-12-12 16:05
+Follows the GPT-6.2 Astra work of 2026-11-18, as AGENTS.md's New Model
+Compatibility Checks require a real compatibility inspection, not just an ID.
+
+**Behaviour**
+- `gpt-6.3-astra` (and dated or namespaced forms such as
+  `gpt-6.3-astra-2026-12-01`, `openai/gpt-6-3-astra`) gets the GPT-6.2 Astra
+  rules: `none` rejected locally as a reasoning effort; sampling, logprob and
+  the Responses logprobs include omitted on `openai` and `openai_resp`; tool
+  calling always requires `openai_resp` on api.openai.com; caching uses
+  `prompt_cache_options` with `ttl: "30m"` and text breakpoints, with legacy
+  `prompt_cache_retention` converted; `reasoning.context` not validated.
+- `gpt-6.3-astral`, `gpt-6.3`, `gpt-6.3-sol` and other models do not match.
+- The pricing catalog prices both the `gpt-6.3-astra` and `gpt-6-3-astra`
+  spellings, because `normalizeModel` folds a dot between digits to `-`.
+- Without a catalog entry, cost estimation stays nil; with one, chat usage gets
+  a cost.
+
+**Scope**
+- In: `internal/modelcompat`, the two OpenAI providers' parameter builders, the
+  pricing catalog, README, `docs/pricing.md`, `docs/cache.md`, `cmd/modelcheck`
+  defaults, and the tests that table these models.
+- Out on purpose: video input, persistent reasoning and the hosted `clock`,
+  `video_read` tools, whose support needs an API surface the SDK does not
+  carry. Recorded as known gaps in README rather than built. GPT-6.1 Sol's own
+  missing checks stay out; that is a separate item.
+
+**Decisions**
+- Price: GPT-6.2 Astra's rates, unless the model page says otherwise. The
+  request names no price.
+- Where the model page documents a difference from 6.2 (effort list,
+  reasoning mode), the page wins over the 6.2 template.
+
+**Checking**
+- `TestGPT63Rules` beside `TestGPT62Rules`; the effort, sampling-drop and
+  cache-policy tables gain the 6.3 IDs; the pricing tables gain a 6.3 Astra
+  row at the 272000-token boundary. `go vet ./... && go test ./...` offline.
+- By hand: read the model, pricing, reasoning, prompt-caching and migration
+  pages on the check date, and record the source links.
+
+## factory · 2026-12-12 16:12
+Built on `factory/FT4-gpt-6-3-astra-support` from `origin/master` (f6c477f).
+Two commits: `b9c39f2` pricing, `f096976` compatibility.
+
+**What was built**
+- `internal/modelcompat/modelcompat.go`: `IsGPT63` added and wired into the
+  effort, mode, sampling, tool and cache rules; `IsGPT6` left alone.
+- `providers/openai_resp/openai_resp.go`: the GPT-6 sampling-drop branch also
+  covers 6.3.
+- `pricing.example.yaml`, `default_pricing_test.go`, `pricing_october_test.go`,
+  `pricing_test.go`: `gpt-6.3-astra` entry and its test rows.
+- `README.md`, `docs/pricing.md`, `docs/cache.md`, `cmd/modelcheck/README.md`,
+  `cmd/modelcheck/config.example.yaml`: the 6.3 line and its check date.
+- Tests extended in `internal/modelcompat/modelcompat_test.go`,
+  `providers/openai/gpt6_test.go`, `providers/openai_resp/gpt6_test.go`,
+  `providers/openai/cache_policy_test.go`,
+  `providers/openai_resp/cache_policy_test.go`.
+
+**Decisions**
+- Price: every rate equals GPT-6.2 Astra's, which the model and pricing pages
+  confirm for 6.3: $8 input / $0.40 cached / $10 30-minute write / $40 output,
+  doubling at the 272000-token boundary ($16 / $0.80 / $20 / $60).
+- Two rules differ from the 6.2 template because the model page states them:
+  effort is `low` through `max`, so `minimal` is rejected locally as well as
+  `none`, and `reasoning.mode: "pro"` is rejected because the model has no Pro
+  mode.
+- OpenAI's migration guide says to keep most other settings but does not
+  restate the sampling, logprob and tool rules for 6.3; they are carried over
+  from 6.2, and the code comment says so.
+- The docs claimed the cache-write TTL is absent from usage. The Responses API
+  now reports it and uniai does not read that field, so the note was corrected
+  rather than left wrong.
+
+**Not checked**
+- OpenAI publishes no default effort, no `reasoning.context` support and no
+  audio-token usage detail for this model. No paid API was called, so nothing
+  here proves the API accepts these requests.
+- No UI is involved.
+
+**Installs** none. **Test**: `gofmt -w .` (no change) then
+`go vet ./... && go test ./...` — passes, all 39 test packages.
