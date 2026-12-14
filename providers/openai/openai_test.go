@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lyricat/goutils/structs"
 	openai "github.com/openai/openai-go/v3"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 func TestBuildRequestMapping(t *testing.T) {
@@ -136,7 +136,7 @@ func TestBuildParamsDropsKimiK26FixedSamplingParams(t *testing.T) {
 			TopP:             &topP,
 			PresencePenalty:  &presence,
 			FrequencyPenalty: &frequency,
-			OpenAI: structs.JSONMap{
+			OpenAI: jsonmap.JSONMap{
 				"n": 2,
 			},
 		},
@@ -169,7 +169,7 @@ func TestBuildParamsDropsKimiK3FixedSamplingParamsAndMapsXHighEffort(t *testing.
 			PresencePenalty:  &presence,
 			FrequencyPenalty: &frequency,
 			ReasoningEffort:  &effort,
-			OpenAI: structs.JSONMap{
+			OpenAI: jsonmap.JSONMap{
 				"n": 2,
 			},
 		},
@@ -221,7 +221,7 @@ func TestBuildParamsDropsGPT5ReasoningSamplingParams(t *testing.T) {
 				v := chat.ReasoningEffortHigh
 				return &v
 			}(),
-			OpenAI: structs.JSONMap{
+			OpenAI: jsonmap.JSONMap{
 				"logprobs":     true,
 				"top_logprobs": 3,
 			},
@@ -298,7 +298,7 @@ func TestBuildParamsMapsPromptCacheRetention(t *testing.T) {
 			chat.User("hello"),
 		},
 		Options: chat.Options{
-			OpenAI: structs.JSONMap{
+			OpenAI: jsonmap.JSONMap{
 				"prompt_cache_retention": "24h",
 			},
 		},
@@ -337,7 +337,7 @@ func TestBuildParamsValidatesPromptCacheKeyLength(t *testing.T) {
 					chat.User("hello"),
 				},
 				Options: chat.Options{
-					OpenAI: structs.JSONMap{
+					OpenAI: jsonmap.JSONMap{
 						"prompt_cache_key": tt.key,
 					},
 				},
@@ -367,7 +367,7 @@ func TestBuildParamsForcesGPT55PromptCacheRetentionTo24h(t *testing.T) {
 			chat.User("hello"),
 		},
 		Options: chat.Options{
-			OpenAI: structs.JSONMap{
+			OpenAI: jsonmap.JSONMap{
 				"prompt_cache_key":       "abc",
 				"prompt_cache_retention": "in_memory",
 			},
@@ -397,7 +397,7 @@ func TestBuildParamsMapsGPT56PromptCacheOptions(t *testing.T) {
 			chat.User("hello"),
 		},
 		Options: chat.Options{
-			OpenAI: structs.JSONMap{
+			OpenAI: jsonmap.JSONMap{
 				"prompt_cache_options": map[string]any{
 					"mode": "explicit",
 					"ttl":  "30m",
@@ -433,7 +433,7 @@ func TestBuildParamsMapsGPT56SystemPromptCacheBreakpoint(t *testing.T) {
 			chat.User("dynamic user input"),
 		},
 		Options: chat.Options{
-			OpenAI: structs.JSONMap{
+			OpenAI: jsonmap.JSONMap{
 				"prompt_cache_key": "cache-key",
 				"prompt_cache_options": map[string]any{
 					"mode": "explicit",
@@ -492,7 +492,7 @@ func TestBuildParamsMapsGPT56LegacyPromptCacheRetention(t *testing.T) {
 			chat.User("hello"),
 		},
 		Options: chat.Options{
-			OpenAI: structs.JSONMap{
+			OpenAI: jsonmap.JSONMap{
 				"prompt_cache_retention": "in_memory",
 			},
 		},
@@ -522,7 +522,7 @@ func TestBuildParamsPrefersGPT56PromptCacheOptionsOverLegacyRetention(t *testing
 			chat.User("hello"),
 		},
 		Options: chat.Options{
-			OpenAI: structs.JSONMap{
+			OpenAI: jsonmap.JSONMap{
 				"prompt_cache_retention": "24h",
 				"prompt_cache_options": map[string]any{
 					"mode": "explicit",
@@ -596,7 +596,7 @@ func TestBuildParamsRejectsInvalidGPT56PromptCacheOptions(t *testing.T) {
 				Model:    "gpt-5.6",
 				Messages: []chat.Message{chat.User("hello")},
 				Options: chat.Options{
-					OpenAI: structs.JSONMap{
+					OpenAI: jsonmap.JSONMap{
 						"prompt_cache_options": tc.options,
 					},
 				},
@@ -1434,7 +1434,7 @@ func TestBuildParamsMuseRules(t *testing.T) {
 		req.Options.FrequencyPenalty = &frequency
 		req.Options.ReasoningEffort = &effort
 		req.ToolChoice = &auto
-		req.Options.OpenAI = structs.JSONMap{
+		req.Options.OpenAI = jsonmap.JSONMap{
 			"logprobs":     true,
 			"top_logprobs": 3,
 			"logit_bias":   map[string]any{"42": 5},
@@ -1468,17 +1468,17 @@ func TestBuildParamsMuseRules(t *testing.T) {
 		{"raw effort none overrides public", "muse-wonder-1.0", func(r *chat.Request) {
 			e := chat.ReasoningEffortHigh
 			r.Options.ReasoningEffort = &e
-			r.Options.OpenAI = structs.JSONMap{"reasoning_effort": "none"}
+			r.Options.OpenAI = jsonmap.JSONMap{"reasoning_effort": "none"}
 		}, "none"},
 		{"max on spark 1.2", "muse-spark-1.2", func(r *chat.Request) { e := chat.ReasoningEffortMax; r.Options.ReasoningEffort = &e }, "max"},
 		{"max on contributor", "muse-spark-1.3-contributor", func(r *chat.Request) { e := chat.ReasoningEffortMax; r.Options.ReasoningEffort = &e }, "max"},
 		{"stop", "muse-spark-1.3", func(r *chat.Request) { r.Options.Stop = []string{"END"} }, "stop"},
-		{"raw n", "muse-spark-1.3", func(r *chat.Request) { r.Options.OpenAI = structs.JSONMap{"n": 2} }, "n=1"},
+		{"raw n", "muse-spark-1.3", func(r *chat.Request) { r.Options.OpenAI = jsonmap.JSONMap{"n": 2} }, "n=1"},
 		{"required tool choice", "muse-spark-1.3", func(r *chat.Request) { c := chat.ToolChoiceRequired(); r.ToolChoice = &c }, "tool choice auto"},
 		{"none tool choice", "muse-ember-1.0", func(r *chat.Request) { c := chat.ToolChoiceNone(); r.ToolChoice = &c }, "tool choice auto"},
 		{"function tool choice", "muse-wonder-1.0", func(r *chat.Request) { c := chat.ToolChoiceFunction("f"); r.ToolChoice = &c }, "tool choice auto"},
-		{"raw verbosity", "muse-spark-1.3", func(r *chat.Request) { r.Options.OpenAI = structs.JSONMap{"verbosity": "low"} }, "verbosity"},
-		{"raw modalities", "muse-spark-1.3", func(r *chat.Request) { r.Options.OpenAI = structs.JSONMap{"modalities": []any{"text"}} }, "modalities"},
+		{"raw verbosity", "muse-spark-1.3", func(r *chat.Request) { r.Options.OpenAI = jsonmap.JSONMap{"verbosity": "low"} }, "verbosity"},
+		{"raw modalities", "muse-spark-1.3", func(r *chat.Request) { r.Options.OpenAI = jsonmap.JSONMap{"modalities": []any{"text"}} }, "modalities"},
 	}
 	for _, tc := range rejects {
 		t.Run(tc.name, func(t *testing.T) {

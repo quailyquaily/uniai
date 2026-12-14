@@ -3,8 +3,8 @@ package openai
 import (
 	"testing"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 func TestKimi31Parameters(t *testing.T) {
@@ -14,7 +14,7 @@ func TestKimi31Parameters(t *testing.T) {
 				temperature, topP, maxTokens := 0.5, 0.8, 4096
 				req := &chat.Request{Model: model, Messages: []chat.Message{chat.User("hi")},
 					Options: chat.Options{Temperature: &temperature, TopP: &topP, MaxTokens: &maxTokens, ReasoningEffort: &effort,
-						OpenAI: structs.JSONMap{"n": 2, "presence_penalty": 1, "frequency_penalty": 1,
+						OpenAI: jsonmap.JSONMap{"n": 2, "presence_penalty": 1, "frequency_penalty": 1,
 							"prompt_cache_options": map[string]any{"mode": "implicit", "ttl": ttl}},
 					},
 				}

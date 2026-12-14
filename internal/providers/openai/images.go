@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lyricat/goutils/structs"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 type openAICreateImagesInput struct {
@@ -91,7 +91,7 @@ type createImageUsage struct {
 	TotalTokens       int `json:"total_tokens"`
 }
 
-func CreateImages(ctx context.Context, token, base, model, prompt string, count int, options structs.JSONMap) ([]byte, []byte, error) {
+func CreateImages(ctx context.Context, token, base, model, prompt string, count int, options jsonmap.JSONMap) ([]byte, []byte, error) {
 	payload := buildOpenAIImagesInput(model, prompt, count, options)
 	if err := verifyOpenAIImagesInput(payload); err != nil {
 		return nil, nil, err
@@ -116,7 +116,7 @@ func CreateImages(ctx context.Context, token, base, model, prompt string, count 
 	return out, respData, err
 }
 
-func EditImages(ctx context.Context, token, base, model, prompt string, images []InputImage, count int, options structs.JSONMap) ([]byte, []byte, error) {
+func EditImages(ctx context.Context, token, base, model, prompt string, images []InputImage, count int, options jsonmap.JSONMap) ([]byte, []byte, error) {
 	payload := buildOpenAIImagesInput(model, prompt, count, options)
 	if err := verifyOpenAIImagesInput(payload); err != nil {
 		return nil, nil, err
@@ -147,7 +147,7 @@ func EditImages(ctx context.Context, token, base, model, prompt string, images [
 	return out, respData, err
 }
 
-func buildOpenAIImagesInput(model, prompt string, count int, options structs.JSONMap) *openAICreateImagesInput {
+func buildOpenAIImagesInput(model, prompt string, count int, options jsonmap.JSONMap) *openAICreateImagesInput {
 	payload := &openAICreateImagesInput{
 		Model:  model,
 		Prompt: prompt,

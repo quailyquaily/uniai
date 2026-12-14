@@ -3,8 +3,8 @@ package anthropic
 import (
 	"testing"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 func TestHaiku55ThinkingAndTools(t *testing.T) {
@@ -13,7 +13,7 @@ func TestHaiku55ThinkingAndTools(t *testing.T) {
 			choice := chat.ToolChoiceFunction("lookup")
 			req := &chat.Request{Messages: []chat.Message{chat.User("hello")},
 				Tools: []chat.Tool{chat.FunctionTool("lookup", "", nil)}, ToolChoice: &choice,
-				Options: chat.Options{ReasoningEffort: &effort, ReasoningDetails: true, Anthropic: structs.JSONMap{"thinking_type": mode}},
+				Options: chat.Options{ReasoningEffort: &effort, ReasoningDetails: true, Anthropic: jsonmap.JSONMap{"thinking_type": mode}},
 			}
 			body, err := buildRequest(req, "claude-haiku-5-5")
 			invalid := mode == "between_tools" || mode == "enabled" || (mode == "disabled" && (effort == "xhigh" || effort == "max"))

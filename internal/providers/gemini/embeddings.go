@@ -11,8 +11,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai/internal/httputil"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 const (
@@ -67,7 +67,7 @@ type geminiEmbedding struct {
 	Values []float64 `json:"values"`
 }
 
-func CreateEmbeddings(ctx context.Context, token, base, model string, inputs []string, options structs.JSONMap) ([]byte, error) {
+func CreateEmbeddings(ctx context.Context, token, base, model string, inputs []string, options jsonmap.JSONMap) ([]byte, error) {
 	if model == "" {
 		model = defaultGeminiEmbeddingModel
 	}

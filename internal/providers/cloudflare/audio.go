@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/lyricat/goutils/structs"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 type audioSegment struct {
@@ -21,8 +21,8 @@ type audioResult struct {
 	Raw      any            `json:"raw,omitempty"`
 }
 
-func Transcribe(ctx context.Context, token, base, accountID, model, audio string, options structs.JSONMap) ([]byte, error) {
-	payload := structs.NewJSONMap()
+func Transcribe(ctx context.Context, token, base, accountID, model, audio string, options jsonmap.JSONMap) ([]byte, error) {
+	payload := jsonmap.NewJSONMap()
 	payload.Merge(options)
 	if audio != "" && !payload.HasKey("audio") {
 		payload["audio"] = audio

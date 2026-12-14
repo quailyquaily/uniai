@@ -8,14 +8,16 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
+type JSONMap = jsonmap.JSONMap
+
 type Options struct {
-	OpenAI     structs.JSONMap `json:"openai_options,omitempty"`
-	Gemini     structs.JSONMap `json:"gemini_options,omitempty"`
-	Cloudflare structs.JSONMap `json:"cloudflare_options,omitempty"`
+	OpenAI     JSONMap `json:"openai_options,omitempty"`
+	Gemini     JSONMap `json:"gemini_options,omitempty"`
+	Cloudflare JSONMap `json:"cloudflare_options,omitempty"`
 }
 
 type Request struct {

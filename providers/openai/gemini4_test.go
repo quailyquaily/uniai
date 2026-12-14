@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 // Gemini's OpenAI-compatible endpoint maps minimal to low for Gemini 4,
@@ -50,7 +50,7 @@ func TestGemini4OpenAICompatParameters(t *testing.T) {
 
 	// Raw options must not bypass the effort restriction.
 	req := &chat.Request{Model: "gemini-4-carbon", Messages: []chat.Message{chat.User("hi")},
-		Options: chat.Options{OpenAI: structs.JSONMap{"reasoning_effort": "xhigh"}}}
+		Options: chat.Options{OpenAI: jsonmap.JSONMap{"reasoning_effort": "xhigh"}}}
 	if _, err := buildParams(req, ""); err == nil {
 		t.Fatal("expected raw xhigh reasoning_effort to be rejected for gemini-4-carbon")
 	}

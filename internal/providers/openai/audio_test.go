@@ -13,7 +13,7 @@ import (
 	"testing/iotest"
 	"time"
 
-	"github.com/lyricat/goutils/structs"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 var oggHeader = append([]byte("OggS\x00\x02"), make([]byte, 32)...)
@@ -54,7 +54,7 @@ func parseMultipart(t *testing.T, contentType string, body []byte) parsedForm {
 }
 
 func TestBuildOpenAITranscriptionMultipart(t *testing.T) {
-	options := structs.JSONMap{
+	options := jsonmap.JSONMap{
 		"language":                "en",
 		"temperature":             0.2,
 		"response_format":         "verbose_json",

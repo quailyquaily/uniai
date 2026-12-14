@@ -7,11 +7,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lyricat/goutils/structs"
 	openai "github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/shared/constant"
 	uniai "github.com/quailyquaily/uniai"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 type Client struct {
@@ -563,8 +563,8 @@ func finishReasonOr(reason string, calls []chat.ToolCall) string {
 	return "stop"
 }
 
-func toOpenAIOptions(req openai.ChatCompletionNewParams) structs.JSONMap {
-	opts := structs.NewJSONMap()
+func toOpenAIOptions(req openai.ChatCompletionNewParams) jsonmap.JSONMap {
+	opts := jsonmap.NewJSONMap()
 	if req.N.Valid() && req.N.Value > 1 {
 		opts["n"] = req.N.Value
 	}

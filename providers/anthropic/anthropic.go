@@ -9,13 +9,13 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/openai/openai-go/v3/packages/ssestream"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/internal/anthropicstream"
 	"github.com/quailyquaily/uniai/internal/diag"
 	"github.com/quailyquaily/uniai/internal/httputil"
 	"github.com/quailyquaily/uniai/internal/modelcompat"
+	"github.com/quailyquaily/uniai/jsonmap"
 	"github.com/quailyquaily/uniai/subscription"
 	"github.com/quailyquaily/uniai/subscription/claude/claudecode"
 )
@@ -519,7 +519,7 @@ func applyAnthropicModelOverlay(body *anthropicRequest, model string) {
 	body.TopK = nil
 }
 
-func applyAnthropicOptions(body *anthropicRequest, opts structs.JSONMap) {
+func applyAnthropicOptions(body *anthropicRequest, opts jsonmap.JSONMap) {
 	if body == nil || len(opts) == 0 {
 		return
 	}
@@ -1109,7 +1109,7 @@ func applyAnthropicUsage(dst *chat.Usage, src anthropicUsage) {
 	chat.AddUsageCacheDetails(dst, src.CacheCreation)
 }
 
-func readUserID(opt *structs.JSONMap) string {
+func readUserID(opt *jsonmap.JSONMap) string {
 	if opt == nil {
 		return ""
 	}
@@ -1125,7 +1125,7 @@ func readUserID(opt *structs.JSONMap) string {
 		if id, ok := v["user_id"].(string); ok {
 			return strings.TrimSpace(id)
 		}
-	case structs.JSONMap:
+	case jsonmap.JSONMap:
 		if id, ok := v["user_id"].(string); ok {
 			return strings.TrimSpace(id)
 		}

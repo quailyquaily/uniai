@@ -10,14 +10,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 func TestBuildRequestMapsToolsAndThoughtSignature(t *testing.T) {
 	temperature := 0.2
 	maxTokens := 128
-	openaiOpts := structs.NewJSONMap()
+	openaiOpts := jsonmap.NewJSONMap()
 	openaiOpts.SetValue("top_k", 12)
 	req := &chat.Request{
 		Messages: []chat.Message{

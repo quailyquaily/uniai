@@ -31,7 +31,7 @@ edited, err := client.EditImage(ctx,
         },
     ),
     uniai.WithImageEditOptions(uniai.ImageOptions{
-        OpenAI: structs.JSONMap{
+        OpenAI: uniai.JSONMap{
             "size":          "1024x1024",
             "quality":       "medium",
             "output_format": "png",
@@ -132,7 +132,7 @@ img, err := client.Image(ctx,
     uniai.Image("gpt-image-2", "a poster-style illustration of a quiet reading room"),
     uniai.WithCount(1),
     uniai.WithImageOptions(uniai.ImageOptions{
-        OpenAI: structs.JSONMap{
+        OpenAI: uniai.JSONMap{
             "size":               "2048x1152",
             "quality":            "medium",
             "output_format":      "jpeg",

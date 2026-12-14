@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/internal/diag"
 	"github.com/quailyquaily/uniai/internal/jsonoutput"
@@ -535,11 +534,11 @@ func cloneChatRequest(req *chat.Request) *chat.Request {
 	return &out
 }
 
-func cloneJSONMap(input structs.JSONMap) structs.JSONMap {
+func cloneJSONMap(input JSONMap) JSONMap {
 	if len(input) == 0 {
 		return nil
 	}
-	out := structs.NewJSONMap()
+	out := NewJSONMap()
 	for k, v := range input {
 		out[k] = v
 	}

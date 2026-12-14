@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/internal/diag"
 	"github.com/quailyquaily/uniai/internal/httputil"
 	cf "github.com/quailyquaily/uniai/internal/providers/cloudflare"
 	"github.com/quailyquaily/uniai/internal/toolschema"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 type Config struct {
@@ -68,11 +68,11 @@ func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, e
 	return toChatResult(resultRaw, model), nil
 }
 
-func buildPayload(req *chat.Request, model string) (structs.JSONMap, error) {
+func buildPayload(req *chat.Request, model string) (jsonmap.JSONMap, error) {
 	if err := chat.ValidateNoScopedCacheControl(req, "cloudflare"); err != nil {
 		return nil, err
 	}
-	payload := structs.NewJSONMap()
+	payload := jsonmap.NewJSONMap()
 	payload.Merge(req.Options.Cloudflare)
 	if payload.GetBool("stream") {
 		return nil, fmt.Errorf("cloudflare streaming is not supported; remove stream option")
@@ -121,7 +121,7 @@ func buildPayload(req *chat.Request, model string) (structs.JSONMap, error) {
 	return payload, nil
 }
 
-func applyCommonOptions(payload *structs.JSONMap, opts chat.Options) {
+func applyCommonOptions(payload *jsonmap.JSONMap, opts chat.Options) {
 	if opts.Temperature != nil && !payload.HasKey("temperature") {
 		payload.SetValue("temperature", *opts.Temperature)
 	}
@@ -849,7 +849,7 @@ func extractString(m map[string]any, key string) string {
 	return ""
 }
 
-func hasAnyKey(m *structs.JSONMap, keys ...string) bool {
+func hasAnyKey(m *jsonmap.JSONMap, keys ...string) bool {
 	for _, key := range keys {
 		if m.HasKey(key) {
 			return true

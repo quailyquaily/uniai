@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/lyricat/goutils/structs"
 	openai "github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/azure"
 	"github.com/openai/openai-go/v3/option"
@@ -12,6 +11,7 @@ import (
 	"github.com/quailyquaily/uniai/internal/diag"
 	"github.com/quailyquaily/uniai/internal/httputil"
 	"github.com/quailyquaily/uniai/internal/oaicompat"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 type Config struct {
@@ -139,7 +139,7 @@ func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, e
 	return result, nil
 }
 
-func applyAzureOptions(params *openai.ChatCompletionNewParams, azureOpts, openaiOpts structs.JSONMap) error {
+func applyAzureOptions(params *openai.ChatCompletionNewParams, azureOpts, openaiOpts jsonmap.JSONMap) error {
 	opts := azureOpts
 	if len(opts) == 0 && len(openaiOpts) > 0 {
 		opts = openaiOpts

@@ -10,13 +10,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 func TestCountTokensPreservesRawInputAndContext(t *testing.T) {
 	input := []any{map[string]any{"role": "user", "content": "raw input"}}
-	opts := structs.JSONMap{"input": input, "instructions": "system", "previous_response_id": "resp_previous", "text": map[string]any{"format": map[string]any{"type": "json_schema", "name": "answer", "schema": map[string]any{"type": "object", "properties": map[string]any{}}}}, "store": false}
+	opts := jsonmap.JSONMap{"input": input, "instructions": "system", "previous_response_id": "resp_previous", "text": map[string]any{"format": map[string]any{"type": "json_schema", "name": "answer", "schema": map[string]any{"type": "object", "properties": map[string]any{}}}}, "store": false}
 	before, _ := json.Marshal(opts)
 	p, err := New(Config{APIKey: "test", DefaultModel: "gpt-6-sol", HTTPClient: &http.Client{Transport: countRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 		var body map[string]any
@@ -51,7 +51,7 @@ func TestCountTokensRejectsStoredPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = p.CountTokens(context.Background(), &chat.Request{Messages: []chat.Message{chat.User("hi")}, Options: chat.Options{OpenAI: structs.JSONMap{"prompt": map[string]any{"id": "pmpt_example"}}}})
+	_, err = p.CountTokens(context.Background(), &chat.Request{Messages: []chat.Message{chat.User("hi")}, Options: chat.Options{OpenAI: jsonmap.JSONMap{"prompt": map[string]any{"id": "pmpt_example"}}}})
 	if !errors.Is(err, chat.ErrTokenCountUnsupported) {
 		t.Fatalf("expected unsupported template error, got %v", err)
 	}

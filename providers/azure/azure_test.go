@@ -5,13 +5,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lyricat/goutils/structs"
 	openai "github.com/openai/openai-go/v3"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 func TestApplyAzureOptionsMapsPromptCacheRetention(t *testing.T) {
 	params := openai.ChatCompletionNewParams{}
-	applyAzureOptions(&params, structs.JSONMap{
+	applyAzureOptions(&params, jsonmap.JSONMap{
 		"prompt_cache_retention": "24h",
 	}, nil)
 

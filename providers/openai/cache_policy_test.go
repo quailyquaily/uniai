@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 // These cases mirror the OpenAI cache compatibility table in docs/cache.md.
@@ -15,14 +15,14 @@ func TestPromptCachePolicyByModel(t *testing.T) {
 	for _, model := range cacheOptionModels {
 		for _, tc := range []struct {
 			name          string
-			opts          structs.JSONMap
+			opts          jsonmap.JSONMap
 			wantRetention any
 			wantOptions   any
 		}{
-			{"legacy_in_memory", structs.JSONMap{"prompt_cache_retention": "in_memory"}, nil, map[string]any{"ttl": "30m"}},
-			{"legacy_24h", structs.JSONMap{"prompt_cache_retention": "24h"}, nil, map[string]any{"ttl": "30m"}},
-			{"both_new_wins", structs.JSONMap{"prompt_cache_retention": "24h", "prompt_cache_options": map[string]any{"mode": "explicit"}}, nil, map[string]any{"mode": "explicit"}},
-			{"new_only", structs.JSONMap{"prompt_cache_options": map[string]any{"ttl": "30m"}}, nil, map[string]any{"ttl": "30m"}},
+			{"legacy_in_memory", jsonmap.JSONMap{"prompt_cache_retention": "in_memory"}, nil, map[string]any{"ttl": "30m"}},
+			{"legacy_24h", jsonmap.JSONMap{"prompt_cache_retention": "24h"}, nil, map[string]any{"ttl": "30m"}},
+			{"both_new_wins", jsonmap.JSONMap{"prompt_cache_retention": "24h", "prompt_cache_options": map[string]any{"mode": "explicit"}}, nil, map[string]any{"mode": "explicit"}},
+			{"new_only", jsonmap.JSONMap{"prompt_cache_options": map[string]any{"ttl": "30m"}}, nil, map[string]any{"ttl": "30m"}},
 			{"omitted", nil, nil, nil},
 		} {
 			t.Run(model+"/"+tc.name, func(t *testing.T) {
@@ -43,7 +43,7 @@ func TestPromptCachePolicyByModel(t *testing.T) {
 			}
 		})
 		t.Run(model+"/unsupported_ttl", func(t *testing.T) {
-			req := &chat.Request{Model: model, Messages: []chat.Message{chat.User("hi")}, Options: chat.Options{OpenAI: structs.JSONMap{"prompt_cache_options": map[string]any{"ttl": "24h"}}}}
+			req := &chat.Request{Model: model, Messages: []chat.Message{chat.User("hi")}, Options: chat.Options{OpenAI: jsonmap.JSONMap{"prompt_cache_options": map[string]any{"ttl": "24h"}}}}
 			if _, err := buildParams(req, ""); err == nil || !strings.Contains(err.Error(), "ttl must be 30m") {
 				t.Fatalf("err = %v", err)
 			}
@@ -53,7 +53,7 @@ func TestPromptCachePolicyByModel(t *testing.T) {
 
 func TestPromptCacheOptionsRejectedForLegacyModels(t *testing.T) {
 	for _, model := range []string{"gpt-5.5", "gpt-5.5-pro", "openai/gpt-5.4", "gpt-5.4-mini"} {
-		req := &chat.Request{Model: model, Messages: []chat.Message{chat.User("hi")}, Options: chat.Options{OpenAI: structs.JSONMap{"prompt_cache_options": map[string]any{"ttl": "30m"}}}}
+		req := &chat.Request{Model: model, Messages: []chat.Message{chat.User("hi")}, Options: chat.Options{OpenAI: jsonmap.JSONMap{"prompt_cache_options": map[string]any{"ttl": "30m"}}}}
 		if _, err := buildParams(req, ""); err == nil || !strings.Contains(err.Error(), "does not support prompt_cache_options") {
 			t.Errorf("%s: err = %v", model, err)
 		}
@@ -66,7 +66,7 @@ func TestPromptCacheOptionsRejectedForLegacyModels(t *testing.T) {
 }
 
 func TestPromptCachePolicyUnknownModelPassesThrough(t *testing.T) {
-	payload := buildCachePayload(t, "my-gateway-alias", structs.JSONMap{
+	payload := buildCachePayload(t, "my-gateway-alias", jsonmap.JSONMap{
 		"prompt_cache_retention": "24h",
 		"prompt_cache_options":   map[string]any{"ttl": "30m"},
 	})
@@ -75,13 +75,13 @@ func TestPromptCachePolicyUnknownModelPassesThrough(t *testing.T) {
 }
 
 func TestPromptCachePolicyUnknownModelKeepsGenericValidation(t *testing.T) {
-	req := &chat.Request{Model: "my-gateway-alias", Messages: []chat.Message{chat.User("hi")}, Options: chat.Options{OpenAI: structs.JSONMap{"prompt_cache_options": map[string]any{"ttl": "24h"}}}}
+	req := &chat.Request{Model: "my-gateway-alias", Messages: []chat.Message{chat.User("hi")}, Options: chat.Options{OpenAI: jsonmap.JSONMap{"prompt_cache_options": map[string]any{"ttl": "24h"}}}}
 	if _, err := buildParams(req, ""); err == nil || !strings.Contains(err.Error(), `prompt_cache_options.ttl must be 30m, got "24h"`) {
 		t.Fatalf("err = %v", err)
 	}
 }
 
-func buildCachePayload(t *testing.T, model string, opts structs.JSONMap) map[string]any {
+func buildCachePayload(t *testing.T, model string, opts jsonmap.JSONMap) map[string]any {
 	t.Helper()
 	req := &chat.Request{Model: model, Messages: []chat.Message{chat.User("hi")}, Options: chat.Options{OpenAI: opts}}
 	params, err := buildParams(req, "")

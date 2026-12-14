@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/lyricat/goutils/structs"
 	openai "github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
 	"github.com/openai/openai-go/v3/packages/param"
@@ -25,6 +24,7 @@ import (
 	"github.com/quailyquaily/uniai/internal/modelcompat"
 	"github.com/quailyquaily/uniai/internal/oaicompat"
 	"github.com/quailyquaily/uniai/internal/toolschema"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 type Config struct {
@@ -370,11 +370,11 @@ var openAICodexIgnoredOptionKeys = map[string]struct{}{
 	"reasoning_budget_tokens": {},
 }
 
-func filterOpenAICodexOptions(opts structs.JSONMap) structs.JSONMap {
+func filterOpenAICodexOptions(opts jsonmap.JSONMap) jsonmap.JSONMap {
 	if len(opts) == 0 {
 		return opts
 	}
-	filtered := make(structs.JSONMap, len(opts))
+	filtered := make(jsonmap.JSONMap, len(opts))
 	for key, value := range opts {
 		if _, ignored := openAICodexIgnoredOptionKeys[key]; ignored {
 			continue
@@ -589,7 +589,7 @@ func applyModelParameterOverlay(params *responses.ResponseNewParams, hasPromptCa
 	}
 }
 
-func validateOpenAIResponsesOptions(opts structs.JSONMap) error {
+func validateOpenAIResponsesOptions(opts jsonmap.JSONMap) error {
 	if len(opts) == 0 {
 		return nil
 	}
@@ -606,7 +606,7 @@ func validateOpenAIResponsesOptions(opts structs.JSONMap) error {
 	return fmt.Errorf("openai_resp provider does not support OpenAI options: %s", strings.Join(unsupported, ", "))
 }
 
-func validateOpenAIResponsesConflicts(req *chat.Request, opts structs.JSONMap) error {
+func validateOpenAIResponsesConflicts(req *chat.Request, opts jsonmap.JSONMap) error {
 	if opts.HasKey("input") && len(req.Messages) > 0 {
 		return fmt.Errorf("openai_resp provider does not allow openai.input together with chat messages")
 	}
@@ -628,7 +628,7 @@ func validateOpenAIResponsesConflicts(req *chat.Request, opts structs.JSONMap) e
 	return nil
 }
 
-func applyRawRootOptions(params *responses.ResponseNewParams, opts structs.JSONMap) error {
+func applyRawRootOptions(params *responses.ResponseNewParams, opts jsonmap.JSONMap) error {
 	if params == nil || len(opts) == 0 {
 		return nil
 	}
@@ -744,7 +744,7 @@ func applyRawRootOptions(params *responses.ResponseNewParams, opts structs.JSONM
 	return nil
 }
 
-func buildTextConfig(opts structs.JSONMap) (responses.ResponseTextConfigParam, bool, error) {
+func buildTextConfig(opts jsonmap.JSONMap) (responses.ResponseTextConfigParam, bool, error) {
 	cfg := responses.ResponseTextConfigParam{}
 	hasText := false
 
@@ -771,7 +771,7 @@ func applyResponseFormat(cfg *responses.ResponseTextConfigParam, value any) erro
 		return setResponseFormatByType(cfg, v, nil)
 	case map[string]any:
 		return setResponseFormatByType(cfg, "", v)
-	case structs.JSONMap:
+	case jsonmap.JSONMap:
 		return setResponseFormatByType(cfg, "", map[string]any(v))
 	default:
 		return fmt.Errorf("openai response_format has unsupported type %T", value)
@@ -807,7 +807,7 @@ func setResponseFormatByType(cfg *responses.ResponseTextConfigParam, typeName st
 				switch schema := raw.(type) {
 				case map[string]any:
 					schemaPayload = schema
-				case structs.JSONMap:
+				case jsonmap.JSONMap:
 					schemaPayload = map[string]any(schema)
 				}
 			}
@@ -826,7 +826,7 @@ func setResponseFormatByType(cfg *responses.ResponseTextConfigParam, typeName st
 		}
 		if schema, ok := schemaPayload["schema"].(map[string]any); ok {
 			out.Schema = schema
-		} else if schema, ok := schemaPayload["schema"].(structs.JSONMap); ok {
+		} else if schema, ok := schemaPayload["schema"].(jsonmap.JSONMap); ok {
 			out.Schema = map[string]any(schema)
 		}
 		if raw, ok := schemaPayload["strict"].(bool); ok {
@@ -844,7 +844,7 @@ func setResponseFormatByType(cfg *responses.ResponseTextConfigParam, typeName st
 	}
 }
 
-func decodeRawTools(opts structs.JSONMap) ([]responses.ToolUnionParam, error) {
+func decodeRawTools(opts jsonmap.JSONMap) ([]responses.ToolUnionParam, error) {
 	if !opts.HasKey("tools") {
 		return nil, nil
 	}

@@ -257,12 +257,10 @@ Important GPT-5.4 edge case:
   `Function tools with reasoning_effort are not supported for gpt-5.4 in /v1/chat/completions. Please use /v1/responses instead.`
 - `openai_resp` exists specifically to handle that native Responses path.
 
-There is a runnable repro/demo for this in [`cmd/openairesptest`](cmd/openairesptest).
-
 For Codex session cache routing, pass a stable session ID on each request:
 
 ```go
-uniai.WithOpenAIOptions(structs.JSONMap{
+uniai.WithOpenAIOptions(uniai.JSONMap{
     "prompt_cache_key": sessionID,
 })
 ```
@@ -352,7 +350,7 @@ Current model compatibility (OpenAI GPT-6.3 Astra checked 2026-12-12; OpenAI GPT
   and forced tool choice return local errors. `WithReasoningDetails()` requests
   summarized thinking. To skip up-front thinking while retaining thinking
   between tool calls, use
-  `WithAnthropicOptions(structs.JSONMap{"thinking_type": "between_tools"})`.
+  `WithAnthropicOptions(uniai.JSONMap{"thinking_type": "between_tools"})`.
   This mode accepts only `low`, `medium`, or `high`; it is not a complete
   thinking-off switch. `thinking_type: "adaptive"` selects the default mode
   explicitly. Bedrock accepts the same option via `WithBedrockOptions` with

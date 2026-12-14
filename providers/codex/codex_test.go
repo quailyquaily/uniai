@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/openai/openai-go/v3/responses"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/jsonmap"
 	"github.com/quailyquaily/uniai/subscription"
 )
 
@@ -84,7 +84,7 @@ func TestChatRefreshesOnceAfterUnauthorized(t *testing.T) {
 			chat.System("Follow the project rules."),
 			chat.User("hello"),
 		},
-		Options: chat.Options{OpenAI: structs.JSONMap{"prompt_cache_key": "session-retry"}},
+		Options: chat.Options{OpenAI: jsonmap.JSONMap{"prompt_cache_key": "session-retry"}},
 	})
 	if err != nil {
 		t.Fatalf("Chat() error = %v", err)
@@ -173,7 +173,7 @@ func TestChatPassesImageGenerationToolAndPreservesResult(t *testing.T) {
 	}
 	result, err := provider.Chat(context.Background(), &chat.Request{
 		Model: "gpt-5.6-sol",
-		Options: chat.Options{OpenAI: structs.JSONMap{
+		Options: chat.Options{OpenAI: jsonmap.JSONMap{
 			"instructions": "You are a helpful assistant.",
 			"input":        "Draw a lighthouse.",
 			"tools": []any{map[string]any{

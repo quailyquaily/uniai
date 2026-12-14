@@ -17,7 +17,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lyricat/goutils/structs"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 // ErrUnsupportedAudioFormat is returned when the audio format cannot be
@@ -108,7 +108,7 @@ var audioExtensions = map[string]string{
 	"video/webm":      "webm",
 }
 
-func Transcribe(ctx context.Context, token, base, model string, input InputAudio, options structs.JSONMap) ([]byte, error) {
+func Transcribe(ctx context.Context, token, base, model string, input InputAudio, options jsonmap.JSONMap) ([]byte, error) {
 	if strings.TrimSpace(model) == "" {
 		return nil, fmt.Errorf("model is required")
 	}
@@ -149,7 +149,7 @@ func Transcribe(ctx context.Context, token, base, model string, input InputAudio
 
 // transcribeStream pipes the multipart body to the request as the audio is
 // read. The first audioSniffLen bytes are buffered to detect the format.
-func transcribeStream(ctx context.Context, token, base, model string, input InputAudio, options structs.JSONMap) ([]byte, error) {
+func transcribeStream(ctx context.Context, token, base, model string, input InputAudio, options jsonmap.JSONMap) ([]byte, error) {
 	src := bufio.NewReaderSize(input.Reader, audioSniffLen)
 	head, err := src.Peek(audioSniffLen)
 	if err != nil && err != io.EOF {
@@ -192,7 +192,7 @@ func (m *maxBytesReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func buildOpenAITranscriptionMultipart(model string, input InputAudio, options structs.JSONMap) (string, []byte, error) {
+func buildOpenAITranscriptionMultipart(model string, input InputAudio, options jsonmap.JSONMap) (string, []byte, error) {
 	filename, mimeType, err := resolveAudioFile(input.Filename, input.MIMEType, input.Data)
 	if err != nil {
 		return "", nil, err
@@ -207,7 +207,7 @@ func buildOpenAITranscriptionMultipart(model string, input InputAudio, options s
 }
 
 // writeOpenAITranscriptionMultipart writes the form and closes writer.
-func writeOpenAITranscriptionMultipart(writer *multipart.Writer, model, filename, mimeType string, audio io.Reader, options structs.JSONMap) error {
+func writeOpenAITranscriptionMultipart(writer *multipart.Writer, model, filename, mimeType string, audio io.Reader, options jsonmap.JSONMap) error {
 	if err := writer.WriteField("model", model); err != nil {
 		_ = writer.Close()
 		return err

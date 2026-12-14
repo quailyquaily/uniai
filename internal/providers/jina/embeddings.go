@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai/internal/httputil"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 type EmbeddingInput struct {
@@ -37,7 +37,7 @@ type jinaCreateEmbeddingsClipInput struct {
 	Normalized bool             `json:"normalized,omitempty"`
 }
 
-func CreateEmbeddings(ctx context.Context, token, base, model string, inputs []EmbeddingInput, options structs.JSONMap) ([]byte, error) {
+func CreateEmbeddings(ctx context.Context, token, base, model string, inputs []EmbeddingInput, options jsonmap.JSONMap) ([]byte, error) {
 	var (
 		data []byte
 		err  error
@@ -86,7 +86,7 @@ func CreateEmbeddings(ctx context.Context, token, base, model string, inputs []E
 	return respData, nil
 }
 
-func loadTextEmbeddingInput(dst *jinaCreateEmbeddingsInput, model string, inputs []EmbeddingInput, options structs.JSONMap) {
+func loadTextEmbeddingInput(dst *jinaCreateEmbeddingsInput, model string, inputs []EmbeddingInput, options jsonmap.JSONMap) {
 	dst.Model = model
 	for _, item := range inputs {
 		dst.Input = append(dst.Input, item.Text)
@@ -104,7 +104,7 @@ func loadTextEmbeddingInput(dst *jinaCreateEmbeddingsInput, model string, inputs
 	}
 }
 
-func loadClipEmbeddingInput(dst *jinaCreateEmbeddingsClipInput, model string, inputs []EmbeddingInput, options structs.JSONMap) {
+func loadClipEmbeddingInput(dst *jinaCreateEmbeddingsClipInput, model string, inputs []EmbeddingInput, options jsonmap.JSONMap) {
 	dst.Model = model
 	dst.Input = append([]EmbeddingInput{}, inputs...)
 	dst.Task = options.GetString("task")

@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/openai/openai-go/v3/responses"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 func TestBuildParamsOpenAICodexDropsUnsupportedFields(t *testing.T) {
@@ -15,7 +15,7 @@ func TestBuildParamsOpenAICodexDropsUnsupportedFields(t *testing.T) {
 	maxTokens := 512
 	reasoningBudget := 4096
 	reasoningEffort := chat.ReasoningEffortHigh
-	rawOptions := structs.JSONMap{
+	rawOptions := jsonmap.JSONMap{
 		"temperature":             0.8,
 		"max_tokens":              1024,
 		"max_output_tokens":       2048,
@@ -128,7 +128,7 @@ func TestBuildParamsOpenAICodexRemovesNestedPromptCacheBreakpoints(t *testing.T)
 	req := &chat.Request{
 		Model: "gpt-5.6",
 		Options: chat.Options{
-			OpenAI: structs.JSONMap{
+			OpenAI: jsonmap.JSONMap{
 				"input":           rawInput,
 				"response_format": "json_object",
 			},
@@ -169,7 +169,7 @@ func TestBuildParamsOpenAICodexAddsJSONInstruction(t *testing.T) {
 			req: &chat.Request{
 				Model:    "gpt-5.3-codex",
 				Messages: []chat.Message{chat.User("return json only")},
-				Options: chat.Options{OpenAI: structs.JSONMap{
+				Options: chat.Options{OpenAI: jsonmap.JSONMap{
 					"response_format": "json_object",
 				}},
 			},
@@ -179,7 +179,7 @@ func TestBuildParamsOpenAICodexAddsJSONInstruction(t *testing.T) {
 			name: "response format object with string input",
 			req: &chat.Request{
 				Model: "gpt-5.3-codex",
-				Options: chat.Options{OpenAI: structs.JSONMap{
+				Options: chat.Options{OpenAI: jsonmap.JSONMap{
 					"input":           "list changed files",
 					"response_format": map[string]any{"type": "json_object"},
 				}},
@@ -191,7 +191,7 @@ func TestBuildParamsOpenAICodexAddsJSONInstruction(t *testing.T) {
 			req: &chat.Request{
 				Model:    "gpt-5.3-codex",
 				Messages: []chat.Message{chat.User("list changed files")},
-				Options: chat.Options{OpenAI: structs.JSONMap{
+				Options: chat.Options{OpenAI: jsonmap.JSONMap{
 					"text": map[string]any{
 						"format": map[string]any{"type": "json_object"},
 					},
@@ -231,7 +231,7 @@ func TestBuildParamsOpenAICodexAddsJSONInstructionWhenOnlyInstructionsContainJSO
 	req := &chat.Request{
 		Model:    "gpt-5.6-sol",
 		Messages: []chat.Message{chat.User("Hi")},
-		Options: chat.Options{OpenAI: structs.JSONMap{
+		Options: chat.Options{OpenAI: jsonmap.JSONMap{
 			"instructions":    "Return valid JSON.",
 			"response_format": "json_object",
 		}},
@@ -270,7 +270,7 @@ func TestBuildParamsOpenAICodexAddsJSONInstructionWhenOnlyInstructionsContainJSO
 func TestBuildParamsOpenAICodexAddsJSONInstructionWhenOnlyToolOutputContainsJSON(t *testing.T) {
 	req := &chat.Request{
 		Model: "gpt-5.6-sol",
-		Options: chat.Options{OpenAI: structs.JSONMap{
+		Options: chat.Options{OpenAI: jsonmap.JSONMap{
 			"input": []any{
 				map[string]any{
 					"type": "message",
@@ -314,13 +314,13 @@ func TestBuildParamsOpenAICodexAddsJSONInstructionWhenOnlyToolOutputContainsJSON
 func TestBuildParamsOpenAICodexDoesNotDuplicateJSONInstruction(t *testing.T) {
 	tests := []struct {
 		name       string
-		options    structs.JSONMap
+		options    jsonmap.JSONMap
 		message    string
 		formatType string
 	}{
 		{
 			name: "JSON in message",
-			options: structs.JSONMap{
+			options: jsonmap.JSONMap{
 				"response_format": "json_object",
 			},
 			message:    "Return JSON only.",
@@ -328,7 +328,7 @@ func TestBuildParamsOpenAICodexDoesNotDuplicateJSONInstruction(t *testing.T) {
 		},
 		{
 			name: "JSON schema",
-			options: structs.JSONMap{
+			options: jsonmap.JSONMap{
 				"response_format": map[string]any{
 					"type": "json_schema",
 					"json_schema": map[string]any{

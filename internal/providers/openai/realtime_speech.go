@@ -12,8 +12,8 @@ import (
 	"strings"
 
 	"github.com/coder/websocket"
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai/internal/httputil"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 // Realtime speech synthesis.
@@ -78,7 +78,7 @@ type SpeechParams struct {
 	// Speed is 0.25 to 1.5; zero leaves the server default.
 	Speed float64
 	// Options are merged into the session object of session.update.
-	Options structs.JSONMap
+	Options jsonmap.JSONMap
 }
 
 // RealtimeUsage is the usage object of response.done.

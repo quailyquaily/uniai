@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lyricat/goutils/structs"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 const doneBody = `{"audio_info":{"duration":2499},"result":{"text":"你好世界","utterances":[{"start_time":450,"end_time":1200,"text":"你好"},{"start_time":1300,"end_time":2400,"text":"世界"}]}}`
@@ -109,7 +109,7 @@ func checkDoneResult(t *testing.T, out result) {
 
 func TestTranscribeStandardSubmitThenPoll(t *testing.T) {
 	f := newFakeServer(t, StatusSuccess, StatusQueued, StatusProcessing, StatusSuccess)
-	options := structs.JSONMap{"enable_itn": false, "corpus": map[string]any{"context": "uniai"}, "rate": 8000, "language": "zh-CN"}
+	options := jsonmap.JSONMap{"enable_itn": false, "corpus": map[string]any{"context": "uniai"}, "rate": 8000, "language": "zh-CN"}
 	before, _ := json.Marshal(options)
 
 	data, err := Transcribe(context.Background(), Params{
@@ -356,21 +356,21 @@ func TestBuildBodyValidation(t *testing.T) {
 		{name: "turbo audio required", mode: ModeTurbo, wantErr: "audio is required"},
 		{name: "url and data", mode: ModeTurbo, params: Params{AudioURL: "https://x/v.mp3", AudioData: wav}, wantErr: "not both"},
 		{name: "standard data", mode: ModeStandard, params: Params{AudioData: wav}, wantErr: "standard API takes only an audio URL"},
-		{name: "audio conflict", mode: ModeStandard, params: Params{AudioURL: "https://x/v.mp3", Options: structs.JSONMap{"audio": map[string]any{}}}, wantErr: `option "audio" conflicts`},
-		{name: "url conflict", mode: ModeStandard, params: Params{AudioURL: "https://x/v.mp3", Options: structs.JSONMap{"url": "https://y"}}, wantErr: `option "url" conflicts`},
-		{name: "data conflict", mode: ModeTurbo, params: Params{AudioData: wav, Options: structs.JSONMap{"data": "AAAA"}}, wantErr: `option "data" conflicts`},
-		{name: "model_name conflict", mode: ModeStandard, params: Params{AudioURL: "https://x/v.mp3", Options: structs.JSONMap{"model_name": "other"}}, wantErr: `option "model_name" is set by uniai`},
-		{name: "show_utterances conflict", mode: ModeStandard, params: Params{AudioURL: "https://x/v.mp3", Options: structs.JSONMap{"show_utterances": false}}, wantErr: `option "show_utterances" is set by uniai`},
-		{name: "reserved field with a map value", mode: ModeStandard, params: Params{AudioURL: "https://x/v.mp3", Options: structs.JSONMap{"model_name": map[string]any{"a": 1}}}, wantErr: `option "model_name" is set by uniai`},
-		{name: "same reserved value", mode: ModeStandard, params: Params{AudioURL: "https://x/v.mp3", Options: structs.JSONMap{"model_name": "bigmodel", "show_utterances": true}}},
+		{name: "audio conflict", mode: ModeStandard, params: Params{AudioURL: "https://x/v.mp3", Options: jsonmap.JSONMap{"audio": map[string]any{}}}, wantErr: `option "audio" conflicts`},
+		{name: "url conflict", mode: ModeStandard, params: Params{AudioURL: "https://x/v.mp3", Options: jsonmap.JSONMap{"url": "https://y"}}, wantErr: `option "url" conflicts`},
+		{name: "data conflict", mode: ModeTurbo, params: Params{AudioData: wav, Options: jsonmap.JSONMap{"data": "AAAA"}}, wantErr: `option "data" conflicts`},
+		{name: "model_name conflict", mode: ModeStandard, params: Params{AudioURL: "https://x/v.mp3", Options: jsonmap.JSONMap{"model_name": "other"}}, wantErr: `option "model_name" is set by uniai`},
+		{name: "show_utterances conflict", mode: ModeStandard, params: Params{AudioURL: "https://x/v.mp3", Options: jsonmap.JSONMap{"show_utterances": false}}, wantErr: `option "show_utterances" is set by uniai`},
+		{name: "reserved field with a map value", mode: ModeStandard, params: Params{AudioURL: "https://x/v.mp3", Options: jsonmap.JSONMap{"model_name": map[string]any{"a": 1}}}, wantErr: `option "model_name" is set by uniai`},
+		{name: "same reserved value", mode: ModeStandard, params: Params{AudioURL: "https://x/v.mp3", Options: jsonmap.JSONMap{"model_name": "bigmodel", "show_utterances": true}}},
 		{name: "official standard unknown format", official: true, mode: ModeStandard, params: Params{AudioURL: "https://x/stream?id=1"}, wantErr: "audio format is unknown"},
-		{name: "official standard bad format", official: true, mode: ModeStandard, params: Params{AudioURL: "https://x/v", Options: structs.JSONMap{"format": "flac"}}, wantErr: `unsupported audio format "flac"`},
-		{name: "official standard format option", official: true, mode: ModeStandard, params: Params{AudioURL: "https://x/v", Options: structs.JSONMap{"format": "ogg", "codec": "opus"}}},
+		{name: "official standard bad format", official: true, mode: ModeStandard, params: Params{AudioURL: "https://x/v", Options: jsonmap.JSONMap{"format": "flac"}}, wantErr: `unsupported audio format "flac"`},
+		{name: "official standard format option", official: true, mode: ModeStandard, params: Params{AudioURL: "https://x/v", Options: jsonmap.JSONMap{"format": "ogg", "codec": "opus"}}},
 		{name: "official standard amr", official: true, mode: ModeStandard, params: Params{AudioURL: "https://x/v.amr"}},
 		{name: "official turbo amr url", official: true, mode: ModeTurbo, params: Params{AudioURL: "https://x/v.amr"}, wantErr: `unsupported audio format "amr" for the turbo API`},
 		{name: "official turbo signed url without format", official: true, mode: ModeTurbo, params: Params{AudioURL: "https://x/object?sig=abc"}},
-		{name: "official turbo format option", official: true, mode: ModeTurbo, params: Params{AudioURL: "https://x/object", Options: structs.JSONMap{"format": "m4a"}}, wantErr: `unsupported audio format "m4a"`},
-		{name: "official turbo removed field", official: true, mode: ModeTurbo, params: Params{AudioURL: "https://x/v.mp3", Options: structs.JSONMap{"enable_lid": true}}, wantErr: `option "enable_lid" is not supported by the turbo API`},
+		{name: "official turbo format option", official: true, mode: ModeTurbo, params: Params{AudioURL: "https://x/object", Options: jsonmap.JSONMap{"format": "m4a"}}, wantErr: `unsupported audio format "m4a"`},
+		{name: "official turbo removed field", official: true, mode: ModeTurbo, params: Params{AudioURL: "https://x/v.mp3", Options: jsonmap.JSONMap{"enable_lid": true}}, wantErr: `option "enable_lid" is not supported by the turbo API`},
 		{name: "official turbo wav data", official: true, mode: ModeTurbo, params: Params{AudioData: wav}},
 		{name: "official turbo ogg opus data", official: true, mode: ModeTurbo, params: Params{AudioData: oggBytes("OpusHead")}},
 		{name: "official turbo ogg vorbis data", official: true, mode: ModeTurbo, params: Params{AudioData: oggBytes("\x01vorbis")}, wantErr: "only with the Opus codec"},
@@ -380,7 +380,7 @@ func TestBuildBodyValidation(t *testing.T) {
 		{name: "official turbo unknown data with mime", official: true, mode: ModeTurbo, params: Params{AudioData: []byte("raw"), MIMEType: "audio/wav; codecs=1"}},
 		{name: "official turbo unknown data", official: true, mode: ModeTurbo, params: Params{AudioData: []byte("raw")}, wantErr: "cannot identify the audio"},
 		{name: "official turbo aac mime", official: true, mode: ModeTurbo, params: Params{AudioData: []byte("raw"), MIMEType: "audio/aac"}, wantErr: `unsupported audio format "aac"`},
-		{name: "custom host skips format checks", mode: ModeTurbo, params: Params{AudioData: []byte("raw"), Options: structs.JSONMap{"format": "flac", "enable_lid": true}}},
+		{name: "custom host skips format checks", mode: ModeTurbo, params: Params{AudioData: []byte("raw"), Options: jsonmap.JSONMap{"format": "flac", "enable_lid": true}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -483,7 +483,7 @@ func oggBytes(codec string) []byte {
 func TestTranscribeTurboAudioData(t *testing.T) {
 	f := newFakeServer(t, "", StatusSuccess)
 	audio := wavBytes()
-	options := structs.JSONMap{"enable_punc": true, "language": "zh-CN"}
+	options := jsonmap.JSONMap{"enable_punc": true, "language": "zh-CN"}
 	data, err := Transcribe(context.Background(), Params{
 		APIKey:    "key-3",
 		Base:      f.server.URL,

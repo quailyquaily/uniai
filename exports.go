@@ -3,14 +3,21 @@ package uniai
 import (
 	"io"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai/audio"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/classify"
 	"github.com/quailyquaily/uniai/embedding"
 	"github.com/quailyquaily/uniai/image"
+	"github.com/quailyquaily/uniai/jsonmap"
 	"github.com/quailyquaily/uniai/rerank"
 )
+
+// JSONMap re-exports
+type JSONMap = jsonmap.JSONMap
+
+func NewJSONMap() JSONMap                              { return jsonmap.NewJSONMap() }
+func NewJSONMapFromMap(m map[string]any) JSONMap       { return jsonmap.NewFromMap(m) }
+func NewJSONMapFromJSONString(jsonText string) JSONMap { return jsonmap.NewFromJSONString(jsonText) }
 
 // Chat re-exports
 type (
@@ -101,19 +108,19 @@ func WithToolsEmulationMode(mode ToolsEmulationMode) ChatOption {
 }
 func WithOnStream(fn OnStreamFunc) ChatOption { return chat.WithOnStream(fn) }
 func WithDebugFn(fn DebugFn) ChatOption       { return chat.WithDebugFn(fn) }
-func WithOpenAIOptions(opts structs.JSONMap) ChatOption {
+func WithOpenAIOptions(opts JSONMap) ChatOption {
 	return chat.WithOpenAIOptions(opts)
 }
-func WithAzureOptions(opts structs.JSONMap) ChatOption {
+func WithAzureOptions(opts JSONMap) ChatOption {
 	return chat.WithAzureOptions(opts)
 }
-func WithAnthropicOptions(opts structs.JSONMap) ChatOption {
+func WithAnthropicOptions(opts JSONMap) ChatOption {
 	return chat.WithAnthropicOptions(opts)
 }
-func WithBedrockOptions(opts structs.JSONMap) ChatOption {
+func WithBedrockOptions(opts JSONMap) ChatOption {
 	return chat.WithBedrockOptions(opts)
 }
-func WithCloudflareOptions(opts structs.JSONMap) ChatOption {
+func WithCloudflareOptions(opts JSONMap) ChatOption {
 	return chat.WithCloudflareOptions(opts)
 }
 func WithTools(tools []Tool) ChatOption           { return chat.WithTools(tools) }

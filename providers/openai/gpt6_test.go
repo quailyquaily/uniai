@@ -6,16 +6,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/internal/modelcompat"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 func TestGPT6ChatParameters(t *testing.T) {
 	for _, model := range []string{"gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-6.1-terra", "openai/gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol", "openai/gpt-6.2-sol", "gpt-6.3-astra"} {
 		temperature, topP, maxTokens := 0.7, 0.9, 1024
 		for _, explicit := range []bool{false, true} {
-			opts := structs.JSONMap{"prompt_cache_retention": "24h", "logprobs": true, "top_logprobs": 3}
+			opts := jsonmap.JSONMap{"prompt_cache_retention": "24h", "logprobs": true, "top_logprobs": 3}
 			if explicit {
 				opts["prompt_cache_options"] = map[string]any{"mode": "explicit", "ttl": "30m"}
 			}
@@ -60,7 +60,7 @@ func TestGPT6ChatReasoningEffort(t *testing.T) {
 			req := &chat.Request{Model: "openai/gpt-6-astra", Messages: []chat.Message{chat.User("hello")}}
 			value := chat.ReasoningEffort(effort)
 			if raw {
-				req.Options.OpenAI = structs.JSONMap{"reasoning_effort": effort}
+				req.Options.OpenAI = jsonmap.JSONMap{"reasoning_effort": effort}
 			} else {
 				req.Options.ReasoningEffort = &value
 			}
@@ -89,7 +89,7 @@ func TestGPT6SolLunaChatParameters(t *testing.T) {
 					temperature, topP, maxTokens := 0.7, 0.9, 1024
 					req := &chat.Request{Model: model, Messages: []chat.Message{chat.User("hello")}, Options: chat.Options{
 						Temperature: &temperature, TopP: &topP, MaxTokens: &maxTokens,
-						OpenAI: structs.JSONMap{"logprobs": true, "top_logprobs": 3, "prompt_cache_retention": "24h"},
+						OpenAI: jsonmap.JSONMap{"logprobs": true, "top_logprobs": 3, "prompt_cache_retention": "24h"},
 					}}
 					value := chat.ReasoningEffort(effort)
 					if raw {
@@ -217,7 +217,7 @@ func TestGPT62And63ChatParameters(t *testing.T) {
 					temperature, topP := 0.7, 0.9
 					req := &chat.Request{Model: model, Messages: []chat.Message{chat.User("hello")}, Options: chat.Options{
 						Temperature: &temperature, TopP: &topP,
-						OpenAI: structs.JSONMap{"logprobs": true, "top_logprobs": 3, "prompt_cache_retention": "24h"},
+						OpenAI: jsonmap.JSONMap{"logprobs": true, "top_logprobs": 3, "prompt_cache_retention": "24h"},
 					}}
 					value := chat.ReasoningEffort(effort)
 					if raw {

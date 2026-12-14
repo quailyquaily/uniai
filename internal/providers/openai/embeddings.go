@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/lyricat/goutils/structs"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 type createEmbeddingsInput struct {
@@ -15,7 +15,7 @@ type createEmbeddingsInput struct {
 	User           string   `json:"user,omitempty"`
 }
 
-func CreateEmbeddings(ctx context.Context, token, base, model string, inputs []string, options structs.JSONMap) ([]byte, error) {
+func CreateEmbeddings(ctx context.Context, token, base, model string, inputs []string, options jsonmap.JSONMap) ([]byte, error) {
 	payload := &createEmbeddingsInput{
 		Model:          model,
 		Input:          append([]string{}, inputs...),

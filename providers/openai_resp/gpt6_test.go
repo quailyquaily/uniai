@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/openai/openai-go/v3/responses"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/internal/modelcompat"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 func TestGPT6ResponsesParameters(t *testing.T) {
@@ -21,7 +21,7 @@ func TestGPT6ResponsesParameters(t *testing.T) {
 			mode = "standard" // GPT-6.3 Astra does not support Pro mode.
 		}
 		for _, explicit := range []bool{false, true} {
-			opts := structs.JSONMap{
+			opts := jsonmap.JSONMap{
 				"prompt_cache_retention": "24h",
 				"top_logprobs":           3,
 				"include":                []string{"message.output_text.logprobs", "reasoning.encrypted_content"},
@@ -78,7 +78,7 @@ func TestGPT6SolLunaResponsesParameters(t *testing.T) {
 					include := []responses.ResponseIncludable{"message.output_text.logprobs", "reasoning.encrypted_content"}
 					req := &chat.Request{Model: model, Messages: []chat.Message{chat.User("hello")},
 						Tools:   []chat.Tool{chat.FunctionTool("lookup", "", nil)},
-						Options: chat.Options{Temperature: &temperature, TopP: &topP, OpenAI: structs.JSONMap{"include": include, "top_logprobs": 3}},
+						Options: chat.Options{Temperature: &temperature, TopP: &topP, OpenAI: jsonmap.JSONMap{"include": include, "top_logprobs": 3}},
 					}
 					value := chat.ReasoningEffort(effort)
 					if raw {
@@ -113,7 +113,7 @@ func TestGPT6SolLunaResponsesParameters(t *testing.T) {
 			}
 		}
 		for _, field := range []string{"mode", "context"} {
-			req := &chat.Request{Model: model, Messages: []chat.Message{chat.User("hello")}, Options: chat.Options{OpenAI: structs.JSONMap{"reasoning": map[string]any{field: "invalid"}}}}
+			req := &chat.Request{Model: model, Messages: []chat.Message{chat.User("hello")}, Options: chat.Options{OpenAI: jsonmap.JSONMap{"reasoning": map[string]any{field: "invalid"}}}}
 			if _, err := buildParams(req, "", false); err == nil || !strings.Contains(err.Error(), "reasoning "+field) {
 				t.Errorf("%s: expected invalid %s error, got %v", model, field, err)
 			}
@@ -127,7 +127,7 @@ func TestGPT6ResponsesReasoningValidation(t *testing.T) {
 			req := &chat.Request{Model: "gpt-6-astra", Messages: []chat.Message{chat.User("hello")}}
 			value := chat.ReasoningEffort(effort)
 			if raw {
-				req.Options.OpenAI = structs.JSONMap{"reasoning": map[string]any{"effort": effort}}
+				req.Options.OpenAI = jsonmap.JSONMap{"reasoning": map[string]any{"effort": effort}}
 			} else {
 				req.Options.ReasoningEffort = &value
 			}
@@ -139,7 +139,7 @@ func TestGPT6ResponsesReasoningValidation(t *testing.T) {
 		}
 	}
 	for _, field := range []string{"mode", "context"} {
-		req := &chat.Request{Model: "gpt-6-astra", Messages: []chat.Message{chat.User("hello")}, Options: chat.Options{OpenAI: structs.JSONMap{"reasoning": map[string]any{field: "invalid"}}}}
+		req := &chat.Request{Model: "gpt-6-astra", Messages: []chat.Message{chat.User("hello")}, Options: chat.Options{OpenAI: jsonmap.JSONMap{"reasoning": map[string]any{field: "invalid"}}}}
 		if _, err := buildParams(req, "", false); err == nil || !strings.Contains(err.Error(), "reasoning "+field) {
 			t.Errorf("expected invalid reasoning %s error, got %v", field, err)
 		}
@@ -147,7 +147,7 @@ func TestGPT6ResponsesReasoningValidation(t *testing.T) {
 }
 
 func TestGPT6ResponsesRawCacheBreakpoint(t *testing.T) {
-	req := &chat.Request{Model: "gpt-6-astra", Options: chat.Options{OpenAI: structs.JSONMap{
+	req := &chat.Request{Model: "gpt-6-astra", Options: chat.Options{OpenAI: jsonmap.JSONMap{
 		"input": []any{map[string]any{"role": "system", "content": []any{map[string]any{"type": "input_text", "text": "stable", "prompt_cache_breakpoint": map[string]any{"mode": "explicit"}}}}},
 	}}}
 	if _, err := buildParams(req, "", false); err != nil {
@@ -174,7 +174,7 @@ func TestGPT6ResponsesIncludePreservation(t *testing.T) {
 			original := slices.Clone(tt.include)
 			req := &chat.Request{
 				Messages: []chat.Message{chat.User("hello")},
-				Options:  chat.Options{OpenAI: structs.JSONMap{"include": tt.include}},
+				Options:  chat.Options{OpenAI: jsonmap.JSONMap{"include": tt.include}},
 			}
 			params, err := buildParams(req, "gpt-6-astra", false)
 			if err != nil {
@@ -214,7 +214,7 @@ func TestGPT62And63ResponsesParameters(t *testing.T) {
 					include := []responses.ResponseIncludable{"message.output_text.logprobs", "reasoning.encrypted_content"}
 					req := &chat.Request{Model: model, Messages: []chat.Message{chat.User("hello")},
 						Tools:   []chat.Tool{chat.FunctionTool("lookup", "", nil)},
-						Options: chat.Options{Temperature: &temperature, TopP: &topP, OpenAI: structs.JSONMap{"include": include, "top_logprobs": 3}},
+						Options: chat.Options{Temperature: &temperature, TopP: &topP, OpenAI: jsonmap.JSONMap{"include": include, "top_logprobs": 3}},
 					}
 					value := chat.ReasoningEffort(effort)
 					if raw {
@@ -263,7 +263,7 @@ func TestGPT62And63ResponsesParameters(t *testing.T) {
 		{"gpt-6.3-astra", "invalid"},
 		{"gpt-6.3-astra", "pro"},
 	} {
-		req := &chat.Request{Model: tt.model, Messages: []chat.Message{chat.User("hello")}, Options: chat.Options{OpenAI: structs.JSONMap{"reasoning": map[string]any{"mode": tt.mode}}}}
+		req := &chat.Request{Model: tt.model, Messages: []chat.Message{chat.User("hello")}, Options: chat.Options{OpenAI: jsonmap.JSONMap{"reasoning": map[string]any{"mode": tt.mode}}}}
 		if _, err := buildParams(req, "", false); err == nil || !strings.Contains(err.Error(), "reasoning mode") {
 			t.Errorf("%s: expected reasoning mode %q error, got %v", tt.model, tt.mode, err)
 		}

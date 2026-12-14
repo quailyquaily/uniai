@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/lyricat/goutils/structs"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
+
+type JSONMap = jsonmap.JSONMap
 
 const (
 	RoleSystem    = "system"
@@ -130,11 +132,11 @@ type Options struct {
 	ReasoningEffort           *ReasoningEffort   `json:"reasoning_effort,omitempty"`
 	ReasoningBudget           *int               `json:"reasoning_budget_tokens,omitempty"`
 	ReasoningDetails          bool               `json:"reasoning_details,omitempty"`
-	OpenAI                    structs.JSONMap    `json:"openai_options,omitempty"`
-	Azure                     structs.JSONMap    `json:"azure_options,omitempty"`
-	Anthropic                 structs.JSONMap    `json:"anthropic_options,omitempty"`
-	Bedrock                   structs.JSONMap    `json:"bedrock_options,omitempty"`
-	Cloudflare                structs.JSONMap    `json:"cloudflare_options,omitempty"`
+	OpenAI                    JSONMap            `json:"openai_options,omitempty"`
+	Azure                     JSONMap            `json:"azure_options,omitempty"`
+	Anthropic                 JSONMap            `json:"anthropic_options,omitempty"`
+	Bedrock                   JSONMap            `json:"bedrock_options,omitempty"`
+	Cloudflare                JSONMap            `json:"cloudflare_options,omitempty"`
 	ToolsEmulationMode        ToolsEmulationMode `json:"tools_emulation_mode,omitempty"`
 	OnStream                  OnStreamFunc       `json:"-"`
 	DebugFn                   DebugFn            `json:"-"`
@@ -470,23 +472,23 @@ func WithDebugFn(fn DebugFn) Option {
 	return func(r *Request) { r.Options.DebugFn = fn }
 }
 
-func WithOpenAIOptions(opts structs.JSONMap) Option {
+func WithOpenAIOptions(opts JSONMap) Option {
 	return func(r *Request) { r.Options.OpenAI = opts }
 }
 
-func WithAzureOptions(opts structs.JSONMap) Option {
+func WithAzureOptions(opts JSONMap) Option {
 	return func(r *Request) { r.Options.Azure = opts }
 }
 
-func WithAnthropicOptions(opts structs.JSONMap) Option {
+func WithAnthropicOptions(opts JSONMap) Option {
 	return func(r *Request) { r.Options.Anthropic = opts }
 }
 
-func WithBedrockOptions(opts structs.JSONMap) Option {
+func WithBedrockOptions(opts JSONMap) Option {
 	return func(r *Request) { r.Options.Bedrock = opts }
 }
 
-func WithCloudflareOptions(opts structs.JSONMap) Option {
+func WithCloudflareOptions(opts JSONMap) Option {
 	return func(r *Request) { r.Options.Cloudflare = opts }
 }
 

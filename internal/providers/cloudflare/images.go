@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lyricat/goutils/structs"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 type createImagesOutput struct {
@@ -31,8 +31,8 @@ type createImageUsage struct {
 	TotalTokens  int `json:"total_tokens"`
 }
 
-func CreateImages(ctx context.Context, token, base, accountID, model, prompt string, count int, options structs.JSONMap) ([]byte, []byte, error) {
-	payload := structs.NewJSONMap()
+func CreateImages(ctx context.Context, token, base, accountID, model, prompt string, count int, options jsonmap.JSONMap) ([]byte, []byte, error) {
+	payload := jsonmap.NewJSONMap()
 	payload.Merge(options)
 
 	if !payload.HasKey("prompt") && prompt != "" {
@@ -82,7 +82,7 @@ func CreateImages(ctx context.Context, token, base, accountID, model, prompt str
 	return outData, resultRaw, err
 }
 
-func shouldUseMultipart(model string, options structs.JSONMap) bool {
+func shouldUseMultipart(model string, options jsonmap.JSONMap) bool {
 	if options.GetBool("multipart") {
 		return true
 	}
@@ -90,7 +90,7 @@ func shouldUseMultipart(model string, options structs.JSONMap) bool {
 	return strings.Contains(model, "flux-2-")
 }
 
-func buildMultipartBody(payload structs.JSONMap) (string, []byte, error) {
+func buildMultipartBody(payload jsonmap.JSONMap) (string, []byte, error) {
 	buf := &bytes.Buffer{}
 	writer := multipart.NewWriter(buf)
 	for key, value := range payload {

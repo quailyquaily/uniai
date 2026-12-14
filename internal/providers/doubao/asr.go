@@ -33,8 +33,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai/internal/httputil"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 const (
@@ -168,7 +168,7 @@ type Params struct {
 	MIMEType string
 	// Options are request fields; format, codec, rate, bits, channel and
 	// language go to the audio object instead.
-	Options structs.JSONMap
+	Options jsonmap.JSONMap
 	// RequestID is the X-Api-Request-Id; a random UUID when empty.
 	RequestID    string
 	PollInterval time.Duration

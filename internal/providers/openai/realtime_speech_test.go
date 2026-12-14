@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/lyricat/goutils/structs"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 // fakeRealtime runs script against each connection. The script receives the
@@ -96,7 +96,7 @@ func TestSpeakStreamsRealtimeAudio(t *testing.T) {
 		send(responseDone("completed", nil))
 	})
 
-	options := structs.JSONMap{"max_output_tokens": 2048}
+	options := jsonmap.JSONMap{"max_output_tokens": 2048}
 	stream, err := Speak(context.Background(), "test-key", server.URL, SpeechParams{
 		Model:        "gpt-realtime-2.1-mini",
 		Input:        "Hello from uniai.",
@@ -132,7 +132,7 @@ func TestSpeakStreamsRealtimeAudio(t *testing.T) {
 	if usage == nil || usage.InputTokens != 120 || usage.OutputTokenDetails.AudioTokens != 280 || usage.InputTokenDetails.CachedTokensDetails.TextTokens != 64 {
 		t.Fatalf("usage = %+v", usage)
 	}
-	if !reflect.DeepEqual(options, structs.JSONMap{"max_output_tokens": 2048}) {
+	if !reflect.DeepEqual(options, jsonmap.JSONMap{"max_output_tokens": 2048}) {
 		t.Errorf("caller options changed: %v", options)
 	}
 
@@ -280,17 +280,17 @@ func TestBuildRealtimeSpeechSessionRejectsConflicts(t *testing.T) {
 		official bool
 		want     string
 	}{
-		{"reserved type", SpeechParams{Options: structs.JSONMap{"type": "transcription"}}, false, `"type"`},
-		{"reserved instructions", SpeechParams{Options: structs.JSONMap{"instructions": "x"}}, false, `"instructions"`},
-		{"reserved modalities", SpeechParams{Options: structs.JSONMap{"output_modalities": []string{"text"}}}, false, `"output_modalities"`},
-		{"raw format", SpeechParams{Options: structs.JSONMap{"audio": map[string]any{"output": map[string]any{"format": map[string]any{"type": "audio/pcmu"}}}}}, false, "audio.output.format"},
-		{"raw turn detection", SpeechParams{Options: structs.JSONMap{"audio": map[string]any{"input": map[string]any{"turn_detection": map[string]any{"type": "server_vad"}}}}}, false, "turn_detection"},
-		{"speech endpoint field", SpeechParams{Options: structs.JSONMap{"speed": 1.0}}, false, "/audio/speech"},
-		{"voice twice", SpeechParams{Voice: "marin", Options: structs.JSONMap{"audio": map[string]any{"output": map[string]any{"voice": "cedar"}}}}, false, "voice"},
-		{"speed twice", SpeechParams{Speed: 1.2, Options: structs.JSONMap{"audio": map[string]any{"output": map[string]any{"speed": 1.1}}}}, false, "speed"},
-		{"audio not object", SpeechParams{Options: structs.JSONMap{"audio": "x"}}, false, `"audio" must be an object`},
+		{"reserved type", SpeechParams{Options: jsonmap.JSONMap{"type": "transcription"}}, false, `"type"`},
+		{"reserved instructions", SpeechParams{Options: jsonmap.JSONMap{"instructions": "x"}}, false, `"instructions"`},
+		{"reserved modalities", SpeechParams{Options: jsonmap.JSONMap{"output_modalities": []string{"text"}}}, false, `"output_modalities"`},
+		{"raw format", SpeechParams{Options: jsonmap.JSONMap{"audio": map[string]any{"output": map[string]any{"format": map[string]any{"type": "audio/pcmu"}}}}}, false, "audio.output.format"},
+		{"raw turn detection", SpeechParams{Options: jsonmap.JSONMap{"audio": map[string]any{"input": map[string]any{"turn_detection": map[string]any{"type": "server_vad"}}}}}, false, "turn_detection"},
+		{"speech endpoint field", SpeechParams{Options: jsonmap.JSONMap{"speed": 1.0}}, false, "/audio/speech"},
+		{"voice twice", SpeechParams{Voice: "marin", Options: jsonmap.JSONMap{"audio": map[string]any{"output": map[string]any{"voice": "cedar"}}}}, false, "voice"},
+		{"speed twice", SpeechParams{Speed: 1.2, Options: jsonmap.JSONMap{"audio": map[string]any{"output": map[string]any{"speed": 1.1}}}}, false, "speed"},
+		{"audio not object", SpeechParams{Options: jsonmap.JSONMap{"audio": "x"}}, false, `"audio" must be an object`},
 		{"speed too fast", SpeechParams{Speed: 2}, true, "outside"},
-		{"raw speed too slow", SpeechParams{Options: structs.JSONMap{"audio": map[string]any{"output": map[string]any{"speed": 0.1}}}}, true, "outside"},
+		{"raw speed too slow", SpeechParams{Options: jsonmap.JSONMap{"audio": map[string]any{"output": map[string]any{"speed": 0.1}}}}, true, "outside"},
 		{"unknown format", SpeechParams{Format: "audio/mp3"}, false, "unsupported"},
 	}
 	for _, tt := range tests {
@@ -307,7 +307,7 @@ func TestBuildRealtimeSpeechSessionAllowsRawFields(t *testing.T) {
 	session, err := buildRealtimeSpeechSession(SpeechParams{
 		Format:  RealtimeAudioPCMU,
 		Speed:   3, // a compatible server may allow more than OpenAI's 1.5
-		Options: structs.JSONMap{"audio": map[string]any{"output": map[string]any{"voice": map[string]any{"id": "voice_123"}}}},
+		Options: jsonmap.JSONMap{"audio": map[string]any{"output": map[string]any{"voice": map[string]any{"id": "voice_123"}}}},
 	}, false)
 	if err != nil {
 		t.Fatalf("build: %v", err)

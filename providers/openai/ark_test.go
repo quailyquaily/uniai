@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lyricat/goutils/structs"
 	openai "github.com/openai/openai-go/v3"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 // Ark (Volcengine / BytePlus) is not api.openai.com, so these tests build
@@ -44,7 +44,7 @@ func TestArkSeedThinkingModelsDisableThinking(t *testing.T) {
 			effort := chat.ReasoningEffortNone
 			req := &chat.Request{Model: model, Messages: []chat.Message{chat.User("hello")}}
 			if raw {
-				req.Options.OpenAI = structs.JSONMap{"reasoning_effort": "none"}
+				req.Options.OpenAI = jsonmap.JSONMap{"reasoning_effort": "none"}
 			} else {
 				req.Options.ReasoningEffort = &effort
 			}
@@ -370,7 +370,7 @@ func TestArkSeedDropsUnsupportedSamplingFields(t *testing.T) {
 					Options: chat.Options{
 						FrequencyPenalty: &frequency,
 						PresencePenalty:  &presence,
-						OpenAI: structs.JSONMap{
+						OpenAI: jsonmap.JSONMap{
 							"logprobs":     true,
 							"top_logprobs": 3,
 							"logit_bias":   map[string]any{"50256": -100},
@@ -411,7 +411,7 @@ func TestArkSeedRulesOnlyOnArkRoute(t *testing.T) {
 			ReasoningEffort:  &none,
 			FrequencyPenalty: &frequency,
 			Stop:             []string{"END"},
-			OpenAI:           structs.JSONMap{"logprobs": true, "prompt_cache_options": map[string]any{"mode": "explicit", "ttl": "30m"}},
+			OpenAI:           jsonmap.JSONMap{"logprobs": true, "prompt_cache_options": map[string]any{"mode": "explicit", "ttl": "30m"}},
 		},
 	}
 	for _, officialAPI := range []bool{false, true} {
@@ -462,7 +462,7 @@ func TestArkSeedStopRequiresThinkingDisabled(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			req := &chat.Request{Model: tt.model, Messages: []chat.Message{chat.User("hello")}, Options: chat.Options{ReasoningEffort: tt.effort, Stop: []string{"END"}}}
 			if tt.rawEffort != "" {
-				req.Options.OpenAI = structs.JSONMap{"reasoning_effort": tt.rawEffort}
+				req.Options.OpenAI = jsonmap.JSONMap{"reasoning_effort": tt.rawEffort}
 			}
 			params, err := buildChatParams(req, "", chatRoute{ark: true})
 			if tt.wantErr {
@@ -491,7 +491,7 @@ func TestArkRejectsPromptCacheOptions(t *testing.T) {
 		req := &chat.Request{
 			Model:    "seed-2-0-lite-260428",
 			Messages: []chat.Message{chat.User("hello")},
-			Options:  chat.Options{OpenAI: structs.JSONMap{"prompt_cache_options": map[string]any{"mode": mode, "ttl": "30m"}}},
+			Options:  chat.Options{OpenAI: jsonmap.JSONMap{"prompt_cache_options": map[string]any{"mode": mode, "ttl": "30m"}}},
 		}
 		if _, err := buildChatParams(req, "", chatRoute{ark: true}); err == nil || !strings.Contains(err.Error(), "prompt_cache_options") {
 			t.Fatalf("%s: expected prompt_cache_options error, got %v", mode, err)

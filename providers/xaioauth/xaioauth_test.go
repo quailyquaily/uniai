@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/jsonmap"
 	"github.com/quailyquaily/uniai/subscription"
 )
 
@@ -94,7 +94,7 @@ func TestChatForwardsRawEasyMessageInput(t *testing.T) {
 	}
 	result, err := provider.Chat(context.Background(), &chat.Request{
 		Model: "grok-4.5",
-		Options: chat.Options{OpenAI: structs.JSONMap{
+		Options: chat.Options{OpenAI: jsonmap.JSONMap{
 			"input": []map[string]any{{"role": "user", "content": "hello"}},
 		}},
 	})

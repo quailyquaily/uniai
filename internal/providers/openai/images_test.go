@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lyricat/goutils/structs"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 func TestCreateImagesGPTImage2Payload(t *testing.T) {
@@ -49,7 +49,7 @@ func TestCreateImagesGPTImage2Payload(t *testing.T) {
 		"gpt-image-2",
 		"draw a cat",
 		1,
-		structs.JSONMap{
+		jsonmap.JSONMap{
 			"background":         "opaque",
 			"moderation":         "low",
 			"output_compression": 50,
@@ -170,7 +170,7 @@ func TestEditImagesDefaultOmitsOutputFormat(t *testing.T) {
 		"edit this",
 		[]InputImage{{Filename: "source.png", MIMEType: "image/png", Data: []byte("png-data")}},
 		1,
-		structs.JSONMap{"size": "1024x1024"},
+		jsonmap.JSONMap{"size": "1024x1024"},
 	)
 	if err != nil {
 		t.Fatalf("EditImages: %v", err)
@@ -276,7 +276,7 @@ func TestEditImagesMultipartPayload(t *testing.T) {
 			{MIMEType: "image/jpg", Data: []byte("jpg-data")},
 		},
 		1,
-		structs.JSONMap{
+		jsonmap.JSONMap{
 			"background":         "opaque",
 			"moderation":         "low",
 			"output_compression": 80,
@@ -326,7 +326,7 @@ func TestEditImagesRejectsMissingInputImages(t *testing.T) {
 		"edit this",
 		nil,
 		1,
-		structs.JSONMap{"size": "1024x1024"},
+		jsonmap.JSONMap{"size": "1024x1024"},
 	)
 	if err == nil {
 		t.Fatalf("expected missing input image error")

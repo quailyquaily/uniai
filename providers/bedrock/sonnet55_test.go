@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 func TestClaude55ReasoningOptions(t *testing.T) {
@@ -20,7 +20,7 @@ func TestClaude55ReasoningOptions(t *testing.T) {
 				payload := map[string]any{}
 				err := applyBedrockReasoningOptions(payload, model, chat.Options{
 					ReasoningEffort: &effort, ReasoningDetails: true,
-					Bedrock: structs.JSONMap{"thinking_type": mode},
+					Bedrock: jsonmap.JSONMap{"thinking_type": mode},
 				})
 				invalid := effort == "none" || effort == "minimal" || effort == "invalid" ||
 					(mode == offMode && (effort == "xhigh" || effort == "max"))

@@ -11,13 +11,13 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/openai/openai-go/v3/packages/ssestream"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/internal/diag"
 	"github.com/quailyquaily/uniai/internal/httputil"
 	"github.com/quailyquaily/uniai/internal/modelcompat"
 	"github.com/quailyquaily/uniai/internal/toolschema"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 const defaultGeminiAPIBase = "https://generativelanguage.googleapis.com"
@@ -967,7 +967,7 @@ func validateGemini25ReasoningBudget(model string, budget int) error {
 	}
 }
 
-func applyGeminiOptions(cfg *geminiGenerationConfig, opts structs.JSONMap) {
+func applyGeminiOptions(cfg *geminiGenerationConfig, opts jsonmap.JSONMap) {
 	if cfg == nil || len(opts) == 0 {
 		return
 	}

@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/openai/openai-go/v3/responses"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 func TestBuildParamsMapsResponsesRequest(t *testing.T) {
@@ -32,7 +32,7 @@ func TestBuildParamsMapsResponsesRequest(t *testing.T) {
 				return &v
 			}(),
 			ReasoningDetails: true,
-			OpenAI: structs.JSONMap{
+			OpenAI: jsonmap.JSONMap{
 				"previous_response_id": "resp_prev",
 				"parallel_tool_calls":  true,
 				"verbosity":            "high",
@@ -281,7 +281,7 @@ func TestBuildParamsDropsGPT5ReasoningSamplingParams(t *testing.T) {
 				v := chat.ReasoningEffortHigh
 				return &v
 			}(),
-			OpenAI: structs.JSONMap{
+			OpenAI: jsonmap.JSONMap{
 				"top_logprobs": 3,
 			},
 		},
@@ -357,7 +357,7 @@ func TestBuildParamsRejectsInputConflict(t *testing.T) {
 			chat.User("hello"),
 		},
 		Options: chat.Options{
-			OpenAI: structs.JSONMap{
+			OpenAI: jsonmap.JSONMap{
 				"input": []map[string]any{
 					{"role": "user", "content": "raw"},
 				},
@@ -375,7 +375,7 @@ func TestBuildParamsAllowsRawInputWithoutMessages(t *testing.T) {
 	req := &chat.Request{
 		Model: "gpt-5.4",
 		Options: chat.Options{
-			OpenAI: structs.JSONMap{
+			OpenAI: jsonmap.JSONMap{
 				"input": "raw input",
 			},
 		},
@@ -417,7 +417,7 @@ func TestBuildParamsPreservesRawInputWhenSDKUnionDecodeFails(t *testing.T) {
 			}
 			req := &chat.Request{
 				Model: "grok-4.5",
-				Options: chat.Options{OpenAI: structs.JSONMap{
+				Options: chat.Options{OpenAI: jsonmap.JSONMap{
 					"input": input,
 				}},
 			}
@@ -448,7 +448,7 @@ func TestBuildParamsMapsPromptCacheRetention(t *testing.T) {
 			chat.User("hello"),
 		},
 		Options: chat.Options{
-			OpenAI: structs.JSONMap{
+			OpenAI: jsonmap.JSONMap{
 				"prompt_cache_retention": "24h",
 			},
 		},
@@ -487,7 +487,7 @@ func TestBuildParamsValidatesPromptCacheKeyLength(t *testing.T) {
 					chat.User("hello"),
 				},
 				Options: chat.Options{
-					OpenAI: structs.JSONMap{
+					OpenAI: jsonmap.JSONMap{
 						"prompt_cache_key": tt.key,
 					},
 				},
@@ -517,7 +517,7 @@ func TestBuildParamsForcesGPT55PromptCacheRetentionTo24h(t *testing.T) {
 			chat.User("hello"),
 		},
 		Options: chat.Options{
-			OpenAI: structs.JSONMap{
+			OpenAI: jsonmap.JSONMap{
 				"prompt_cache_key":       "abc",
 				"prompt_cache_retention": "in_memory",
 			},
@@ -547,7 +547,7 @@ func TestBuildParamsMapsGPT56PromptCacheOptions(t *testing.T) {
 			chat.User("hello"),
 		},
 		Options: chat.Options{
-			OpenAI: structs.JSONMap{
+			OpenAI: jsonmap.JSONMap{
 				"prompt_cache_options": map[string]any{
 					"mode": "explicit",
 					"ttl":  "30m",
@@ -583,7 +583,7 @@ func TestBuildParamsMapsGPT56SystemPromptCacheBreakpoint(t *testing.T) {
 			chat.User("dynamic user input"),
 		},
 		Options: chat.Options{
-			OpenAI: structs.JSONMap{
+			OpenAI: jsonmap.JSONMap{
 				"prompt_cache_key": "cache-key",
 				"prompt_cache_options": map[string]any{
 					"mode": "explicit",
@@ -642,7 +642,7 @@ func TestBuildParamsMapsGPT56LegacyPromptCacheRetention(t *testing.T) {
 			chat.User("hello"),
 		},
 		Options: chat.Options{
-			OpenAI: structs.JSONMap{
+			OpenAI: jsonmap.JSONMap{
 				"prompt_cache_retention": "24h",
 			},
 		},
@@ -672,7 +672,7 @@ func TestBuildParamsPrefersGPT56PromptCacheOptionsOverLegacyRetention(t *testing
 			chat.User("hello"),
 		},
 		Options: chat.Options{
-			OpenAI: structs.JSONMap{
+			OpenAI: jsonmap.JSONMap{
 				"prompt_cache_retention": "24h",
 				"prompt_cache_options": map[string]any{
 					"mode": "explicit",
@@ -705,7 +705,7 @@ func TestBuildParamsMapsGPT56ReasoningOptions(t *testing.T) {
 			chat.User("hello"),
 		},
 		Options: chat.Options{
-			OpenAI: structs.JSONMap{
+			OpenAI: jsonmap.JSONMap{
 				"reasoning": map[string]any{
 					"effort":  "max",
 					"mode":    "pro",
@@ -758,7 +758,7 @@ func TestBuildParamsMapsGPT56RawPromptCacheBreakpoint(t *testing.T) {
 	req := &chat.Request{
 		Model: "gpt-5.6",
 		Options: chat.Options{
-			OpenAI: structs.JSONMap{
+			OpenAI: jsonmap.JSONMap{
 				"input": []map[string]any{
 					{
 						"role": "user",
@@ -797,7 +797,7 @@ func TestBuildParamsMapsGPT56LunaRawPromptCacheBreakpoint(t *testing.T) {
 	req := &chat.Request{
 		Model: "gpt-5.6-luna",
 		Options: chat.Options{
-			OpenAI: structs.JSONMap{
+			OpenAI: jsonmap.JSONMap{
 				"input": []map[string]any{
 					{
 						"role": "user",
@@ -833,7 +833,7 @@ func TestBuildParamsRejectsInvalidGPT56RawPromptCacheBreakpoint(t *testing.T) {
 	req := &chat.Request{
 		Model: "gpt-5.6",
 		Options: chat.Options{
-			OpenAI: structs.JSONMap{
+			OpenAI: jsonmap.JSONMap{
 				"input": []map[string]any{
 					{
 						"role": "user",
@@ -894,7 +894,7 @@ func TestBuildParamsRejectsInvalidGPT56ReasoningOptions(t *testing.T) {
 				Model:    "gpt-5.6",
 				Messages: []chat.Message{chat.User("hello")},
 				Options: chat.Options{
-					OpenAI: structs.JSONMap{
+					OpenAI: jsonmap.JSONMap{
 						"reasoning": map[string]any{tc.field: tc.value},
 					},
 				},
@@ -936,7 +936,7 @@ func TestBuildParamsRejectsInvalidGPT56PromptCacheOptions(t *testing.T) {
 				Model:    "gpt-5.6",
 				Messages: []chat.Message{chat.User("hello")},
 				Options: chat.Options{
-					OpenAI: structs.JSONMap{
+					OpenAI: jsonmap.JSONMap{
 						"prompt_cache_options": tc.options,
 					},
 				},
@@ -1031,7 +1031,7 @@ func TestBuildParamsRejectsUnsupportedOpenAIOptionKeys(t *testing.T) {
 			chat.User("hello"),
 		},
 		Options: chat.Options{
-			OpenAI: structs.JSONMap{
+			OpenAI: jsonmap.JSONMap{
 				"unsupported_key": true,
 			},
 		},
@@ -1061,7 +1061,7 @@ func TestBuildParamsRejectsResponsesConflicts(t *testing.T) {
 						v := chat.ReasoningEffortHigh
 						return &v
 					}(),
-					OpenAI: structs.JSONMap{
+					OpenAI: jsonmap.JSONMap{
 						"reasoning": map[string]any{"effort": "high"},
 					},
 				},
@@ -1076,7 +1076,7 @@ func TestBuildParamsRejectsResponsesConflicts(t *testing.T) {
 					chat.User("hello"),
 				},
 				Options: chat.Options{
-					OpenAI: structs.JSONMap{
+					OpenAI: jsonmap.JSONMap{
 						"tool_choice": "auto",
 					},
 				},
@@ -1095,7 +1095,7 @@ func TestBuildParamsRejectsResponsesConflicts(t *testing.T) {
 					chat.User("hello"),
 				},
 				Options: chat.Options{
-					OpenAI: structs.JSONMap{
+					OpenAI: jsonmap.JSONMap{
 						"previous_response_id": "resp_prev",
 						"conversation":         map[string]any{"id": "conv_123"},
 					},
@@ -1111,7 +1111,7 @@ func TestBuildParamsRejectsResponsesConflicts(t *testing.T) {
 					chat.User("hello"),
 				},
 				Options: chat.Options{
-					OpenAI: structs.JSONMap{
+					OpenAI: jsonmap.JSONMap{
 						"text":      map[string]any{"format": map[string]any{"type": "text"}},
 						"verbosity": "high",
 					},
@@ -1131,7 +1131,7 @@ func TestBuildParamsRejectsResponsesConflicts(t *testing.T) {
 						v := "compat-user"
 						return &v
 					}(),
-					OpenAI: structs.JSONMap{
+					OpenAI: jsonmap.JSONMap{
 						"user": "raw-user",
 					},
 				},
@@ -1157,7 +1157,7 @@ func TestBuildParamsMergesRawAndCompatTools(t *testing.T) {
 			chat.User("hello"),
 		},
 		Options: chat.Options{
-			OpenAI: structs.JSONMap{
+			OpenAI: jsonmap.JSONMap{
 				"tools": []map[string]any{
 					{
 						"type":       "function",
@@ -1969,7 +1969,7 @@ func TestBuildParamsMuseRules(t *testing.T) {
 	}
 
 	req = newReq()
-	req.Options.OpenAI = structs.JSONMap{"tool_choice": "required"}
+	req.Options.OpenAI = jsonmap.JSONMap{"tool_choice": "required"}
 	if _, err := buildParams(req, "", false); err == nil || !strings.Contains(err.Error(), "tool choice auto") {
 		t.Fatalf("expected raw forced tool choice to be rejected, got %v", err)
 	}

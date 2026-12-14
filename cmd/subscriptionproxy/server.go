@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lyricat/goutils/structs"
 	openai "github.com/openai/openai-go/v3"
 	"github.com/quailyquaily/uniai/chat"
 	openaiadapter "github.com/quailyquaily/uniai/chat/openai"
@@ -141,7 +140,7 @@ func (h *apiHandler) handleChatCompletions(w http.ResponseWriter, r *http.Reques
 	}
 	options = append(options, chat.WithModel(model))
 	if backend == backendClaude && params.ParallelToolCalls.Valid() {
-		options = append(options, chat.WithAnthropicOptions(structs.JSONMap{"disable_parallel_tool_use": !params.ParallelToolCalls.Value}))
+		options = append(options, chat.WithAnthropicOptions(chat.JSONMap{"disable_parallel_tool_use": !params.ParallelToolCalls.Value}))
 	}
 	if backend == backendCodex && !chatParamsHaveInstructions(params) {
 		options = append(options, chat.WithMessages(chat.System(defaultInstructions)))
@@ -293,7 +292,7 @@ func (h *apiHandler) handleResponses(w http.ResponseWriter, r *http.Request) {
 	}
 	options := []chat.Option{
 		chat.WithModel(model),
-		chat.WithOpenAIOptions(structs.JSONMap(payload)),
+		chat.WithOpenAIOptions(chat.JSONMap(payload)),
 	}
 	if stream {
 		h.streamResponses(w, r, runner, options)
@@ -390,7 +389,7 @@ func (h *apiHandler) handleImageGenerations(w http.ResponseWriter, r *http.Reque
 
 	result, err := runner.Chat(r.Context(),
 		chat.WithModel(mainlineModel),
-		chat.WithOpenAIOptions(structs.JSONMap{
+		chat.WithOpenAIOptions(chat.JSONMap{
 			"instructions": defaultInstructions,
 			"input":        request.Prompt,
 			"tools":        []any{tool},

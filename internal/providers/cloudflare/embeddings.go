@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/lyricat/goutils/structs"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 type embeddingData struct {
@@ -27,8 +27,8 @@ type createEmbeddingsOutput struct {
 	} `json:"usage"`
 }
 
-func CreateEmbeddings(ctx context.Context, token, base, accountID, model string, inputs []string, options structs.JSONMap) ([]byte, error) {
-	payload := structs.NewJSONMap()
+func CreateEmbeddings(ctx context.Context, token, base, accountID, model string, inputs []string, options jsonmap.JSONMap) ([]byte, error) {
+	payload := jsonmap.NewJSONMap()
 	payload.Merge(options)
 
 	if !payload.HasKey("text") {

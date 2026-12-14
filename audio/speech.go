@@ -7,10 +7,10 @@ import (
 	"io"
 	"sync"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/internal/providers/doubao"
 	"github.com/quailyquaily/uniai/internal/providers/openai"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 // Speech output formats. Each provider supports a subset; an unsupported
@@ -104,14 +104,14 @@ type SpeechOptions struct {
 	// ({"audio": {"output": {"voice": {"id": "voice_..."}}}}). Fields uniai
 	// sets itself are rejected: type, model, output_modalities, instructions,
 	// audio.output.format and audio.input.turn_detection.
-	OpenAI structs.JSONMap `json:"openai_options,omitempty"`
+	OpenAI jsonmap.JSONMap `json:"openai_options,omitempty"`
 	// Doubao is deep-merged into the Doubao Speech TTS 3.0 request body, for
 	// fields such as language_code, output_format.sample_rate,
 	// output_format.bit_rate, voice_settings.volume, voice_settings.pitch,
 	// pronunciation_dictionary or watermark. Fields uniai sets itself are
 	// rejected: text, ssml, model_id, output_format.format,
 	// voice_settings.speed and voice_settings.instructions.
-	Doubao structs.JSONMap `json:"doubao_options,omitempty"`
+	Doubao jsonmap.JSONMap `json:"doubao_options,omitempty"`
 }
 
 type SpeechRequest struct {

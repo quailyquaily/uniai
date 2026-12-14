@@ -11,12 +11,12 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/internal/anthropicstream"
 	"github.com/quailyquaily/uniai/internal/diag"
 	"github.com/quailyquaily/uniai/internal/httputil"
 	"github.com/quailyquaily/uniai/internal/modelcompat"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 type Config struct {
@@ -445,7 +445,7 @@ func applyBedrockReasoningOptions(payload map[string]any, model string, opts cha
 	return nil
 }
 
-func applyBedrockOptions(payload map[string]any, opts structs.JSONMap) {
+func applyBedrockOptions(payload map[string]any, opts jsonmap.JSONMap) {
 	if payload == nil || len(opts) == 0 {
 		return
 	}

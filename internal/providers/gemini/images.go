@@ -15,7 +15,7 @@ import (
 
 	"github.com/quailyquaily/uniai/internal/httputil"
 
-	"github.com/lyricat/goutils/structs"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 type createImagesOutput struct {
@@ -148,7 +148,7 @@ var (
 	errInvalidGeminiModel = errors.New("invalid gemini image model")
 )
 
-func CreateImages(ctx context.Context, token, model, prompt string, count int, options structs.JSONMap) ([]byte, []byte, error) {
+func CreateImages(ctx context.Context, token, model, prompt string, count int, options jsonmap.JSONMap) ([]byte, []byte, error) {
 	if model == "" {
 		model = GeminiModelImagen3
 	}
@@ -178,7 +178,7 @@ func CreateImages(ctx context.Context, token, model, prompt string, count int, o
 	return out, raw, err
 }
 
-func EditImages(ctx context.Context, token, model, prompt string, images []InputImage, count int, options structs.JSONMap) ([]byte, []byte, error) {
+func EditImages(ctx context.Context, token, model, prompt string, images []InputImage, count int, options jsonmap.JSONMap) ([]byte, []byte, error) {
 	if model == "" {
 		model = GeminiModelNanoBanana2
 	}
@@ -205,7 +205,7 @@ func EditImages(ctx context.Context, token, model, prompt string, images []Input
 	}
 }
 
-func (i2 *GeminiCreateImagesInput) LoadFrom(model, prompt string, count int, options structs.JSONMap) {
+func (i2 *GeminiCreateImagesInput) LoadFrom(model, prompt string, count int, options jsonmap.JSONMap) {
 	i2.Model = model
 	i2.Prompt = prompt
 	i2.NumberOfImages = count

@@ -376,12 +376,11 @@ policy, such as:
 - `mode: "explicit"` to disable the automatic implicit breakpoint
 - an explicit `ttl` value
 
-These examples use `github.com/lyricat/goutils/structs` for `structs.JSONMap`.
 Add the following option to the preceding request when it should use only the
 breakpoints supplied by the caller:
 
 ```go
-uniai.WithOpenAIOptions(structs.JSONMap{
+uniai.WithOpenAIOptions(uniai.JSONMap{
 	"prompt_cache_key": "tenant-a:shared-prefix:v1",
 	"prompt_cache_options": map[string]any{
 		"mode": "explicit",
@@ -408,7 +407,7 @@ Callers that need other Responses API input shapes can use raw `input` through
 resp, err := client.Chat(ctx,
 	uniai.WithProvider("openai_resp"),
 	uniai.WithModel("gpt-5.6"),
-	uniai.WithOpenAIOptions(structs.JSONMap{
+	uniai.WithOpenAIOptions(uniai.JSONMap{
 		"input": []map[string]any{
 			{
 				"role": "user",
@@ -471,7 +470,7 @@ resp, err := client.Chat(ctx,
 	uniai.WithProvider("azure"),
 	uniai.WithModel("my-deployment"),
 	uniai.WithMessages(uniai.User("hello")),
-	uniai.WithAzureOptions(structs.JSONMap{
+	uniai.WithAzureOptions(uniai.JSONMap{
 		"prompt_cache_key":       "tenant-a:shared-prefix:v1",
 		"prompt_cache_retention": "24h",
 	}),
@@ -562,4 +561,4 @@ Unsupported shared cache control currently includes:
   cache metrics.
 - Gemini `cachedContents` is a separate resource flow and is not part of the
   current shared `chat.Request` API.
-- `cmd/cachetest` contains runnable live-provider checks for cache behavior.
+- `cmd/modelcheck` has a live `cache` case that checks for cache hits on a repeated prompt.

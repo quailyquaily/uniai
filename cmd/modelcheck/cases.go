@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai"
 	"github.com/quailyquaily/uniai/internal/modelcompat"
 )
@@ -198,14 +197,14 @@ func (r *runner) jsonOption() (string, uniai.ChatOption, error) {
 	}
 	switch r.model.Provider {
 	case "gemini":
-		return "native", uniai.WithOpenAIOptions(structs.JSONMap{"response_mime_type": "application/json"}), nil
+		return "native", uniai.WithOpenAIOptions(uniai.JSONMap{"response_mime_type": "application/json"}), nil
 	case "anthropic":
 		if mode == "native" {
 			return mode, nil, fmt.Errorf("provider anthropic has no native JSON mode; use json_mode: prompt")
 		}
 		return "prompt", nil, nil
 	default:
-		return "native", uniai.WithOpenAIOptions(structs.JSONMap{"response_format": map[string]any{"type": "json_object"}}), nil
+		return "native", uniai.WithOpenAIOptions(uniai.JSONMap{"response_format": map[string]any{"type": "json_object"}}), nil
 	}
 }
 
@@ -299,7 +298,7 @@ func (r *runner) cacheOptions() (*uniai.CacheControl, uniai.ChatOption) {
 	// Meta routes a request toward a backend that already holds its prefix
 	// when prompt_cache_key is set (https://dev.meta.ai/docs/prompt-caching.md).
 	if officialOpenAI || provider == "meta" {
-		extra = uniai.WithOpenAIOptions(structs.JSONMap{"prompt_cache_key": "uniai-modelcheck-" + r.nonce})
+		extra = uniai.WithOpenAIOptions(uniai.JSONMap{"prompt_cache_key": "uniai-modelcheck-" + r.nonce})
 	}
 
 	use := mode == "on"

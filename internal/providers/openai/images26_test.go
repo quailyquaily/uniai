@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lyricat/goutils/structs"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 func intPtr(v int) *int { return &v }
@@ -100,7 +100,7 @@ func TestCreateImagesGPTImage26GIFPayload(t *testing.T) {
 	defer server.Close()
 
 	respData, _, err := CreateImages(context.Background(), "test-key", server.URL, "gpt-image-2.6-flare", "a spinning top", 1,
-		structs.JSONMap{"output_format": "gif", "frame_count": 12, "frame_duration_ms": 100, "complexity": "medium", "size": "512x512"})
+		jsonmap.JSONMap{"output_format": "gif", "frame_count": 12, "frame_duration_ms": 100, "complexity": "medium", "size": "512x512"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestCreateImagesGPTImage26GIFPayload(t *testing.T) {
 	}
 
 	// Fields are omitted when not set.
-	respData, _, err = CreateImages(context.Background(), "test-key", server.URL, "gpt-image-2.6-sunburst", "a logo", 1, structs.JSONMap{"output_format": "svg"})
+	respData, _, err = CreateImages(context.Background(), "test-key", server.URL, "gpt-image-2.6-sunburst", "a logo", 1, jsonmap.JSONMap{"output_format": "svg"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,12 +149,12 @@ func TestEditImagesGPTImage26Multipart(t *testing.T) {
 
 	images := []InputImage{{Filename: "source.png", MIMEType: "image/png", Data: []byte("png-data")}}
 	if _, _, err := EditImages(context.Background(), "test-key", server.URL, "gpt-image-2.6-sunburst", "animate this", images, 1,
-		structs.JSONMap{"output_format": "gif", "frame_count": 4, "frame_duration_ms": 300, "complexity": "low"}); err != nil {
+		jsonmap.JSONMap{"output_format": "gif", "frame_count": 4, "frame_duration_ms": 300, "complexity": "low"}); err != nil {
 		t.Fatal(err)
 	}
 
 	// The edit endpoint does not produce SVG; reject before sending.
-	_, _, err := EditImages(context.Background(), "test-key", "http://127.0.0.1:1", "gpt-image-2.6-sunburst", "vectorize", images, 1, structs.JSONMap{"output_format": "svg"})
+	_, _, err := EditImages(context.Background(), "test-key", "http://127.0.0.1:1", "gpt-image-2.6-sunburst", "vectorize", images, 1, jsonmap.JSONMap{"output_format": "svg"})
 	if err == nil || !strings.Contains(err.Error(), "svg") {
 		t.Fatalf("expected svg edit error, got %v", err)
 	}

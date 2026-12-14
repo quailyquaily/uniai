@@ -9,12 +9,12 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/lyricat/goutils/structs"
 	openai "github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/shared"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/internal/modelcompat"
 	"github.com/quailyquaily/uniai/internal/toolschema"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 const geminiThoughtSignatureValidatorBypass = "skip_thought_signature_validator"
@@ -364,7 +364,7 @@ func ParsePromptCacheOptions(value any, model string) (PromptCacheOptions, error
 }
 
 // ApplyOptions applies shared OpenAI-compatible option fields to params.
-func ApplyOptions(params *openai.ChatCompletionNewParams, opts structs.JSONMap) error {
+func ApplyOptions(params *openai.ChatCompletionNewParams, opts jsonmap.JSONMap) error {
 	if params == nil || len(opts) == 0 {
 		return nil
 	}
@@ -462,7 +462,7 @@ func ApplyResponseFormat(params *openai.ChatCompletionNewParams, value any) {
 		SetResponseFormatByType(params, v, nil)
 	case map[string]any:
 		SetResponseFormatByType(params, "", v)
-	case structs.JSONMap:
+	case jsonmap.JSONMap:
 		SetResponseFormatByType(params, "", map[string]any(v))
 	}
 }
@@ -496,7 +496,7 @@ func SetResponseFormatByType(params *openai.ChatCompletionNewParams, typeName st
 				switch s := raw.(type) {
 				case map[string]any:
 					schemaPayload = s
-				case structs.JSONMap:
+				case jsonmap.JSONMap:
 					schemaPayload = map[string]any(s)
 				}
 			}
@@ -541,7 +541,7 @@ func ParseLogitBias(value any) map[string]int64 {
 				out[k] = val
 			}
 		}
-	case structs.JSONMap:
+	case jsonmap.JSONMap:
 		for k, v := range m {
 			if val, ok := ToInt64(v); ok {
 				out[k] = val
@@ -562,7 +562,7 @@ func ParseStringMap(value any) map[string]string {
 		for k, v := range m {
 			out[k] = fmt.Sprint(v)
 		}
-	case structs.JSONMap:
+	case jsonmap.JSONMap:
 		for k, v := range m {
 			out[k] = fmt.Sprint(v)
 		}

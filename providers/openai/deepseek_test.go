@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 func TestDeepSeekFlashDisablesThinking(t *testing.T) {
@@ -15,7 +15,7 @@ func TestDeepSeekFlashDisablesThinking(t *testing.T) {
 			effort := chat.ReasoningEffortNone
 			req := &chat.Request{Model: model, Messages: []chat.Message{chat.User("hello")}}
 			if raw {
-				req.Options.OpenAI = structs.JSONMap{"reasoning_effort": "none"}
+				req.Options.OpenAI = jsonmap.JSONMap{"reasoning_effort": "none"}
 			} else {
 				req.Options.ReasoningEffort = &effort
 			}

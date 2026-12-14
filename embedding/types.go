@@ -1,6 +1,8 @@
 package embedding
 
-import "github.com/lyricat/goutils/structs"
+import "github.com/quailyquaily/uniai/jsonmap"
+
+type JSONMap = jsonmap.JSONMap
 
 type Input struct {
 	Text  string `json:"text,omitempty"`
@@ -8,10 +10,10 @@ type Input struct {
 }
 
 type Options struct {
-	Jina       structs.JSONMap `json:"jina_options,omitempty"`
-	OpenAI     structs.JSONMap `json:"openai_options,omitempty"`
-	Gemini     structs.JSONMap `json:"gemini_options,omitempty"`
-	Cloudflare structs.JSONMap `json:"cloudflare_options,omitempty"`
+	Jina       JSONMap `json:"jina_options,omitempty"`
+	OpenAI     JSONMap `json:"openai_options,omitempty"`
+	Gemini     JSONMap `json:"gemini_options,omitempty"`
+	Cloudflare JSONMap `json:"cloudflare_options,omitempty"`
 }
 
 type Request struct {

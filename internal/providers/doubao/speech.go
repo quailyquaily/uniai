@@ -21,8 +21,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai/internal/httputil"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 // Doubao Speech TTS 3.0 synthesis over HTTP streaming (单向流式, HTTP).
@@ -152,7 +152,7 @@ type SpeechParams struct {
 	// Speed is voice_settings.speed, 0.5 to 2.0; zero leaves the default.
 	Speed float64
 	// Options are deep-merged into the request body.
-	Options structs.JSONMap
+	Options jsonmap.JSONMap
 }
 
 // speechReservedOptions are body fields Speak sets from SpeechParams. ssml is

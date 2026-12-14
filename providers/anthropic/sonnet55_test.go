@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 func TestSonnet55BetweenTools(t *testing.T) {
@@ -14,7 +14,7 @@ func TestSonnet55BetweenTools(t *testing.T) {
 		for _, effort := range []chat.ReasoningEffort{"", "low", "medium", "high", "xhigh", "max"} {
 			for _, details := range []bool{false, true} {
 				req := &chat.Request{Messages: []chat.Message{chat.User("hello")}, Options: chat.Options{
-					Anthropic: structs.JSONMap{"thinking_type": "between_tools"}, ReasoningDetails: details,
+					Anthropic: jsonmap.JSONMap{"thinking_type": "between_tools"}, ReasoningDetails: details,
 				}}
 				if effort != "" {
 					req.Options.ReasoningEffort = &effort
@@ -47,7 +47,7 @@ func TestSonnet55ThinkingTypeValidation(t *testing.T) {
 		{"claude-sonnet-5", "between_tools"},
 	} {
 		req := &chat.Request{Messages: []chat.Message{chat.User("hello")}, Options: chat.Options{
-			Anthropic: structs.JSONMap{"thinking_type": tt.mode},
+			Anthropic: jsonmap.JSONMap{"thinking_type": tt.mode},
 		}}
 		if _, err := buildRequest(req, tt.model); err == nil {
 			t.Errorf("%s/%s: expected thinking type error", tt.model, tt.mode)

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lyricat/goutils/structs"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 func TestBuildRequestRequiresMessages(t *testing.T) {
@@ -18,7 +18,7 @@ func TestBuildRequestRequiresMessages(t *testing.T) {
 func TestBuildRequestAllowsOpenAIInputWithoutMessages(t *testing.T) {
 	_, err := BuildRequest(
 		WithProvider("openai_resp"),
-		WithOpenAIOptions(structs.JSONMap{
+		WithOpenAIOptions(jsonmap.JSONMap{
 			"input": []map[string]any{
 				{
 					"role":    "user",

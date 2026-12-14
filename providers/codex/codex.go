@@ -8,10 +8,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lyricat/goutils/structs"
 	openai "github.com/openai/openai-go/v3"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/internal/httputil"
+	"github.com/quailyquaily/uniai/jsonmap"
 	openairesp "github.com/quailyquaily/uniai/providers/openai_resp"
 	"github.com/quailyquaily/uniai/subscription"
 	codexauth "github.com/quailyquaily/uniai/subscription/codex"
@@ -176,8 +176,8 @@ func prepareRequest(req *chat.Request) (*chat.Request, error) {
 	return &out, nil
 }
 
-func cloneJSONMap(input structs.JSONMap) structs.JSONMap {
-	output := make(structs.JSONMap, len(input)+2)
+func cloneJSONMap(input jsonmap.JSONMap) jsonmap.JSONMap {
+	output := make(jsonmap.JSONMap, len(input)+2)
 	for key, value := range input {
 		output[key] = value
 	}

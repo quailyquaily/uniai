@@ -11,8 +11,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/jsonmap"
 	"github.com/quailyquaily/uniai/subscription"
 )
 
@@ -71,7 +71,7 @@ func TestChatSessionCache(t *testing.T) {
 				// Reuse a session, switch sessions, then omit the key on the same provider.
 				for _, key := range []string{"session-a", "session-a", "session-b", "", "   ", strings.Repeat("a", 64)} {
 					wantKey = strings.TrimSpace(key)
-					opts := structs.JSONMap{"store": true, "prompt_cache_retention": "24h", "prompt_cache_options": map[string]any{"ttl": "30m", "mode": "explicit"}}
+					opts := jsonmap.JSONMap{"store": true, "prompt_cache_retention": "24h", "prompt_cache_options": map[string]any{"ttl": "30m", "mode": "explicit"}}
 					if key != "" {
 						opts["prompt_cache_key"] = key
 					}
@@ -135,7 +135,7 @@ func TestChatSessionCacheConcurrent(t *testing.T) {
 			defer wg.Done()
 			<-start
 			key := fmt.Sprintf("session-%d", i)
-			req := &chat.Request{Messages: []chat.Message{chat.System(key), chat.User("hello")}, Options: chat.Options{OpenAI: structs.JSONMap{"prompt_cache_key": key}}}
+			req := &chat.Request{Messages: []chat.Message{chat.System(key), chat.User("hello")}, Options: chat.Options{OpenAI: jsonmap.JSONMap{"prompt_cache_key": key}}}
 			for round := 0; round < 2; round++ {
 				if _, err := p.Chat(context.Background(), req); err != nil {
 					t.Error(err)

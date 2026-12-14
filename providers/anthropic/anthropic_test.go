@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/internal/httputil"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 func TestBuildRequestMapsUserImageBase64Part(t *testing.T) {
@@ -236,7 +236,7 @@ func TestBuildRequestAppliesSamplingOverlayForEffortModels(t *testing.T) {
 			Options: chat.Options{
 				Temperature: &temperature,
 				TopP:        &topP,
-				Anthropic:   structs.JSONMap{"top_k": 5},
+				Anthropic:   jsonmap.JSONMap{"top_k": 5},
 			},
 		}
 
@@ -259,7 +259,7 @@ func TestBuildRequestKeepsSamplingForOpus46(t *testing.T) {
 		},
 		Options: chat.Options{
 			Temperature: &temperature,
-			Anthropic:   structs.JSONMap{"top_k": 5},
+			Anthropic:   jsonmap.JSONMap{"top_k": 5},
 		},
 	}
 

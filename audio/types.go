@@ -3,19 +3,21 @@ package audio
 import (
 	"io"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
+type JSONMap = jsonmap.JSONMap
+
 type Options struct {
-	OpenAI     structs.JSONMap `json:"openai_options,omitempty"`
-	Cloudflare structs.JSONMap `json:"cloudflare_options,omitempty"`
+	OpenAI     JSONMap `json:"openai_options,omitempty"`
+	Cloudflare JSONMap `json:"cloudflare_options,omitempty"`
 	// Doubao fields are merged into the Doubao Speech "request" object
 	// (enable_itn, enable_punc, corpus, ...); format, codec, rate, bits,
 	// channel and language go to the "audio" object. uniai sets model_name
 	// and show_utterances, and the audio (url or data) comes from the input
 	// options. The map is not modified.
-	Doubao structs.JSONMap `json:"doubao_options,omitempty"`
+	Doubao JSONMap `json:"doubao_options,omitempty"`
 }
 
 type Request struct {

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 func TestChatSessionCacheRouting(t *testing.T) {
@@ -61,7 +61,7 @@ func TestChatSessionCacheRouting(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				req := &chat.Request{Messages: []chat.Message{chat.User("hello")}, Options: chat.Options{OpenAI: structs.JSONMap{
+				req := &chat.Request{Messages: []chat.Message{chat.User("hello")}, Options: chat.Options{OpenAI: jsonmap.JSONMap{
 					"prompt_cache_key": " session-1 ", "prompt_cache_retention": "24h",
 				}}}
 				if mode == "streaming" {
@@ -86,7 +86,7 @@ func TestBuildParamsCodexSessionCacheLength(t *testing.T) {
 	for _, key := range []string{strings.Repeat("a", 64), strings.Repeat("a", 65), strings.Repeat("界", 64), strings.Repeat("界", 65)} {
 		t.Run(key, func(t *testing.T) {
 			_, err := buildParams(&chat.Request{Model: "gpt-5.4", Messages: []chat.Message{chat.User("hello")},
-				Options: chat.Options{OpenAI: structs.JSONMap{"prompt_cache_key": key}},
+				Options: chat.Options{OpenAI: jsonmap.JSONMap{"prompt_cache_key": key}},
 			}, "", true)
 			if len([]rune(key)) == 65 {
 				if err == nil || !strings.Contains(err.Error(), "prompt_cache_key must not exceed 64 characters") {

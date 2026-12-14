@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 func TestGemini4ReasoningEffort(t *testing.T) {
@@ -61,7 +61,7 @@ func TestGemini4OmitsUnsetThinkingLevel(t *testing.T) {
 
 func TestGemini4DropsSampling(t *testing.T) {
 	temperature, topP, maxTokens := 0.2, 0.9, 32768
-	raw := structs.JSONMap{"top_k": 40}
+	raw := jsonmap.JSONMap{"top_k": 40}
 	opts := chat.Options{Temperature: &temperature, TopP: &topP, MaxTokens: &maxTokens, Stop: []string{"END"}, OpenAI: raw}
 	for _, model := range []string{"gemini-4-carbon", "gemini-4-argon", "gemini-4-hydrogen"} {
 		body, err := buildRequest(&chat.Request{Messages: []chat.Message{chat.User("hi")}, Options: opts}, model)

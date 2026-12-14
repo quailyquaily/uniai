@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lyricat/goutils/structs"
+	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 // doubaoRequest is what the fake Doubao Speech server received.
@@ -113,7 +113,7 @@ func TestClientSpeechDoubaoMapping(t *testing.T) {
 	gate := make(chan struct{})
 	server := newDoubaoSpeechServer(t, http.StatusOK, doubaoEvents(audio1, audio2), gate)
 
-	options := structs.JSONMap{
+	options := jsonmap.JSONMap{
 		"language_code":  "zh-CN",
 		"output_format":  map[string]any{"bit_rate": 160000},
 		"voice_settings": map[string]any{"volume": 1.5, "pitch": 3},
@@ -216,7 +216,7 @@ func TestClientSpeechDoubaoMinimalBody(t *testing.T) {
 func TestClientSpeechDoubaoFormats(t *testing.T) {
 	cases := []struct {
 		format     string
-		options    structs.JSONMap
+		options    jsonmap.JSONMap
 		wantFormat string
 		wantBody   string
 		mimeType   string
@@ -228,7 +228,7 @@ func TestClientSpeechDoubaoFormats(t *testing.T) {
 		{format: SpeechFormatPCM, wantFormat: SpeechFormatPCM, wantBody: "pcm", mimeType: "audio/pcm", sampleRate: 24000},
 		{
 			format:     SpeechFormatPCM,
-			options:    structs.JSONMap{"output_format": map[string]any{"sample_rate": 16000}},
+			options:    jsonmap.JSONMap{"output_format": map[string]any{"sample_rate": 16000}},
 			wantFormat: SpeechFormatPCM, wantBody: "pcm", mimeType: "audio/pcm", sampleRate: 16000,
 		},
 	}
@@ -274,7 +274,7 @@ func TestClientSpeechDoubaoRejectsRequests(t *testing.T) {
 	client := New(Config{DoubaoSpeechAPIKey: "k", DoubaoSpeechAPIBase: server.URL})
 	base := []SpeechOption{WithSpeechProvider("doubao_speech"), WithSpeechInput("hi"), WithSpeechVoice("v")}
 
-	conflicts := map[string]structs.JSONMap{
+	conflicts := map[string]jsonmap.JSONMap{
 		"text":                        {"text": "other"},
 		"ssml":                        {"ssml": "<speak>hi</speak>"},
 		"model_id":                    {"model_id": "doubao-seed-tts-3.0"},
@@ -310,35 +310,35 @@ func TestClientSpeechDoubaoRejectsRequests(t *testing.T) {
 	official := New(Config{DoubaoSpeechAPIKey: "k"})
 	invalid := map[string][]SpeechOption{
 		"speed":                        {WithSpeechSpeed(2.5)},
-		"volume":                       {WithSpeechOptions(SpeechOptions{Doubao: structs.JSONMap{"voice_settings": map[string]any{"volume": 0.1}}})},
-		"pitch":                        {WithSpeechOptions(SpeechOptions{Doubao: structs.JSONMap{"voice_settings": map[string]any{"pitch": 13}}})},
+		"volume":                       {WithSpeechOptions(SpeechOptions{Doubao: jsonmap.JSONMap{"voice_settings": map[string]any{"volume": 0.1}}})},
+		"pitch":                        {WithSpeechOptions(SpeechOptions{Doubao: jsonmap.JSONMap{"voice_settings": map[string]any{"pitch": 13}}})},
 		"10000":                        {WithSpeechInput(strings.Repeat("字", 10001))},
-		"pitch 1.5 must be an integer": {WithSpeechOptions(SpeechOptions{Doubao: structs.JSONMap{"voice_settings": map[string]any{"pitch": 1.5}}})},
-		"silence_duration -1":          {WithSpeechOptions(SpeechOptions{Doubao: structs.JSONMap{"silence_duration": -1}})},
-		"silence_duration 30001":       {WithSpeechOptions(SpeechOptions{Doubao: structs.JSONMap{"silence_duration": 30001}})},
+		"pitch 1.5 must be an integer": {WithSpeechOptions(SpeechOptions{Doubao: jsonmap.JSONMap{"voice_settings": map[string]any{"pitch": 1.5}}})},
+		"silence_duration -1":          {WithSpeechOptions(SpeechOptions{Doubao: jsonmap.JSONMap{"silence_duration": -1}})},
+		"silence_duration 30001":       {WithSpeechOptions(SpeechOptions{Doubao: jsonmap.JSONMap{"silence_duration": 30001}})},
 		"silence_duration must be a number": {
-			WithSpeechOptions(SpeechOptions{Doubao: structs.JSONMap{"silence_duration": "100"}}),
+			WithSpeechOptions(SpeechOptions{Doubao: jsonmap.JSONMap{"silence_duration": "100"}}),
 		},
 		"bit_rate 160000 is not supported for mp3 at 8000 Hz": {
-			WithSpeechOptions(SpeechOptions{Doubao: structs.JSONMap{"output_format": map[string]any{"sample_rate": 8000, "bit_rate": 160000}}}),
+			WithSpeechOptions(SpeechOptions{Doubao: jsonmap.JSONMap{"output_format": map[string]any{"sample_rate": 8000, "bit_rate": 160000}}}),
 		},
 		"bit_rate is not supported for pcm": {
 			WithSpeechFormat(SpeechFormatPCM),
-			WithSpeechOptions(SpeechOptions{Doubao: structs.JSONMap{"output_format": map[string]any{"bit_rate": 64000}}}),
+			WithSpeechOptions(SpeechOptions{Doubao: jsonmap.JSONMap{"output_format": map[string]any{"bit_rate": 64000}}}),
 		},
 		"bit_rate 128000 is not supported": {
-			WithSpeechOptions(SpeechOptions{Doubao: structs.JSONMap{"output_format": map[string]any{"bit_rate": 128000}}}),
+			WithSpeechOptions(SpeechOptions{Doubao: jsonmap.JSONMap{"output_format": map[string]any{"bit_rate": 128000}}}),
 		},
 		"sample_rate 12345 is not supported for mp3": {
-			WithSpeechOptions(SpeechOptions{Doubao: structs.JSONMap{"output_format": map[string]any{"sample_rate": 12345}}}),
+			WithSpeechOptions(SpeechOptions{Doubao: jsonmap.JSONMap{"output_format": map[string]any{"sample_rate": 12345}}}),
 		},
 		"sample_rate 24000 is not supported for ogg_opus": {
 			WithSpeechFormat(SpeechFormatOGGOpus),
-			WithSpeechOptions(SpeechOptions{Doubao: structs.JSONMap{"output_format": map[string]any{"sample_rate": 24000}}}),
+			WithSpeechOptions(SpeechOptions{Doubao: jsonmap.JSONMap{"output_format": map[string]any{"sample_rate": 24000}}}),
 		},
 		"sample_rate 16000.5 must be an integer": {
 			WithSpeechFormat(SpeechFormatPCM),
-			WithSpeechOptions(SpeechOptions{Doubao: structs.JSONMap{"output_format": map[string]any{"sample_rate": 16000.5}}}),
+			WithSpeechOptions(SpeechOptions{Doubao: jsonmap.JSONMap{"output_format": map[string]any{"sample_rate": 16000.5}}}),
 		},
 	}
 	for name, opts := range invalid {

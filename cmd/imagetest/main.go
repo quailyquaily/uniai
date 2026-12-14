@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lyricat/goutils/structs"
 	"github.com/quailyquaily/uniai"
 )
 
@@ -148,7 +147,7 @@ func selectedProviders(provider, openAIModel, geminiModel string) ([]providerCon
 			apiKey:    openAIKey,
 			apiBase:   openAIBase,
 			editCount: 1,
-			options: uniai.ImageOptions{OpenAI: structs.JSONMap{
+			options: uniai.ImageOptions{OpenAI: uniai.JSONMap{
 				"size":       "1024x1024",
 				"quality":    "auto",
 				"background": "auto",
@@ -163,7 +162,7 @@ func selectedProviders(provider, openAIModel, geminiModel string) ([]providerCon
 			model:     geminiModel,
 			apiKey:    geminiKey,
 			editCount: 1,
-			options: uniai.ImageOptions{Gemini: structs.JSONMap{
+			options: uniai.ImageOptions{Gemini: uniai.JSONMap{
 				"aspect_ratio":        "1:1",
 				"response_modalities": []string{"TEXT", "IMAGE"},
 				"image_size":          "1K",
