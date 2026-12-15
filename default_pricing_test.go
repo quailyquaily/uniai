@@ -40,6 +40,9 @@ func TestDefaultPricingCatalogCurrentFlatRates(t *testing.T) {
 		{"zai", "@cf/zai-org/glm-5.3-flash", 0.15, 0.03, 0.50},
 		{"moonshot", "@cf/moonshotai/kimi-k2.6", 0.95, 0.16, 4.00},
 		{"moonshot", "@cf/moonshotai/kimi-k2.7-code", 0.95, 0.19, 4.00},
+		{"minimax", "MiniMax-M4", 0.80, 0.05, 3.10},
+		{"minimax", "MiniMax-M4-Highspeed", 1.60, 0.10, 6.20},
+		{"minimax", "MiniMax-M3.1-Flash", 0.15, 0.015, 0.60},
 	} {
 		t.Run(tt.model, func(t *testing.T) {
 			if strings.HasPrefix(tt.model, "@cf/") {
