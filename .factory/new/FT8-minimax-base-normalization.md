@@ -1,0 +1,111 @@
+# MiniMax base normalization (global + CN hosts across Chat, TTS, ASR)
+
+## lyric · 2026-12-15 21:38
+支持 MiniMax 国内站，统一一个 `MiniMaxAPIBase` 同时跑通 Chat、TTS 和 ASR，让 uniai 先改再发版。
+
+## 莱恩预研与设计（2026-12-15，基于 master `c4fba19` / `v0.1.88` + 官方文档与实测）
+
+### 下游依赖
+- **阻塞下游**：`quailyquaily/susanoo` 的 **FT5（MiniMax provider：文本生成 + TTS + ASR）** 依赖本条目合入并发布 **`v0.1.89`** 后再升级 uniai。
+
+### 已核实事实与当前缺口
+1. **官方三域名与路径实测（2026-12-15）**：
+   - 国际站：`api.minimax.io`；国内站：`api.minimax.cn`（国内官方文档默认）、`api.minimaxi.com`；国内与国际站模型清单一致。
+   - **Chat（Anthropic 兼容）**与 **ListModels** 仅在 `<host>/anthropic/v1/messages`、`<host>/anthropic/v1/models`；裸 `<host>/v1/messages` 一律 404。
+   - **TTS** 仅在 `<host>/v1/t2a_v2`，**ASR** 仅在 `<host>/v1/speech_to_text`；带 `/anthropic` 前缀一律 404。
+2. **ASR 50 MB 上限查证（2026-12-15）**：
+   - 国际站文档（`https://platform.minimax.io/docs/api-reference/speech-to-text.md`，server `https://api.minimax.io`）与国内站文档（`https://platform.minimaxi.com/docs/api-reference/speech-to-text.md`，server `https://api.minimax.cn`）均明确：**单次音频文件不超过 50 MB（超出返回 413），时长不超过 500 秒（超出返回 400）**。国内站与国际站**同享 50 MB 上限**。
+   - 代码现状：`internal/providers/minimax/asr.go:163` 调用 `isOfficialBase(base)`（定义在 `internal/providers/minimax/speech.go:429`）决定是否本地拦截超 50 MB 上传；但当前 `isOfficialBase` 只认 `api.minimax.io` 且要求 `u.Path` 为空（`speech_test.go:496` 甚至把 `https://api.minimaxi.com` 测为 `false`）。
+3. **`master` 现状与缺口（基线 `v0.1.88` = `c4fba19`）**：
+   - `c4fba19` 已在 `v0.1.88` 中：保持 `Config.MiniMaxAPIBase` 默认空值，未填时 Chat 走 `https://api.minimax.io/anthropic/v1`、TTS/ASR 走 `https://api.minimax.io`。
+   - **缺口 1（Chat 侧）**：`client_config.go:141` 的 `resolveMiniMaxAPIBase` 在用户填裸国内 host（如 `https://api.minimax.cn`）或 `https://api.minimax.cn/v1` 时**不会补 `/anthropic`**，导致请求打到 `/v1/messages`（404）。
+   - **缺口 2（Audio 侧）**：`client.go:79` 将用户 `MiniMaxAPIBase` 原样传入 `audio.Config`，`internal/providers/minimax/speech.go:395` 的 `endpointURL` 不剥离 `/anthropic`、`/anthropic/v1` 或 `/v1`，导致用户填 `https://api.minimax.cn/anthropic` 或 `https://api.minimax.io/anthropic/v1` 时 TTS/ASR 打到 `/anthropic/v1/t2a_v2` 或 `/v1/v1/t2a_v2`（404）。
+   - **缺口 3（50 MB 上限）**：`isOfficialBase` 未在剥离路径后再判断，且未覆盖 `api.minimax.cn` 与 `api.minimaxi.com`。
+
+### 最小改动归一化方案
+
+原则：**不新增 Config 字段**，调用方只填一个 `Config.MiniMaxAPIBase`（任意常见写法），三条链路 + `ListModels` + 50 MB 上限各自收敛到正确路径；保留自定义反向代理（含自定义路径前缀如 `https://proxy.example/custom`）行为不变。
+
+#### 1. 统一官方域名判定（单一事实源）
+- 在 `internal/providers/minimax/speech.go` 中定义并导出 `IsOfficialHost(host string) bool`（小写、去掉末尾点号 `.` 后匹配）：
+  - `api.minimax.io`
+  - `api.minimaxi.com`
+  - `api.minimax.cn`
+- `client_config.go`（与 `config.go` 同属 `uniai` 包，已引入 `internal/providers/minimax`）直接复用 `minimax.IsOfficialHost`，避免两处维护域名列表产生漂移。
+
+#### 2. Chat & ListModels 侧：`resolveMiniMaxAPIBase(base string) string`（`client_config.go`）
+输入 `base` 先做 `trimmed := strings.TrimRight(strings.TrimSpace(base), "/")`：
+1. `trimmed == ""` → `DefaultMiniMaxAPIBase + "/v1"`（即 `https://api.minimax.io/anthropic/v1`）。
+2. `url.Parse(trimmed)` 失败，或含 `RawQuery`/`Fragment` → 原样返回 `trimmed`（保留既有防御行为）。
+3. 令 `p := strings.TrimRight(u.Path, "/")`：
+   - **`p == ""`**（裸 host，含三个官方 host 及裸代理/测试 `httptest.Server`）：补 `/anthropic/v1` → `<origin>/anthropic/v1`。
+   - **`p == "/v1"` 且 `minimax.IsOfficialHost(u.Hostname())`**：将 `/v1` 重写为 `/anthropic/v1`（官方三域名 `/v1/messages` 必 404；非官方代理的 `https://proxy.example/v1` 则保持不动，不破坏外部 Anthropic 代理）。
+   - **`strings.HasSuffix(p, "/v1")`**（如 `…/anthropic/v1`、`https://proxy.example/custom/v1`）：原样保留 `trimmed`。
+   - **其他路径**（如 `…/anthropic`、`https://proxy.example/custom`）：补 `/v1` → `trimmed + "/v1"`。
+- `Client.GetConfig()` 逻辑保持不变（空值返回 `DefaultMiniMaxAPIBase`，非空返回用户原值）。
+
+#### 3. TTS & ASR 侧：`normalizeSpeechBase` / `endpointURL`（`internal/providers/minimax/speech.go`）
+将解析与归一化收口到 `parseBase(base)`（或新增 `normalizeSpeechBase(base) (*url.URL, error)`，由 `endpointURL` 与 `isOfficialBase` 共用）：
+1. `strings.TrimSpace(base)` 为空 → 使用 `DefaultAPIBase`（`https://api.minimax.io`）。
+2. 解析 URL 并沿用既有合法性校验（仅允许 `http`/`https`、非空 host、禁止 userinfo / query / fragment）。
+3. 去掉 `u.Path` 尾部斜杠，再按最长优先**最多剥离一次**精确路径后缀（带前导 `/` 匹配，避免误伤 `/myanthropic`）：
+   - `strings.HasSuffix(p, "/anthropic/v1")` → 剥离 `/anthropic/v1`
+   - `else if strings.HasSuffix(p, "/anthropic")` → 剥离 `/anthropic`
+   - `else if strings.HasSuffix(p, "/v1")` → 剥离 `/v1`
+4. 写回 `u.Path = p`（并清空 `u.RawPath`）；`endpointURL` 再拼 `speechPath`（`/v1/t2a_v2`）或 `asrPath`（`/v1/speech_to_text`）。
+- 因归一化发生在 `internal/providers/minimax` 内部，无论通过 `uniai.Client`、`audio.Client` 还是直接调用 `minimax.Speak`/`Transcribe` 均可生效。
+
+#### 4. 50 MB 上限判定：`isOfficialBase(base string) bool`（`internal/providers/minimax/speech.go`）
+- 先经同一 `normalizeSpeechBase(base)` 解析并剥离 `/anthropic/v1`、`/anthropic`、`/v1` 后缀；
+- 再判断：
+  - `strings.EqualFold(u.Scheme, "https")`
+  - `IsOfficialHost(u.Hostname())`（命中 `api.minimax.io` / `api.minimaxi.com` / `api.minimax.cn`）
+  - 端口为空或 `443`
+  - `u.User == nil && u.RawQuery == "" && !u.ForceQuery && u.Fragment == ""`
+  - 剥离后 `strings.Trim(u.Path, "/") == ""`
+- 结果：三个官方 host 无论配裸域、`/anthropic`、`/anthropic/v1` 还是 `/v1`（带或不带尾斜杠、`:443`、大小写、尾部点号），均启用本地 50 MB 上限；非官方 host、`http://`、非 443 端口、以及带额外路径前缀（如 `https://api.minimax.io/proxy`、`https://api.minimax.io/anthropic/v1/extra`）均不误触发。
+
+#### 5. 归一化结果速查表
+| 用户输入 `MiniMaxAPIBase` | Chat (`POST .../messages`) & ListModels (`GET .../models`) | TTS (`POST .../v1/t2a_v2`) & ASR (`POST .../v1/speech_to_text`) | 50 MB Cap |
+| :--- | :--- | :--- | :---: |
+| `""` / 空白 | `https://api.minimax.io/anthropic/v1/...` | `https://api.minimax.io/v1/...` | 是 |
+| `https://<official>` / `https://<official>/` | `https://<official>/anthropic/v1/...` | `https://<official>/v1/...` | 是 |
+| `https://<official>/anthropic` (`/` 同) | `https://<official>/anthropic/v1/...` | `https://<official>/v1/...` | 是 |
+| `https://<official>/anthropic/v1` (`/` 同) | `https://<official>/anthropic/v1/...` | `https://<official>/v1/...` | 是 |
+| `https://<official>/v1` (`/` 同) | `https://<official>/anthropic/v1/...` | `https://<official>/v1/...` | 是 |
+| `https://proxy.example` (`/` 同) | `https://proxy.example/anthropic/v1/...` | `https://proxy.example/v1/...` | 否 |
+| `https://proxy.example/anthropic` (`/` 同) | `https://proxy.example/anthropic/v1/...` | `https://proxy.example/v1/...` | 否 |
+| `https://proxy.example/anthropic/v1` | `https://proxy.example/anthropic/v1/...` | `https://proxy.example/v1/...` | 否 |
+| `https://proxy.example/custom` | `https://proxy.example/custom/v1/...` | `https://proxy.example/custom/v1/...` | 否 |
+| `https://proxy.example/custom/v1` | `https://proxy.example/custom/v1/...` | `https://proxy.example/custom/v1/...` | 否 |
+| `https://api.minimax.io/proxy` | `https://api.minimax.io/proxy/v1/...` | `https://api.minimax.io/proxy/v1/...` | 否 |
+
+*(上表 `<official>` 指 `api.minimax.io`、`api.minimaxi.com`、`api.minimax.cn` 三者之一。)*
+
+### 测试计划（全离线表驱动，严禁真实外网调用）
+1. **`client_minimax_test.go`**：
+   - 扩展 `TestConfigMiniMaxDefaultsAndResolution`：表驱动覆盖 3 个官方 host（`api.minimax.io`、`api.minimaxi.com`、`api.minimax.cn`）× 4 种写法（裸域、`/anthropic`、`/anthropic/v1`、`/v1`，含尾斜杠）+ 空值 + 自定义代理（裸域、`/anthropic`、`/custom`、`/custom/v1`、`/v1`）。
+   - 扩展 `TestClientChatRoutesMiniMaxToAnthropicCompatible`：增加裸 `server.URL`（`baseSuffix: ""`）用例，验证打到 `/anthropic/v1/messages`。
+2. **`client_minimax_speech_test.go`**：
+   - 新增/扩展端到端表驱动测试：同一 `httptest.Server` 同时挂载 `/anthropic/v1/messages`、`/anthropic/v1/models`、`/v1/t2a_v2`、`/v1/speech_to_text`，遍历 `server.URL`、`server.URL + "/"`、`server.URL + "/anthropic"`、`server.URL + "/anthropic/"`、`server.URL + "/anthropic/v1"`、`server.URL + "/anthropic/v1/"`、`server.URL + "/v1"`，验证单 `Client` 下 Chat + ListModels + TTS + ASR 全部路由命中。
+3. **`internal/providers/minimax/speech_test.go`**：
+   - 新增 `TestEndpointURLNormalization`：覆盖 3 个官方 host × 4 种写法 + 尾斜杠 + 空值 + 自定义前缀（`/prefix/anthropic`、`/myanthropic`、`/custom`）+ 非法 URL（scheme/userinfo/query/fragment）对 `speechPath` 和 `asrPath` 的解析结果。
+   - 更新 `TestIsOfficialBase`：`api.minimax.io`、`api.minimaxi.com`、`api.minimax.cn` 的裸域 / `:443` / 尾点 / 大小写 / `/anthropic` / `/anthropic/v1` / `/v1` 均为 `true`；`http://`、`:8443`、`/proxy`、`/anthropic/v1/extra`、`proxy.example.com` 均为 `false`。
+4. **`internal/providers/minimax/asr_test.go`**：
+   - 扩展 `TestTranscribe50MBCapOfficialHostOnly`：验证 `api.minimax.io`、`api.minimaxi.com`、`api.minimax.cn` 在裸域与带 `/anthropic`、`/anthropic/v1` 写法下均在上传前返回 `ErrAudioTooLarge`，自定义 `httptest.Server`（含带 `/anthropic` 后缀）不被本地拦截。
+5. **文档同步**：更新 `README.md`、`config.go`、`audio/client.go`、`internal/providers/minimax/speech.go` 注释，明确说明三个官方 host（`api.minimax.io`、`api.minimax.cn`、`api.minimaxi.com`）均支持，且单一 `MiniMaxAPIBase` 可同时用于 Chat、ListModels、TTS 与 ASR。
+
+### 版本与升级计划
+- **目标发布版本：`v0.1.89`**（`c4fba19` 已包含在 `v0.1.88` 中，本版本在其上合入 FT8 归一化改动与测试/文档更新）。
+- **兼容性与升级注意事项**：
+  - 向后兼容现有调用方（不填 `MiniMaxAPIBase` 行为不变；填 `https://api.minimax.io/anthropic` 或自定义 `https://proxy.example/custom` 行为不变）。
+  - 行为修正提醒：此前将 `MiniMaxAPIBase` 设为 `https://api.minimaxi.com` 的调用方，升级后 ASR 将与国际站一致启用本地 50 MB 预检（避免传完超限文件才收到上游 413）；Chat 将自动补 `/anthropic/v1` 而不再 404。
+  - 若有外部调用方此前把 `MiniMaxAPIBase` 设成裸自定义域名并期望 Chat 命中 `<proxy>/v1/messages`（而非 `<proxy>/anthropic/v1/messages`），需显式配置为 `<proxy>/v1`。
+  - 发布 `v0.1.89` 后即可解除 `susanoo` FT5 的前置阻塞。
+
+### 验收标准
+1. 单个 `uniai.Client` 配置任意官方 host（`api.minimax.io`、`api.minimaxi.com`、`api.minimax.cn`）的任意常见写法（空、裸域、`/anthropic`、`/anthropic/v1`、`/v1`，有无尾斜杠），Chat、ListModels、TTS、ASR 四条路径均归一化到正确 endpoint。
+2. 三个官方 host 在上述全部写法下均触发 ASR 50 MB 本地限制；自定义代理与非根路径不误触发。
+3. 既有 `https://proxy.example/custom`、`/custom/v1`、`https://proxy.example/anthropic` 测试全部保持通过。
+4. `README.md` 与配置注释同步更新，与实现一致。
+5. `gofmt -l .` 无输出，`go vet ./... && go test ./...` 全量通过。
