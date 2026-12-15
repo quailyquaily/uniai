@@ -9,6 +9,7 @@ import (
 
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/internal/providers/doubao"
+	"github.com/quailyquaily/uniai/internal/providers/minimax"
 	"github.com/quailyquaily/uniai/internal/providers/openai"
 	"github.com/quailyquaily/uniai/jsonmap"
 )
@@ -21,25 +22,28 @@ import (
 // in a WAV header. mp3, opus, aac and flac are not available.
 //
 // Doubao Speech (TTS 3.0): mp3 (the default), pcm and ogg_opus.
+//
+// MiniMax (t2a_v2): mp3 (the default), pcm, wav and flac.
 const (
-	// SpeechFormatWAV is 16-bit mono PCM at 24 kHz in a WAV container. While
-	// streaming, the header's length fields are 0xFFFFFFFF, the usual marker
-	// for an unknown length; SpeechResult.Bytes sets them to the real length.
-	// OpenAI only.
+	// SpeechFormatWAV is WAV audio. On OpenAI it is 16-bit mono PCM at 24 kHz
+	// wrapped in a streaming WAV header whose length fields are 0xFFFFFFFF
+	// until SpeechResult.Bytes sets them to the real length. On MiniMax the
+	// provider returns a complete WAV container and Audio is the raw body.
 	SpeechFormatWAV = "wav"
 	// SpeechFormatPCM is raw PCM: 16-bit little-endian mono at 24 kHz on
-	// OpenAI, and at SpeechResult.SampleRate on Doubao Speech, whose docs do
-	// not state the sample format.
+	// OpenAI, and at SpeechResult.SampleRate on Doubao Speech and MiniMax.
 	SpeechFormatPCM = "pcm"
 	// SpeechFormatPCMU is G.711 mu-law at 8 kHz. OpenAI only.
 	SpeechFormatPCMU = "pcmu"
 	// SpeechFormatPCMA is G.711 A-law at 8 kHz. OpenAI only.
 	SpeechFormatPCMA = "pcma"
-	// SpeechFormatMP3 is MP3. Doubao Speech only.
+	// SpeechFormatMP3 is MP3. Doubao Speech and MiniMax.
 	SpeechFormatMP3 = "mp3"
 	// SpeechFormatOGGOpus is Opus in an Ogg container, at 48 kHz. Doubao
 	// Speech only.
 	SpeechFormatOGGOpus = "ogg_opus"
+	// SpeechFormatFLAC is FLAC audio. MiniMax only.
+	SpeechFormatFLAC = "flac"
 )
 
 // ErrUnsupportedSpeechFormat is returned for an output format the provider
@@ -98,6 +102,11 @@ func realtimeError(err error, cost func(Usage) (*chat.UsageCost, bool)) error {
 // an HTTP error, or ending SpeechResult.Audio when it arrives mid-stream.
 type DoubaoSpeechError = doubao.SpeechError
 
+// MiniMaxSpeechError is a MiniMax TTS error, returned from Speech for an HTTP
+// error or pre-audio base_resp error, or ending SpeechResult.Audio when a
+// non-zero base_resp.status_code arrives mid-stream.
+type MiniMaxSpeechError = minimax.SpeechError
+
 type SpeechOptions struct {
 	// OpenAI is merged into the Realtime session object of session.update,
 	// for fields such as max_output_tokens or a custom voice
@@ -112,13 +121,20 @@ type SpeechOptions struct {
 	// rejected: text, ssml, model_id, output_format.format,
 	// voice_settings.speed and voice_settings.instructions.
 	Doubao jsonmap.JSONMap `json:"doubao_options,omitempty"`
+	// MiniMax is deep-merged into the MiniMax t2a_v2 request body, for fields
+	// such as language_boost, audio_setting.sample_rate, audio_setting.bitrate,
+	// voice_setting.vol, voice_setting.pitch, or voice_setting.emotion. Fields
+	// uniai sets itself are rejected: model, text, stream, output_format,
+	// voice_setting.voice_id, voice_setting.speed, and audio_setting.format.
+	MiniMax jsonmap.JSONMap `json:"minimax_options,omitempty"`
 }
 
 type SpeechRequest struct {
-	// Provider is "openai" (the default) or "doubao_speech".
+	// Provider is "openai" (the default), "doubao_speech", or "minimax".
 	Provider string `json:"provider,omitempty"`
-	// Model is a Realtime model on OpenAI, e.g. "gpt-realtime-2.1-mini", and
-	// the model_id on Doubao Speech, where empty means "doubao-seed-tts-3.0".
+	// Model is a Realtime model on OpenAI (e.g. "gpt-realtime-2.1-mini"), the
+	// model_id on Doubao Speech (empty means "doubao-seed-tts-3.0"), or the
+	// MiniMax speech model (empty means "speech-2.8-hd").
 	Model string `json:"model,omitempty"`
 	// Input is the text to read aloud.
 	Input string `json:"input,omitempty"`
@@ -198,8 +214,9 @@ type SpeechResult struct {
 	// InputCharacters is the number of Unicode code points in the input.
 	InputCharacters int `json:"input_characters"`
 
-	session speechSession
-	cost    func(Usage) (*chat.UsageCost, bool)
+	session      speechSession
+	cost         func(Usage) (*chat.UsageCost, bool)
+	fixWAVHeader bool
 
 	once  sync.Once
 	usage *Usage
@@ -347,8 +364,27 @@ type doubaoSpeechSession struct {
 func (doubaoSpeechSession) usage() *Usage      { return nil }
 func (doubaoSpeechSession) transcript() string { return "" }
 
+// minimaxSpeechSession adapts a MiniMax t2a_v2 HTTP streaming session.
+type minimaxSpeechSession struct {
+	*minimax.SpeechStream
+}
+
+func (s minimaxSpeechSession) usage() *Usage {
+	u := s.SpeechStream.Usage()
+	if u == nil {
+		return nil
+	}
+	return &Usage{
+		Type:       "characters",
+		Characters: u.Characters,
+		Seconds:    u.Seconds,
+	}
+}
+
+func (minimaxSpeechSession) transcript() string { return "" }
+
 // Bytes reads the whole clip, closes Audio and waits for the request to
-// finish. For wav, the header carries the real lengths.
+// finish. For OpenAI wav, the synthesized header is updated with the real lengths.
 func (r *SpeechResult) Bytes() ([]byte, error) {
 	data, err := io.ReadAll(r.Audio)
 	_ = r.Audio.Close()
@@ -358,7 +394,7 @@ func (r *SpeechResult) Bytes() ([]byte, error) {
 	if err := r.Wait(); err != nil {
 		return nil, err
 	}
-	if r.Format == SpeechFormatWAV && len(data) >= wavHeaderLen {
+	if r.fixWAVHeader && len(data) >= wavHeaderLen {
 		binary.LittleEndian.PutUint32(data[4:8], uint32(len(data)-8))
 		binary.LittleEndian.PutUint32(data[40:44], uint32(len(data)-wavHeaderLen))
 	}
@@ -419,4 +455,14 @@ var doubaoSpeechFormats = map[string]struct {
 	SpeechFormatMP3:     {format: doubao.SpeechFormatMP3, mimeType: "audio/mpeg"},
 	SpeechFormatPCM:     {format: doubao.SpeechFormatPCM, mimeType: "audio/pcm"},
 	SpeechFormatOGGOpus: {format: doubao.SpeechFormatOGGOpus, mimeType: "audio/ogg"},
+}
+
+var minimaxSpeechFormats = map[string]struct {
+	format   string
+	mimeType string
+}{
+	SpeechFormatMP3:  {format: minimax.SpeechFormatMP3, mimeType: "audio/mpeg"},
+	SpeechFormatPCM:  {format: minimax.SpeechFormatPCM, mimeType: "audio/pcm"},
+	SpeechFormatWAV:  {format: minimax.SpeechFormatWAV, mimeType: "audio/wav"},
+	SpeechFormatFLAC: {format: minimax.SpeechFormatFLAC, mimeType: "audio/flac"},
 }

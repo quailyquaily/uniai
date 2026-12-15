@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/quailyquaily/uniai/internal/providers/doubao"
+	"github.com/quailyquaily/uniai/internal/providers/minimax"
 )
 
 // Doubao Speech modes for WithDoubaoMode.
@@ -26,6 +27,9 @@ const (
 // DoubaoStatusError is a failed Doubao Speech status (X-Api-Status-Code).
 type DoubaoStatusError = doubao.StatusError
 
+// MiniMaxTranscriptionError is a failed MiniMax ASR response.
+type MiniMaxTranscriptionError = minimax.TranscriptionError
+
 var (
 	// ErrAudioURLRequired is returned by Task without an audio URL.
 	ErrAudioURLRequired = doubao.ErrAudioURLRequired
@@ -35,11 +39,25 @@ var (
 	// ErrDoubaoAudioTooLarge is returned for audio over the turbo API's
 	// 100 MB limit on the official host.
 	ErrDoubaoAudioTooLarge = doubao.ErrAudioTooLarge
+	// ErrMiniMaxAPIKeyRequired is returned when MiniMax is called without
+	// MiniMaxAPIKey.
+	ErrMiniMaxAPIKeyRequired = minimax.ErrMissingAPIKey
+	// ErrMiniMaxAudioTooLarge is returned for audio over the 50 MB limit on
+	// the official MiniMax host.
+	ErrMiniMaxAudioTooLarge = minimax.ErrAudioTooLarge
 )
 
 // doubaoError makes Doubao format errors match ErrUnsupportedAudioFormat.
 func doubaoError(err error) error {
 	if errors.Is(err, doubao.ErrUnsupportedAudioFormat) {
+		return formatError{err}
+	}
+	return err
+}
+
+// minimaxError makes MiniMax format errors match ErrUnsupportedAudioFormat.
+func minimaxError(err error) error {
+	if errors.Is(err, minimax.ErrUnsupportedAudioFormat) {
 		return formatError{err}
 	}
 	return err
@@ -115,21 +133,56 @@ func (c *Client) transcribeDoubao(ctx context.Context, req *Request) ([]byte, st
 	return respData, resourceID, doubaoError(err)
 }
 
-// Task transcribes audio by URL with a file recognition task. The provider
-// defaults to "doubao_speech", the only one supported.
+// transcribeMiniMax sends audio bytes, base64 audio, or a reader to MiniMax's
+// synchronous /v1/speech_to_text endpoint. It returns the model name used for
+// pricing.
+func (c *Client) transcribeMiniMax(ctx context.Context, req *Request) ([]byte, string, error) {
+	if req.URL != "" && len(req.Data) == 0 && req.Reader == nil && req.Audio == "" {
+		return nil, "", fmt.Errorf("minimax: audio bytes or reader is required (URL transcription is not supported)")
+	}
+	input := minimax.InputAudio{
+		Filename: req.Filename,
+		MIMEType: req.MIMEType,
+	}
+	if len(req.Data) == 0 && req.Reader != nil {
+		input.Reader = req.Reader
+	} else {
+		data, err := requestAudioBytes(req)
+		if err != nil {
+			return nil, "", err
+		}
+		input.Data = data
+	}
+	model := strings.TrimSpace(req.Model)
+	if model == "" {
+		model = minimax.DefaultASRModel
+	}
+	respData, err := minimax.Transcribe(ctx, c.cfg.MiniMaxAPIKey, c.cfg.MiniMaxAPIBase, model, input, req.Options.MiniMax)
+	return respData, model, minimaxError(err)
+}
+
+// Task transcribes audio with a provider task API. The provider defaults to
+// "doubao_speech".
 //
-// In the standard mode it submits the task and polls the result until the
-// task ends or ctx is done; tasks can take up to 3 hours, so bound ctx. The
-// turbo mode answers in one request. The model, when set, is sent as the
-// X-Api-Resource-Id (default volc.seedasr.auc, or volc.bigasr.auc_turbo for
-// turbo).
+// For "doubao_speech", Task transcribes audio by URL: in standard mode it
+// submits the task and polls until the task ends or ctx is done (tasks can
+// take up to 3 hours, so bound ctx); in turbo mode it answers in one request.
+// The model, when set, is sent as X-Api-Resource-Id (default volc.seedasr.auc,
+// or volc.bigasr.auc_turbo for turbo).
+//
+// For "minimax", MiniMax has no async ASR task API, so Task performs the same
+// synchronous /v1/speech_to_text upload as Create.
 func (c *Client) Task(ctx context.Context, opts ...Option) (*Result, error) {
 	req := BuildRequest(opts...)
 	provider := req.Provider
 	if provider == "" {
 		provider = "doubao_speech"
 	}
-	if provider != "doubao_speech" {
+	switch provider {
+	case "minimax":
+		return c.Create(ctx, opts...)
+	case "doubao_speech":
+	default:
 		return nil, fmt.Errorf("audio task is not supported for provider: %s", provider)
 	}
 	if req.Audio != "" || len(req.Data) > 0 || req.Reader != nil {

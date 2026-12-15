@@ -6,6 +6,7 @@ import (
 	"github.com/quailyquaily/uniai/evaluate"
 	"github.com/quailyquaily/uniai/internal/httputil"
 	"github.com/quailyquaily/uniai/internal/providers/doubao"
+	"github.com/quailyquaily/uniai/internal/providers/minimax"
 	"github.com/quailyquaily/uniai/providers/anthropic"
 	"github.com/quailyquaily/uniai/subscription"
 	"github.com/quailyquaily/uniai/subscription/claude/claudecode"
@@ -89,6 +90,12 @@ type Config struct {
 	DoubaoSpeechAPIKey  string
 	DoubaoSpeechAPIBase string
 
+	// MiniMax: speech synthesis (Speech with "minimax") and transcription
+	// (Audio / AudioTask with "minimax"). When MiniMaxAPIBase is empty,
+	// speech and ASR use DefaultMiniMaxSpeechAPIBase (https://api.minimax.io).
+	MiniMaxAPIKey  string
+	MiniMaxAPIBase string
+
 	// Embeddings / Images / Rerank / Classify
 	OpenAIEmbeddingModel      string
 	AzureOpenAIEmbeddingModel string
@@ -112,6 +119,8 @@ const (
 	// DefaultDoubaoSpeechRecognitionAPIBase is the Doubao Speech file
 	// recognition host.
 	DefaultDoubaoSpeechRecognitionAPIBase = doubao.DefaultAPIBase
+	// DefaultMiniMaxSpeechAPIBase is the MiniMax speech (TTS) and ASR host.
+	DefaultMiniMaxSpeechAPIBase = minimax.DefaultAPIBase
 )
 
 func (cfg Config) withDefaults() Config {

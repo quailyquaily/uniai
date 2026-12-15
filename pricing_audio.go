@@ -12,7 +12,9 @@ import (
 // Token rates are split by modality because audio models price text and audio
 // differently: Realtime speech bills the instructions and input text as text
 // input and the generated speech as audio output. USDPerMinute prices usage
-// reported as audio duration (Usage.Type "duration", e.g. whisper-1).
+// reported as audio duration (Usage.Type "duration", e.g. whisper-1, MiniMax
+// asr-1.0). USDPerMillionCharacters prices usage reported in characters
+// (Usage.Type "characters", e.g. MiniMax speech-2.8-hd).
 type AudioPricingRule struct {
 	InferenceProvider string   `json:"inference_provider,omitempty" yaml:"inference_provider,omitempty"`
 	Model             string   `json:"model" yaml:"model"`
@@ -30,6 +32,10 @@ type AudioPricingRule struct {
 	// USDPerMinute prices duration usage. Nil means duration usage is not
 	// priced by this rule.
 	USDPerMinute *float64 `json:"usd_per_minute,omitempty" yaml:"usd_per_minute,omitempty"`
+
+	// USDPerMillionCharacters prices character usage (Usage.Type "characters").
+	// Nil means character usage is not priced by this rule.
+	USDPerMillionCharacters *float64 `json:"usd_per_million_characters,omitempty" yaml:"usd_per_million_characters,omitempty"`
 }
 
 // EstimateAudioCost derives a cost estimate for transcription or speech usage.
@@ -104,6 +110,14 @@ func estimateAudioCostForRule(rule AudioPricingRule, usage audio.Usage) (*UsageC
 	hasTokens := usage.InputTokens > 0 || usage.OutputTokens > 0 ||
 		usage.InputTextTokens > 0 || usage.InputAudioTokens > 0 ||
 		usage.OutputTextTokens > 0 || usage.OutputAudioTokens > 0
+	if usage.Type == "characters" || (!hasTokens && usage.Type == "" && usage.Characters > 0) {
+		if rule.USDPerMillionCharacters == nil || usage.Characters <= 0 {
+			return nil, false
+		}
+		cost := float64(usage.Characters) * *rule.USDPerMillionCharacters / 1_000_000
+		rounded := roundUSD(cost)
+		return &UsageCost{Currency: "USD", Estimated: true, Input: rounded, Total: rounded}, true
+	}
 	if usage.Type == "duration" || (!hasTokens && usage.Seconds > 0) {
 		if rule.USDPerMinute == nil || usage.Seconds <= 0 {
 			return nil, false
@@ -181,7 +195,7 @@ func sameOptionalRate(a, b *float64) bool {
 func cloneAudioPricingRule(in AudioPricingRule) AudioPricingRule {
 	out := in
 	out.Aliases = append([]string(nil), in.Aliases...)
-	for _, p := range []**float64{&out.CachedTextInputUSDPerMillion, &out.CachedAudioInputUSDPerMillion, &out.USDPerMinute} {
+	for _, p := range []**float64{&out.CachedTextInputUSDPerMillion, &out.CachedAudioInputUSDPerMillion, &out.USDPerMinute, &out.USDPerMillionCharacters} {
 		if *p != nil {
 			v := **p
 			*p = &v
@@ -205,6 +219,7 @@ func validateAudioPricingRule(rule AudioPricingRule) error {
 		{"text_output_usd_per_million", &rule.TextOutputUSDPerMillion},
 		{"audio_output_usd_per_million", &rule.AudioOutputUSDPerMillion},
 		{"usd_per_minute", rule.USDPerMinute},
+		{"usd_per_million_characters", rule.USDPerMillionCharacters},
 	}
 	for _, rate := range rates {
 		if rate.value == nil {

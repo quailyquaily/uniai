@@ -259,10 +259,15 @@ const (
 )
 
 var (
-	ErrAudioURLRequired     = audio.ErrAudioURLRequired
-	ErrDoubaoAPIKeyRequired = audio.ErrDoubaoAPIKeyRequired
-	ErrDoubaoAudioTooLarge  = audio.ErrDoubaoAudioTooLarge
+	ErrAudioURLRequired      = audio.ErrAudioURLRequired
+	ErrDoubaoAPIKeyRequired  = audio.ErrDoubaoAPIKeyRequired
+	ErrDoubaoAudioTooLarge   = audio.ErrDoubaoAudioTooLarge
+	ErrMiniMaxAPIKeyRequired = audio.ErrMiniMaxAPIKeyRequired
+	ErrMiniMaxAudioTooLarge  = audio.ErrMiniMaxAudioTooLarge
 )
+
+// MiniMax speech-to-text error type.
+type MiniMaxTranscriptionError = audio.MiniMaxTranscriptionError
 
 func WithAudioURL(url string) AudioOption    { return audio.WithAudioURL(url) }
 func WithDoubaoMode(mode string) AudioOption { return audio.WithDoubaoMode(mode) }
@@ -276,6 +281,8 @@ type (
 	RealtimeError = audio.RealtimeError
 	// DoubaoSpeechError is a Doubao Speech error event.
 	DoubaoSpeechError = audio.DoubaoSpeechError
+	// MiniMaxSpeechError is a MiniMax TTS error.
+	MiniMaxSpeechError = audio.MiniMaxSpeechError
 )
 
 const (
@@ -285,6 +292,7 @@ const (
 	SpeechFormatPCMA    = audio.SpeechFormatPCMA
 	SpeechFormatMP3     = audio.SpeechFormatMP3
 	SpeechFormatOGGOpus = audio.SpeechFormatOGGOpus
+	SpeechFormatFLAC    = audio.SpeechFormatFLAC
 )
 
 var ErrUnsupportedSpeechFormat = audio.ErrUnsupportedSpeechFormat
