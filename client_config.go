@@ -1,6 +1,9 @@
 package uniai
 
 import (
+	"net/url"
+	"strings"
+
 	"github.com/quailyquaily/uniai/internal/apibase"
 )
 
@@ -77,6 +80,9 @@ func (c *Client) GetConfig() ClientConfigView {
 	case "anthropic":
 		out.Model = c.cfg.AnthropicModel
 		out.APIBase = c.cfg.AnthropicAPIBase
+	case "minimax":
+		out.Model = c.cfg.MiniMaxModel
+		out.APIBase = c.cfg.MiniMaxAPIBase
 	case "claude_oauth":
 		out.Model = c.cfg.AnthropicModel
 		out.APIBase = DefaultAnthropicAPIBase
@@ -121,4 +127,25 @@ func resolveArkAPIBase(openAIAPIBase string) string {
 // same endpoint as DefaultOpenAIAPIBase.
 func isOpenAIDefaultAPIBase(base string) bool {
 	return apibase.IsOpenAIDefault(base)
+}
+
+// resolveMiniMaxAPIBase normalizes a MiniMax Anthropic-compatible base URL for
+// the Anthropic Messages client, which appends /messages (and /models for
+// ListModels). MiniMax documents base https://api.minimax.io/anthropic with
+// POST /v1/messages (checked 2026-12-15:
+// https://platform.minimax.io/docs/guides/text-generation.md), so a base without
+// a trailing /v1 gets /v1 appended while a base already ending in /v1 is kept.
+func resolveMiniMaxAPIBase(base string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(base), "/")
+	if trimmed == "" {
+		trimmed = DefaultMiniMaxAPIBase
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.RawQuery != "" || u.Fragment != "" {
+		return trimmed
+	}
+	if strings.HasSuffix(trimmed, "/v1") {
+		return trimmed
+	}
+	return trimmed + "/v1"
 }

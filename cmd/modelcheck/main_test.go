@@ -219,6 +219,9 @@ func TestBuildClientConfig(t *testing.T) {
 	if c := buildClientConfig(modelConfig{Provider: "anthropic", Model: "a"}, r, env); c.AnthropicAPIKey != "secret" || c.AnthropicModel != "a" {
 		t.Errorf("anthropic: %#v", c)
 	}
+	if c := buildClientConfig(modelConfig{Provider: "minimax", Model: "MiniMax-M4"}, r, env); c.MiniMaxAPIKey != "secret" || c.MiniMaxAPIBase != "https://b" || c.MiniMaxModel != "MiniMax-M4" {
+		t.Errorf("minimax: %#v", c)
+	}
 	if c := buildClientConfig(modelConfig{Provider: "deepseek", Model: "d"}, r, env); c.OpenAIAPIKey != "secret" || c.OpenAIModel != "d" || c.Provider != "deepseek" {
 		t.Errorf("deepseek: %#v", c)
 	}

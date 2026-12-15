@@ -111,6 +111,8 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 		modelEnv = "GEMINI_MODEL"
 	case "anthropic":
 		modelEnv = "ANTHROPIC_MODEL"
+	case "minimax":
+		modelEnv = "MINIMAX_MODEL"
 	case "azure":
 		modelEnv = "AZURE_OPENAI_DEPLOYMENT"
 	case "bedrock":
@@ -228,6 +230,8 @@ func clientConfig(o cliOptions, getenv func(string) string) (uniai.Config, error
 		keyEnv, baseEnv = "GEMINI_API_KEY", "GEMINI_API_BASE"
 	case "anthropic":
 		keyEnv, baseEnv = "ANTHROPIC_API_KEY", "ANTHROPIC_API_BASE"
+	case "minimax":
+		keyEnv, baseEnv = "MINIMAX_API_KEY", "MINIMAX_API_BASE"
 	case "azure":
 		keyEnv, baseEnv = "AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT"
 	case "cloudflare":
@@ -277,6 +281,9 @@ func clientConfig(o cliOptions, getenv func(string) string) (uniai.Config, error
 	case "anthropic":
 		cfg.AnthropicAPIKey = key
 		cfg.AnthropicAPIBase = base
+	case "minimax":
+		cfg.MiniMaxAPIKey = key
+		cfg.MiniMaxAPIBase = base
 	case "azure":
 		cfg.AzureOpenAIAPIKey = key
 		cfg.AzureOpenAIEndpoint = base

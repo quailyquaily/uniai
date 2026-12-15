@@ -60,6 +60,11 @@ export TEST_ANTHROPIC_API_KEY=""
 export TEST_ANTHROPIC_API_BASE=""
 export TEST_ANTHROPIC_MODEL="claude-3-5-sonnet"
 
+# MiniMax (Anthropic-compatible Messages API)
+export TEST_MINIMAX_API_KEY=""
+export TEST_MINIMAX_API_BASE=""
+export TEST_MINIMAX_MODEL="MiniMax-M4"
+
 # AWS Bedrock
 export TEST_BEDROCK_AWS_KEY=""
 export TEST_BEDROCK_AWS_SECRET=""

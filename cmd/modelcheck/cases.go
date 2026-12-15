@@ -198,9 +198,9 @@ func (r *runner) jsonOption() (string, uniai.ChatOption, error) {
 	switch r.model.Provider {
 	case "gemini":
 		return "native", uniai.WithOpenAIOptions(uniai.JSONMap{"response_mime_type": "application/json"}), nil
-	case "anthropic":
+	case "anthropic", "minimax":
 		if mode == "native" {
-			return mode, nil, fmt.Errorf("provider anthropic has no native JSON mode; use json_mode: prompt")
+			return mode, nil, fmt.Errorf("provider %s has no native JSON mode; use json_mode: prompt", r.model.Provider)
 		}
 		return "prompt", nil, nil
 	default:

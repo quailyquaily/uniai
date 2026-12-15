@@ -125,6 +125,9 @@ func TestListModelsProviders(t *testing.T) {
 		{provider: "anthropic", base: "https://proxy.example/claude/v1/", path: "/claude/v1/models", authHeader: "x-api-key", authValue: "anthropic-key",
 			pages:   []string{`{"data":[{"id":"claude-sonnet-5-5","display_name":"Sonnet 5.5","max_input_tokens":1000000,"max_tokens":128000,"capabilities":{"thinking":{"supported":true}}}],"has_more":true,"last_id":"claude-sonnet-5-5"}`, `{"data":[{"id":"older","display_name":"Older"}],"has_more":false}`},
 			queries: []string{"limit=1000", "after_id=claude-sonnet-5-5&limit=1000"}, want: []ModelInfo{{ID: "claude-sonnet-5-5", DisplayName: "Sonnet 5.5", InputTokenLimit: 1000000, OutputTokenLimit: 128000}, {ID: "older", DisplayName: "Older"}}},
+		{provider: "minimax", base: "https://proxy.example/anthropic", path: "/anthropic/v1/models", authHeader: "x-api-key", authValue: "minimax-key",
+			pages:   []string{`{"data":[{"id":"MiniMax-M4","display_name":"MiniMax-M4"}],"has_more":false}`},
+			queries: []string{"limit=1000"}, want: []ModelInfo{{ID: "MiniMax-M4", DisplayName: "MiniMax-M4"}}},
 		{provider: "gemini", base: "https://proxy.example/google/", path: "/google/v1beta/models", authHeader: "x-goog-api-key", authValue: "gemini-key",
 			pages:   []string{`{"models":[{"name":"models/gemini-example","displayName":"Gemini Example","description":"test","inputTokenLimit":1000000,"outputTokenLimit":65536,"supportedGenerationMethods":["generateContent"]}],"nextPageToken":"next+/="}`, `{"models":[{"name":"models/embedding-example","supportedGenerationMethods":["embedContent"]}]}`},
 			queries: []string{"pageSize=1000", "pageSize=1000&pageToken=next%2B%2F%3D"}, want: []ModelInfo{{ID: "gemini-example", DisplayName: "Gemini Example", Description: "test", InputTokenLimit: 1000000, OutputTokenLimit: 65536}, {ID: "embedding-example"}}},
@@ -135,7 +138,7 @@ func TestListModelsProviders(t *testing.T) {
 		t.Run(tt.provider, func(t *testing.T) {
 			requests := 0
 			headers := map[string]string{"X-Models-Test": "original"}
-			cfg := Config{Provider: tt.provider, OpenAIAPIKey: "openai-key", AnthropicAPIKey: "anthropic-key", GeminiAPIKey: "gemini-key", CloudflareAPIToken: "cf-key", CloudflareAccountID: "account-123", OpenAIAPIBase: tt.base, AnthropicAPIBase: tt.base, GeminiAPIBase: tt.base, CloudflareAPIBase: tt.base, ModelsHeaders: headers, ChatHeaders: map[string]string{"X-Chat-Only": "secret"}}
+			cfg := Config{Provider: tt.provider, OpenAIAPIKey: "openai-key", AnthropicAPIKey: "anthropic-key", MiniMaxAPIKey: "minimax-key", GeminiAPIKey: "gemini-key", CloudflareAPIToken: "cf-key", CloudflareAccountID: "account-123", OpenAIAPIBase: tt.base, AnthropicAPIBase: tt.base, MiniMaxAPIBase: tt.base, GeminiAPIBase: tt.base, CloudflareAPIBase: tt.base, ModelsHeaders: headers, ChatHeaders: map[string]string{"X-Chat-Only": "secret"}}
 			cfg.ModelsHTTPClient = &http.Client{Transport: rootRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 				if requests >= len(tt.pages) {
 					t.Fatal("unexpected extra request")
@@ -146,7 +149,7 @@ func TestListModelsProviders(t *testing.T) {
 				if r.Header.Get(tt.authHeader) != tt.authValue || r.Header.Get("X-Models-Test") != "original" || r.Header.Get("X-Chat-Only") != "" {
 					t.Error("incorrect authentication or custom headers")
 				}
-				if tt.provider == "anthropic" && r.Header.Get("anthropic-version") != "2023-06-01" {
+				if (tt.provider == "anthropic" || tt.provider == "minimax") && r.Header.Get("anthropic-version") != "2023-06-01" {
 					t.Error("missing anthropic version")
 				}
 				body := tt.pages[requests]
@@ -184,9 +187,10 @@ func TestListModelsRouting(t *testing.T) {
 		{"openai_codex", "api.openai.com", "/v1/models"}, {"deepseek", "api.deepseek.com", "/models"},
 		{"xai", "api.x.ai", "/v1/models"}, {"groq", "api.groq.com", "/openai/v1/models"},
 		{"meta", "api.meta.ai", "/v1/models"}, {"sakana", "api.sakana.ai", "/v1/models"},
+		{"minimax", "api.minimax.io", "/anthropic/v1/models"},
 	} {
 		t.Run(tt.provider, func(t *testing.T) {
-			c := New(Config{Provider: "anthropic", OpenAIAPIKey: "test", ModelsHTTPClient: &http.Client{Transport: rootRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			c := New(Config{Provider: "anthropic", OpenAIAPIKey: "test", MiniMaxAPIKey: "test", ModelsHTTPClient: &http.Client{Transport: rootRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 				if r.URL.Host != tt.host || r.URL.Path != tt.path {
 					t.Errorf("unexpected endpoint: %s", r.URL)
 				}
@@ -278,7 +282,7 @@ func TestListModelsLaterPageFailure(t *testing.T) {
 
 func TestListModelsValidation(t *testing.T) {
 	for _, cfg := range []Config{
-		{Provider: "openai"}, {Provider: "anthropic"}, {Provider: "gemini"},
+		{Provider: "openai"}, {Provider: "anthropic"}, {Provider: "minimax"}, {Provider: "gemini"},
 		{Provider: "cloudflare", CloudflareAPIToken: "key"},
 		{Provider: "cloudflare", CloudflareAccountID: "account"},
 		{Provider: "openai_codex", OpenAIAPIKey: "key", CodexSubscription: &rootCredentialSource{}},

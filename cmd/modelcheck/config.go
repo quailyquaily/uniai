@@ -92,6 +92,7 @@ var providerEnv = map[string]struct {
 	"doubao":      {[]string{"ARK_API_KEY"}, "ARK_API_BASE"}, // alias of ark
 	"gemini":      {[]string{"GEMINI_API_KEY"}, "GEMINI_API_BASE"},
 	"anthropic":   {[]string{"CLAUDE_API_KEY", "ANTHROPIC_API_KEY"}, "ANTHROPIC_API_BASE"},
+	"minimax":     {[]string{"MINIMAX_API_KEY"}, "MINIMAX_API_BASE"},
 }
 
 func loadConfig(path string) (*fileConfig, error) {
@@ -293,6 +294,8 @@ func buildClientConfig(m modelConfig, r resolved, getenv func(string) string) un
 		cfg.GeminiAPIKey, cfg.GeminiAPIBase, cfg.GeminiModel = key, r.apiBase, m.Model
 	case "anthropic":
 		cfg.AnthropicAPIKey, cfg.AnthropicAPIBase, cfg.AnthropicModel = key, r.apiBase, m.Model
+	case "minimax":
+		cfg.MiniMaxAPIKey, cfg.MiniMaxAPIBase, cfg.MiniMaxModel = key, r.apiBase, m.Model
 	default:
 		cfg.OpenAIAPIKey, cfg.OpenAIAPIBase, cfg.OpenAIModel = key, r.apiBase, m.Model
 	}

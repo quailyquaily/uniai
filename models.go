@@ -72,6 +72,10 @@ func (c *Client) ListModels(ctx context.Context, provider string) ([]ModelInfo, 
 		base, key, format = c.cfg.AnthropicAPIBase, c.cfg.AnthropicAPIKey, provider
 		headers.Set("x-api-key", key)
 		headers.Set("anthropic-version", "2023-06-01")
+	case "minimax":
+		base, key, format = resolveMiniMaxAPIBase(c.cfg.MiniMaxAPIBase), c.cfg.MiniMaxAPIKey, "anthropic"
+		headers.Set("x-api-key", key)
+		headers.Set("anthropic-version", "2023-06-01")
 	case "gemini":
 		base, path, key, format = c.cfg.GeminiAPIBase, "/v1beta/models", c.cfg.GeminiAPIKey, provider
 		if key == "" {
@@ -208,7 +212,7 @@ func (c *Client) ListModels(ctx context.Context, provider string) ([]ModelInfo, 
 			}
 			cursor = page.LastID
 			if cursor == "" || len(items) == 0 {
-				return nil, fmt.Errorf("anthropic ListModels: missing pagination cursor or models")
+				return nil, fmt.Errorf("%s ListModels: missing pagination cursor or models", provider)
 			}
 		case "gemini":
 			cursor = page.NextPageToken
