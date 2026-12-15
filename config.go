@@ -67,7 +67,10 @@ type Config struct {
 	AnthropicAPIBase string
 	AnthropicModel   string
 
-	// MiniMax (Anthropic-compatible Messages API)
+	// MiniMax (Anthropic-compatible Messages API), and speech synthesis
+	// (Speech with "minimax") and transcription (Audio / AudioTask with
+	// "minimax"): when MiniMaxAPIBase is empty, speech and ASR use
+	// DefaultMiniMaxSpeechAPIBase (https://api.minimax.io).
 	MiniMaxAPIKey  string
 	MiniMaxAPIBase string
 	MiniMaxModel   string
@@ -94,12 +97,6 @@ type Config struct {
 	// is set is used for both.
 	DoubaoSpeechAPIKey  string
 	DoubaoSpeechAPIBase string
-
-	// MiniMax: speech synthesis (Speech with "minimax") and transcription
-	// (Audio / AudioTask with "minimax"). When MiniMaxAPIBase is empty,
-	// speech and ASR use DefaultMiniMaxSpeechAPIBase (https://api.minimax.io).
-	MiniMaxAPIKey  string
-	MiniMaxAPIBase string
 
 	// Embeddings / Images / Rerank / Classify
 	OpenAIEmbeddingModel      string
