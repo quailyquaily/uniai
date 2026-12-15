@@ -67,10 +67,19 @@ type Config struct {
 	AnthropicAPIBase string
 	AnthropicModel   string
 
-	// MiniMax (Anthropic-compatible Messages API), and speech synthesis
-	// (Speech with "minimax") and transcription (Audio / AudioTask with
-	// "minimax"): when MiniMaxAPIBase is empty, speech and ASR use
-	// DefaultMiniMaxSpeechAPIBase (https://api.minimax.io).
+	// MiniMax: one MiniMaxAPIBase serves Chat (Anthropic-compatible Messages API),
+	// ListModels, speech synthesis (Speech with "minimax"), and transcription
+	// (Audio / AudioTask with "minimax"). Official hosts (checked 2026-12-15):
+	// https://api.minimax.io (international, default), https://api.minimax.cn,
+	// and https://api.minimaxi.com (China). On the official hosts, any common
+	// spelling (bare host, /anthropic, /anthropic/v1, or /v1, any case) is
+	// normalized per service: Chat and ListModels route to
+	// /anthropic/v1/{messages,models}, while TTS and ASR route to
+	// /v1/{t2a_v2,speech_to_text}. On custom proxies, a bare host routes Chat
+	// and ListModels to /anthropic/v1/{messages,models} and TTS/ASR to
+	// /v1/{t2a_v2,speech_to_text}; custom proxy paths are never rewritten for
+	// TTS/ASR. When MiniMaxAPIBase is empty, Chat and ListModels use
+	// DefaultMiniMaxAPIBase and TTS/ASR use DefaultMiniMaxSpeechAPIBase.
 	MiniMaxAPIKey  string
 	MiniMaxAPIBase string
 	MiniMaxModel   string

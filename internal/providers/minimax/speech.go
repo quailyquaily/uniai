@@ -32,7 +32,8 @@ import (
 
 const (
 	// DefaultAPIBase is the official MiniMax international speech/ASR host.
-	// Use https://api.minimaxi.com via MiniMaxAPIBase for the China host.
+	// Set MiniMaxAPIBase to https://api.minimax.cn or https://api.minimaxi.com
+	// for the China hosts (checked 2026-12-15).
 	DefaultAPIBase = "https://api.minimax.io"
 
 	// DefaultSpeechModel is the default TTS model when none is specified.
@@ -392,8 +393,82 @@ func childObject(parent map[string]any, key string) (map[string]any, error) {
 	return child, nil
 }
 
+// IsOfficialHost reports whether host (hostname without port) is one of the
+// official MiniMax API hosts (international or China, checked 2026-12-15).
+func IsOfficialHost(host string) bool {
+	switch strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), ".")) {
+	case "api.minimax.io", "api.minimaxi.com", "api.minimax.cn":
+		return true
+	default:
+		return false
+	}
+}
+
+// trimASCIIFoldSuffix strips an ASCII suffix from s case-insensitively,
+// preserving the original casing of the prefix.
+func trimASCIIFoldSuffix(s, suffix string) (string, bool) {
+	if len(s) < len(suffix) {
+		return s, false
+	}
+	tail := s[len(s)-len(suffix):]
+	for i := 0; i < len(suffix); i++ {
+		a, b := tail[i], suffix[i]
+		if a >= 'A' && a <= 'Z' {
+			a += 'a' - 'A'
+		}
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		if a != b {
+			return s, false
+		}
+	}
+	return s[:len(s)-len(suffix)], true
+}
+
+func normalizeSpeechBase(base string) (*url.URL, error) {
+	base = strings.TrimSpace(base)
+	if base == "" {
+		base = DefaultAPIBase
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return nil, fmt.Errorf("invalid minimax api base: %w", err)
+	}
+	p := u.Path
+	rawPath := u.RawPath
+	if rawPath != "" {
+		trimmedRaw := strings.TrimRight(rawPath, "/")
+		if n := len(rawPath) - len(trimmedRaw); n > 0 && n <= len(p) {
+			p = p[:len(p)-n]
+			rawPath = trimmedRaw
+		}
+	} else {
+		p = strings.TrimRight(p, "/")
+	}
+	if IsOfficialHost(u.Hostname()) {
+		for _, suffix := range []string{"/anthropic/v1", "/anthropic", "/v1"} {
+			if rawPath != "" {
+				if trimmedRaw, ok := trimASCIIFoldSuffix(rawPath, suffix); ok {
+					if trimmedPath, ok := trimASCIIFoldSuffix(p, suffix); ok {
+						p = trimmedPath
+						rawPath = trimmedRaw
+					}
+					break
+				}
+			} else if trimmed, ok := trimASCIIFoldSuffix(p, suffix); ok {
+				p = trimmed
+				break
+			}
+		}
+	}
+	u.Path = p
+	u.RawPath = rawPath
+	return u, nil
+}
+
 func endpointURL(base, path string) (string, error) {
-	u, err := parseBase(base)
+	u, err := normalizeSpeechBase(base)
 	if err != nil {
 		return "", err
 	}
@@ -412,36 +487,27 @@ func endpointURL(base, path string) (string, error) {
 	return strings.TrimRight(u.String(), "/") + path, nil
 }
 
-func parseBase(base string) (*url.URL, error) {
-	base = strings.TrimSpace(base)
-	if base == "" {
-		base = DefaultAPIBase
-	}
-	u, err := url.Parse(base)
-	if err != nil {
-		return nil, fmt.Errorf("invalid minimax api base: %w", err)
-	}
-	return u, nil
-}
-
-// isOfficialBase reports whether base targets the official international host
-// (https://api.minimax.io on port 443 with no path prefix).
+// isOfficialBase reports whether base targets one of the official MiniMax
+// hosts (https on port 443, with no extra path prefix, credentials, query, or
+// fragment after stripping a single /anthropic/v1, /anthropic, or /v1 suffix).
 func isOfficialBase(base string) bool {
-	u, err := parseBase(base)
+	u, err := normalizeSpeechBase(base)
 	if err != nil {
 		return false
 	}
-	official, _ := url.Parse(DefaultAPIBase)
-	if !strings.EqualFold(u.Scheme, official.Scheme) {
+	if !strings.EqualFold(u.Scheme, "https") {
 		return false
 	}
-	if !strings.EqualFold(strings.TrimSuffix(u.Hostname(), "."), official.Hostname()) {
+	if !IsOfficialHost(u.Hostname()) {
 		return false
 	}
 	if port := u.Port(); port != "" && port != "443" {
 		return false
 	}
-	return strings.Trim(u.Path, "/") == ""
+	if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return false
+	}
+	return strings.Trim(u.EscapedPath(), "/") == ""
 }
 
 type baseResp struct {

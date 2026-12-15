@@ -31,7 +31,8 @@ const (
 
 	asrPath = "/v1/speech_to_text"
 
-	// MaxAudioBytes is the documented 50 MB upload cap on the official host.
+	// MaxAudioBytes is the documented 50 MB upload cap on official MiniMax hosts
+	// (api.minimax.io, api.minimax.cn, api.minimaxi.com; checked 2026-12-15).
 	MaxAudioBytes = 50 << 20
 
 	// audioSniffLen is how much of a stream is peeked to detect its format.
@@ -45,7 +46,7 @@ const (
 var maxAudioBytes = MaxAudioBytes
 
 var (
-	// ErrAudioTooLarge is returned when the audio exceeds 50 MB on the official host.
+	// ErrAudioTooLarge is returned when the audio exceeds 50 MB on an official host.
 	ErrAudioTooLarge = errors.New("minimax speech: audio exceeds the 50 MB upload limit")
 	// ErrUnsupportedAudioFormat is returned when the audio format cannot be
 	// determined from the filename, MIME type, or content.
