@@ -46,3 +46,41 @@ WebSocket/双向 TTS（t2a_v2_bidi）、异步长文本 TTS（t2a_async_v2）、
 - https://platform.minimax.io/docs/api-reference/speech-t2a-websocket
 - https://platform.minimax.io/docs/api-reference/speech-to-text
 - https://platform.minimax.io/docs/guides/pricing-paygo
+
+## factory · plan · 2026-12-15 20:25
+
+**Behaviour**
+1. `Client.Speech` with `WithSpeechProvider("minimax")`: POST `{base}/v1/t2a_v2` with `stream: true`, Bearer `MiniMaxAPIKey`, body `{model, text, stream:true, voice_setting:{voice_id, speed}, audio_setting:{format, sample_rate}}`. Returns once the first audio chunk is parsed; audio is written to a pipe as hex chunks are decoded.
+2. Streaming response: the body is a sequence of JSON objects (chunked/SSE-ish). Each has `data.audio` (hex) and `data.status` (2 = end) with `extra_info.usage_characters`. Any chunk with `base_resp.status_code != 0` before audio is a `*minimax.SpeechError` returned by `Speech`; after audio it ends `Audio` with the same error. Success requires `base_resp.status_code == 0` on every chunk.
+3. Preflight: input over 10,000 characters returns an error before any request; empty input is an error; `MiniMaxAPIKey` empty is an error.
+4. Formats: `mp3` (default), `pcm`, `wav`, `flac`. `SpeechResult.SampleRate` is the requested/default rate (32000).
+5. Usage: after `Audio` is read to the end, `Usage()` returns `{Type: "characters", Characters: <usage_characters>, Seconds: <audio seconds>}` and `Cost` from the catalog (`USDPerMillionCharacters`).
+6. `Client.Audio` with `WithAudioProvider("minimax")` (and `Client.AudioTask`): POST `{base}/v1/speech_to_text`, `multipart/form-data` with a streamed `file` part (sniffed filename/MIME), fields `model=asr-1.0` and `response_format=verbose_json`; `language` goes in the `language` field/header per docs; `stream` is false (SSE is out of scope). Audio over 50 MB is rejected before upload on the official host. Result maps `text`, `duration`, `segments[{id,start,end,speaker,text}]`, and `Usage{Type:"duration", Seconds: duration}` priced by `USDPerMinute`.
+7. Empty, error and first-run cases: a 4xx/5xx with a JSON body maps to `*minimax.TranscriptionError` carrying status and message; a non-JSON error body keeps the HTTP status text; a successful empty response is an empty `Result`.
+
+**Scope**
+- New `internal/providers/minimax/{speech.go,asr.go}` plus tests.
+- `audio/client.go`: add the `"minimax"` cases to `Create`/`Task` routing and the `"minimax"` case to `Speech`, plus a `minimaxSpeechFormats` table.
+- `audio/types.go`: `Options.MiniMax`; `audio/speech.go`: `SpeechOptions.MiniMax`; `audio/speech.go`: `MiniMaxSpeechError` alias.
+- `audio.Config` gains `MiniMaxAPIKey`/`MiniMaxAPIBase`; root `Config` gains the same two fields (named as FT6 does) and `client.go` passes them; `config.go` gets `DefaultMiniMaxSpeechAPIBase` = `https://api.minimax.io` (the speech/ASR host, *not* FT6's `/anthropic` base).
+- `pricing_audio.go`: `AudioPricingRule.USDPerMillionCharacters` + `Usage.Characters` handling; `Usage.Type "characters"`.
+- `pricing.example.yaml`, `default_pricing` entries and `docs/pricing.md` for the 5 models.
+- Out of scope on purpose: WebSocket/bidirectional TTS (`t2a_v2_bidi`), async long-text TTS (`t2a_async_v2`), ASR SSE streaming, srt/vtt output, voice clone/design management.
+- `env.example.sh` and `integration_test.go` are left alone: no new live-call wiring.
+
+**Decisions**
+- Provider name `"minimax"` for both speech and ASR, matching `pricing.example.yaml`'s existing `inference_provider: minimax` and FT6's config field names. The base is a separate speech host, so `DefaultMiniMaxSpeechAPIBase` is distinct from FT6's `DefaultMiniMaxAPIBase` (`/anthropic`).
+- FT6 is not merged into `base`, so this branch does not build on it: the two config fields are added here and will merge when FT6 is in `master`. Conflict risk is two adjacent struct lines in `config.go` and `client.go`; the reviewer should expect them.
+- ASR: synchronous `stream=false`; `Client.AudioTask` accepts the same provider and simply does the synchronous call (documented, since MiniMax has no async task API).
+- Hex audio decoding (not base64) per the documented `t2a_v2` response.
+- `wav` TTS output wraps nothing: MiniMax returns a complete WAV when `format=wav`, so `SpeechResult.Audio` is the raw body.
+- Characters are counted by MiniMax's own `usage_characters`, not by local rune counting; the local count only feeds the 10,000-character preflight.
+- 50 MB is enforced only against the official host (`api.minimax.io`), so a proxy the caller configures is not capped here.
+
+**Checking**
+- `internal/providers/minimax/speech_test.go`: hex chunk decode and ordering, first-frame error, mid-stream `base_resp` error, truncated stream, cancel/close-early, 10,000-character preflight, missing key, redirect host pinning, format table.
+- `internal/providers/minimax/asr_test.go`: multipart fields and streamed file part, `verbose_json` mapping including segments, 400/413 bodies, 50 MB cap on the official host, missing key, language passthrough.
+- `audio/minimax_test.go`: `Create`/`Task`/`Speech` routing, pricing callback wiring, `ErrUnsupportedSpeechFormat`.
+- `pricing_audio_test.go`: `USDPerMillionCharacters` rounding and the `"characters"` usage type.
+- `test` = `go vet ./... && go test ./...`, plus `gofmt -w .`.
+- Hand-check: none possible against the live API (no key); all tests are `httptest`-based and offline.
