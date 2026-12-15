@@ -137,3 +137,24 @@ Checking:
 - `internal/providers/minimax/speech_test.go`: new `TestEndpointURLNormalization`; rewrite `TestIsOfficialBase` for the three hosts and the negatives.
 - `internal/providers/minimax/asr_test.go`: extend `TestTranscribe50MBCapOfficialHostOnly` to the three hosts x spellings, custom bases not capped.
 - `go vet ./... && go test ./...` green, `gofmt -l .` empty. All table-driven and offline per the `rules`.
+
+## factory · 2026-12-15 21:51
+Built FT8 on `factory/FT8-minimax-base-normalization` from `origin/master` (`c4fba19`), head `d59f6f3`.
+
+What changed:
+- `internal/providers/minimax/speech.go`: exported `IsOfficialHost` for the three official hosts (`api.minimax.io`, `api.minimaxi.com`, `api.minimax.cn`); new `normalizeSpeechBase` strips one `/anthropic/v1`, `/anthropic` or `/v1` suffix; `endpointURL` and `isOfficialBase` both use it, so TTS/ASR land on `/v1/t2a_v2` and `/v1/speech_to_text` for any common spelling, and the 50 MB ASR cap now covers all three hosts.
+- `client_config.go`: `resolveMiniMaxAPIBase` appends `/anthropic/v1` for a bare base, rewrites `/v1` on an official host to `/anthropic/v1`, keeps a custom `/v1` base unchanged, and appends `/v1` otherwise. `Client.GetConfig()` unchanged.
+- `config.go`, `audio/client.go`, `README.md`: comments and MiniMax rows now name all three hosts and the single-`MiniMaxAPIBase` behaviour (checked 2026-12-15).
+
+Decisions:
+- `IsOfficialHost` exported so `client_config.go` and the `minimax` package share one host list.
+- A bare custom proxy still gets `/anthropic/v1` for Chat; callers who want `<proxy>/v1/messages` set `<proxy>/v1` explicitly (unchanged for `https://proxy.example/custom`, `/custom/v1`, `/anthropic`).
+- `resolveMiniMaxAPIBase` also treats a trailing `?` (`ForceQuery`) as a defensive pass-through.
+
+Installs: none.
+
+Tests: `go vet ./... && go test ./...` green; `gofmt -l .` empty. Extended `TestConfigMiniMaxDefaultsAndResolution`, `TestClientChatRoutesMiniMaxToAnthropicCompatible`, new `TestClientMiniMaxUnifiedBaseAcrossServices`, new `TestEndpointURLNormalization`, rewritten `TestIsOfficialBase`, extended `TestTranscribe50MBCapOfficialHostOnly`. All offline and table-driven.
+
+Not checked: no live calls to the three MiniMax hosts (offline tests only).
+
+Nothing was written outside the worktree and its `$TMPDIR`; nothing under `/tmp` is named after the item.
