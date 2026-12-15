@@ -1,3 +1,7 @@
+---
+branch: factory/FT8-minimax-base-normalization
+round: 1
+---
 # MiniMax base normalization (global + CN hosts across Chat, TTS, ASR)
 
 ## lyric · 2026-12-15 21:38
