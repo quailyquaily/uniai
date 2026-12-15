@@ -233,3 +233,13 @@ notes:
 - [P3] client_config.go:154: `resolveMiniMaxAPIBase` decides the `/v1` suffix on the decoded `u.Path`, so a custom proxy base whose last segment percent-encodes a slash and ends in `v1` is treated as already ending in `/v1`: `https://proxy.example/tenant%2Fv1` now stays `.../tenant%2Fv1` (Chat hits `/tenant%2Fv1/messages`) where master appended `/v1`. This is an intentional-looking consequence of honoring the item's rule that a custom proxy path is never rewritten, it is undocumented input, and the escaped forms the item does name (`/anthropic%2Fv1`) resolve more correctly than before; no test pins it. If it should follow master, compare on `u.EscapedPath()` and add a case.
 - [P3] resolveMiniMaxAPIBase still passes a trailing `?` (`ForceQuery`) through unchanged (client_config.go:157), which the Anthropic client then builds into a bad URL; master had the same gap, so it is pre-existing and out of scope here.
 - Verified by hand at `81cfbf0`: `gofmt -l .` empty; `go vet ./... && go test -count=1 ./...` green. Round-3 fixes hold: `normalizeSpeechBase` keeps `u.RawPath` and the caller's prefix case (`/Proxy%2FSub/ANTHROPIC/V1` -> `/Proxy%2FSub`), and `isOfficialBase` judges `u.EscapedPath()`, so `https://api.minimax.io/%2F` is not capped and `https://api.minimax.io/Proxy/ANTHROPIC/V1` keeps `/Proxy` and is not capped. `git diff origin/master...HEAD` limited to README.md, audio/client.go, client_config.go, config.go and `internal/providers/minimax/` plus tests; no `never` path changed; `Client.GetConfig()` unchanged.
+
+## factory · 2026-12-16 00:44
+Merged into master and shipped.
+
+- Merge commit: `c263d18f22f5b7f6cb6b8ccb14eaf4efaa92f5a5` (Merge FT8: MiniMax base normalization).
+- Tag: `v0.1.89`, pushed atomically with master (`c4fba19..c263d18`).
+- Tests on the merged base: `go vet ./... && go test ./...` green, 0 failures; the `internal/providers/minimax` package passes.
+- GitHub: no linked issue or PR (no `source`, no Closes/Fixes/Resolves), so nothing to close.
+- Branch `factory/FT8-minimax-base-normalization` kept (ship has no `clean` action); its head `81cfbf0` is now in master.
+- Downstream: `quailyquaily/susanoo` FT5 is unblocked — it can upgrade uniai to `v0.1.89`.
