@@ -98,3 +98,16 @@ Installs: none.
 Test: `gofmt -l .` clean; `go vet ./...` pass; `go test ./...` pass, 37 packages, on the committed tree. `-race` also passes on `./internal/providers/minimax`, `./audio` and the root package.
 Not checked: no live call to `api.minimax.io` (no key), so upstream acceptance of the route, the exact `verbose_json` segment shape with a `speaker` field, the `stream_options` field name and the real `usage_characters` reporting stay unverified. No UI changed.
 Written outside dir: none of the run's own; nothing new under `/tmp`.
+
+## factory · review · 2026-12-15 20:33
+head: df60dfd6c52770e40932d4f363d8069439fa25fe
+verdict: pass
+notes:
+- [P2] internal/providers/minimax/asr.go:225: `language` is passed as a multipart form field, but MiniMax takes it as a request header; the language hint never reaches the server. Test asr_test.go:60 reads it from the form and so locks in the wrong behavior; fix both and the README.
+- [P2] internal/providers/minimax/asr.go:309: `maxBytesReader.Read` returns the over-limit bytes together with `ErrAudioTooLarge`, and `io.Copy` writes them before handling the error, so a streamed upload past 50 MB writes data it should reject. Cap the returned bytes at `remaining` and probe for more on the next read.
+- [P2] internal/providers/minimax/speech.go:627: `stream_options.exclude_aggregated_audio` can be overridden to `false` by raw options (speech.go:326 only sets a default), but the `status == 2` chunk's audio is always appended (speech.go:625), so the full clip is emitted twice. Reject the override or honor the aggregated mode.
+- [P3] internal/providers/minimax/asr.go:369: the ASR error body's `request_id` is not parsed, so `TranscriptionError.TraceID` is empty for errors that report it.
+- [P3] internal/providers/minimax/speech.go:213: the preflight allows exactly 10,000 characters while the documented limit is below 10,000; speech_test.go:384 asserts the boundary passes.
+- [P3] internal/providers/minimax/speech.go:407: a rejected API base with URL credentials is echoed verbatim in the error, putting the credential in the caller's logs.
+
+Reviewed `origin/master...HEAD` (`dd77322...df60dfd`, 18 files). Independently verified: `gofmt -l .` clean; `go vet ./...` and `go test ./...` pass (37 packages); `go test -race ./internal/providers/minimax ./audio .` passes; `go test -count=10 ./internal/providers/minimax` passes; working tree clean. No P0/P1 findings: no live call to `api.minimax.io` was made (no key), so upstream acceptance of the route, the real `verbose_json` segment shape, the `stream_options` field name and the real `usage_characters` reporting stay unverified.
