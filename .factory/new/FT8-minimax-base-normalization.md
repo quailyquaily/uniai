@@ -195,3 +195,14 @@ Tests: `go vet ./... && go test -count=1 ./...` green (no FAIL); `gofmt -l .` em
 Not checked: no live calls to the three MiniMax hosts (offline tests only).
 
 Nothing was written outside the worktree and its `$TMPDIR`; nothing under `/tmp` is named after the item.
+
+## factory · review · 2026-12-15 22:22
+head: bee39fcff60398f178587e38c8e176a31aa5b9a8
+verdict: fix
+fix:
+- [P1] internal/providers/minimax/speech.go:429: `normalizeSpeechBase` sets `u.RawPath = ""` unconditionally, so a custom proxy base with percent-escapes is rewritten: `https://proxy.example/tenant%2Fabc` becomes `https://proxy.example/tenant/abc`, and TTS/ASR hit a different endpoint. Plan word 4 says a proxy path is never rewritten. Keep the original `RawPath` (or `u.String()`) unless a suffix was actually stripped, and add a custom escaped-path regression test.
+notes:
+- [P2] internal/providers/minimax/speech.go:418: the suffix strip lowercases the whole path on official hosts, not only the compared suffix: `https://api.minimax.io/Proxy/ANTHROPIC/V1` becomes `/proxy` (and `isOfficialBase` then caps it, though the plan lists an extra path under `/proxy` as not capped). Compare the suffix case-insensitively but keep the caller's original prefix case.
+- [P2] internal/providers/minimax/asr.go / speech.go: the same official-host-only strip now means `https://api.minimaxi.com` spelled with a path such as `/anthropic/v1/extra` is left as `/anthropic/v1/extra` and correctly not capped — verified by hand, no change needed.
+- [P3] client_config.go: the `?` (ForceQuery) base is passed through unchanged, which the Anthropic client can turn into a bad URL; this matches master's behaviour and the plan's "query … follows the existing path unchanged", so it is pre-existing and out of scope for this item.
+- Verified by hand at `bee39fc`: `go vet ./... && go test ./...` green, `gofmt -l .` empty, `git diff origin/master...HEAD` limited to README.md, audio/client.go, client_config.go, config.go and `internal/providers/minimax/` plus tests; no `never` path changed; `Client.GetConfig()` unchanged; mixed-case, trailing-slash/dot, `:443` and the three-host ASR cap behaviour all pass in the new tests.
