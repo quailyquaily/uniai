@@ -222,6 +222,17 @@ func ArkSeedDropsLogprobs(model string) bool {
 	return arkSeedThinkingModels[Normalize(model)]
 }
 
+// MiniMaxRequiresAdaptiveThinking reports whether model is a MiniMax model that
+// requires adaptive thinking and rejects thinking-disable flags
+// (output_config.effort="none" or thinking.type="disabled") with HTTP 400.
+// Checked 2026-12-15 against https://platform.minimax.io/docs/guides/text-generation.md.
+func MiniMaxRequiresAdaptiveThinking(model string) bool {
+	model = Normalize(model)
+	return model == "minimax-m4" ||
+		model == "minimax-m4-highspeed" ||
+		model == "minimax-m3-1-flash"
+}
+
 func AnthropicDropsSamplingParameters(model string) bool {
 	model = Normalize(model)
 	return strings.Contains(model, "fable-5") ||
@@ -248,7 +259,8 @@ func AnthropicPrefersReasoningEffort(model string) bool {
 		strings.Contains(model, "opus-4-8") ||
 		strings.Contains(model, "opus-4-7") ||
 		strings.Contains(model, "opus-4-6") ||
-		strings.Contains(model, "sonnet-4-6")
+		strings.Contains(model, "sonnet-4-6") ||
+		MiniMaxRequiresAdaptiveThinking(model)
 }
 
 func AnthropicSummarizesThinkingDetails(model string) bool {
@@ -275,7 +287,7 @@ func AnthropicRejectsForcedToolChoice(model string) bool {
 }
 
 func AnthropicReasoningEffortSupported(model, effort string) bool {
-	if !strings.Contains(Normalize(model), "claude-haiku-5-5") && !modelHasPrefix(Normalize(model), "claude-opus-5-5") && !AnthropicSupportsBetweenTools(model) {
+	if !strings.Contains(Normalize(model), "claude-haiku-5-5") && !modelHasPrefix(Normalize(model), "claude-opus-5-5") && !AnthropicSupportsBetweenTools(model) && !MiniMaxRequiresAdaptiveThinking(model) {
 		return true
 	}
 	switch effort {
@@ -291,6 +303,9 @@ func AnthropicReasoningEffortSupported(model, effort string) bool {
 func AnthropicThinkingTypeSupported(model, mode string) bool {
 	if strings.Contains(Normalize(model), "claude-haiku-5-5") {
 		return mode == "adaptive" || mode == "disabled"
+	}
+	if MiniMaxRequiresAdaptiveThinking(model) {
+		return mode == "adaptive"
 	}
 	return AnthropicSupportsBetweenTools(model) && (mode == "adaptive" || mode == "between_tools")
 }

@@ -3,6 +3,7 @@ package uniai
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/quailyquaily/uniai/audio"
 	"github.com/quailyquaily/uniai/chat"
@@ -233,6 +234,8 @@ func (c *Client) resolveChatRequestedModel(providerName string, req *chat.Reques
 		return c.cfg.AzureOpenAIModel
 	case "anthropic", "claude_oauth":
 		return c.cfg.AnthropicModel
+	case "minimax":
+		return c.cfg.MiniMaxModel
 	case "bedrock":
 		return c.cfg.AwsBedrockModelArn
 	default:
@@ -379,6 +382,19 @@ func (c *Client) chatOnce(ctx context.Context, providerName string, req *chat.Re
 			APIKey:       c.cfg.AnthropicAPIKey,
 			APIBase:      c.cfg.AnthropicAPIBase,
 			DefaultModel: c.cfg.AnthropicModel,
+			Headers:      c.cfg.ChatHeaders,
+			Debug:        c.cfg.Debug,
+		})
+		return p.Chat(ctx, req)
+
+	case "minimax":
+		if strings.TrimSpace(c.cfg.MiniMaxAPIKey) == "" {
+			return nil, fmt.Errorf("minimax api key is required")
+		}
+		p := anthropic.New(anthropic.Config{
+			APIKey:       c.cfg.MiniMaxAPIKey,
+			APIBase:      resolveMiniMaxAPIBase(c.cfg.MiniMaxAPIBase),
+			DefaultModel: c.cfg.MiniMaxModel,
 			Headers:      c.cfg.ChatHeaders,
 			Debug:        c.cfg.Debug,
 		})

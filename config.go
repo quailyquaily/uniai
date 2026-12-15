@@ -66,6 +66,11 @@ type Config struct {
 	AnthropicAPIBase string
 	AnthropicModel   string
 
+	// MiniMax (Anthropic-compatible Messages API)
+	MiniMaxAPIKey  string
+	MiniMaxAPIBase string
+	MiniMaxModel   string
+
 	// AWS Bedrock
 	AwsKey             string
 	AwsSecret          string
@@ -104,6 +109,7 @@ type Config struct {
 const (
 	DefaultOpenAIAPIBase     = "https://api.openai.com/v1"
 	DefaultAnthropicAPIBase  = anthropic.DefaultAPIBase
+	DefaultMiniMaxAPIBase    = "https://api.minimax.io/anthropic"
 	DefaultJinaAPIBase       = "https://api.jina.ai"
 	DefaultGeminiAPIBase     = "https://generativelanguage.googleapis.com"
 	DefaultCloudflareAPIBase = "https://api.cloudflare.com/client/v4"
@@ -128,6 +134,9 @@ func (cfg Config) withDefaults() Config {
 	}
 	if cfg.AnthropicAPIBase == "" {
 		cfg.AnthropicAPIBase = DefaultAnthropicAPIBase
+	}
+	if cfg.MiniMaxAPIBase == "" {
+		cfg.MiniMaxAPIBase = DefaultMiniMaxAPIBase
 	}
 	if cfg.JinaAPIBase == "" {
 		cfg.JinaAPIBase = DefaultJinaAPIBase

@@ -142,6 +142,13 @@ func buildClientConfig(test testConfig) (uniai.Config, error) {
 			AnthropicAPIBase: apiBase,
 			AnthropicModel:   model,
 		}, nil
+	case "minimax":
+		return uniai.Config{
+			Provider:       provider,
+			MiniMaxAPIKey:  apiKey,
+			MiniMaxAPIBase: apiBase,
+			MiniMaxModel:   model,
+		}, nil
 	case "openai", "openai_resp", "openai_codex", "deepseek", "sakana", "xai", "groq", "meta", "ark", "doubao":
 		return uniai.Config{
 			Provider:      provider,

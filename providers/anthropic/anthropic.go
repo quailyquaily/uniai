@@ -464,7 +464,26 @@ func applyAnthropicReasoningOptions(body *anthropicRequest, model string, opts c
 		return nil
 	}
 	thinkingType := opts.Anthropic.GetString("thinking_type")
-	if opts.ReasoningEffort == nil && opts.ReasoningBudget == nil && !opts.ReasoningDetails && thinkingType == "" {
+	hasEffort := opts.ReasoningEffort != nil
+	effort := ""
+	if hasEffort {
+		effort = string(*opts.ReasoningEffort)
+	}
+	if modelcompat.MiniMaxRequiresAdaptiveThinking(model) {
+		// MiniMax M4, M4-Highspeed, and M3.1-Flash require adaptive thinking and
+		// return HTTP 400 when effort="none" or thinking.type="disabled" is sent.
+		// Drop disable flags rather than serializing a rejected value.
+		// Checked 2026-12-15: https://platform.minimax.io/docs/guides/text-generation.md.
+		trimmedEffort := strings.TrimSpace(effort)
+		if strings.EqualFold(trimmedEffort, string(chat.ReasoningEffortNone)) || strings.EqualFold(trimmedEffort, "disabled") {
+			hasEffort = false
+			effort = ""
+		}
+		if strings.EqualFold(strings.TrimSpace(thinkingType), "disabled") {
+			thinkingType = ""
+		}
+	}
+	if !hasEffort && opts.ReasoningBudget == nil && !opts.ReasoningDetails && thinkingType == "" {
 		return nil
 	}
 	if thinkingType != "" && !modelcompat.AnthropicThinkingTypeSupported(model, thinkingType) {
@@ -485,18 +504,18 @@ func applyAnthropicReasoningOptions(body *anthropicRequest, model string, opts c
 		}
 	}
 
-	if opts.ReasoningEffort != nil {
+	if hasEffort {
 		if !modelcompat.AnthropicSupportsReasoningEffort(model) {
 			return fmt.Errorf("anthropic model %q does not support reasoning effort", model)
 		}
-		if !modelcompat.AnthropicReasoningEffortSupported(model, string(*opts.ReasoningEffort)) {
-			return fmt.Errorf("anthropic model %q does not support reasoning effort %q", model, *opts.ReasoningEffort)
+		if !modelcompat.AnthropicReasoningEffortSupported(model, effort) {
+			return fmt.Errorf("anthropic model %q does not support reasoning effort %q", model, effort)
 		}
-		body.OutputConfig = &anthropicOutputConfig{Effort: string(*opts.ReasoningEffort)}
+		body.OutputConfig = &anthropicOutputConfig{Effort: effort}
 	}
 
 	if thinkingType == "between_tools" || thinkingType == "disabled" {
-		if opts.ReasoningEffort != nil && (*opts.ReasoningEffort == chat.ReasoningEffortXHigh || *opts.ReasoningEffort == chat.ReasoningEffortMax) {
+		if hasEffort && (effort == string(chat.ReasoningEffortXHigh) || effort == string(chat.ReasoningEffortMax)) {
 			return fmt.Errorf("anthropic %s thinking supports only low, medium, or high effort", thinkingType)
 		}
 		body.Thinking = &anthropicThinking{Type: thinkingType}

@@ -204,6 +204,15 @@ func TestBuildClientConfigUsesReferencedEnvironmentKey(t *testing.T) {
 				}
 			},
 		},
+		{
+			name:     "minimax",
+			provider: "minimax",
+			assert: func(t *testing.T, cfg uniai.Config) {
+				if cfg.MiniMaxAPIKey != "provider-secret" || cfg.MiniMaxAPIBase != "https://example.test/v1" || cfg.MiniMaxModel != "model" {
+					t.Fatalf("unexpected MiniMax config: %#v", cfg)
+				}
+			},
+		},
 	}
 
 	for _, tc := range tests {

@@ -309,3 +309,46 @@ func TestMuseRules(t *testing.T) {
 		}
 	}
 }
+
+func TestMiniMaxAdaptiveThinkingRules(t *testing.T) {
+	for _, model := range []string{
+		"MiniMax-M4",
+		"MiniMax-M4-Highspeed",
+		"MiniMax-M3.1-Flash",
+		"minimax/MiniMax-M3.1-Flash",
+		"models/MiniMax-M4",
+	} {
+		if !MiniMaxRequiresAdaptiveThinking(model) {
+			t.Errorf("%s: expected MiniMaxRequiresAdaptiveThinking", model)
+		}
+		if !AnthropicSupportsReasoningEffort(model) || !AnthropicPrefersReasoningEffort(model) {
+			t.Errorf("%s: expected reasoning effort support", model)
+		}
+		if AnthropicDropsSamplingParameters(model) || AnthropicSummarizesThinkingDetails(model) || AnthropicRejectsForcedToolChoice(model) {
+			t.Errorf("%s: should not inherit Claude-only sampling/summary/tool restrictions", model)
+		}
+		for _, effort := range []string{"", "low", "medium", "high", "xhigh", "max"} {
+			if !AnthropicReasoningEffortSupported(model, effort) {
+				t.Errorf("%s: effort %q should be supported", model, effort)
+			}
+		}
+		for _, effort := range []string{"none", "minimal", "invalid"} {
+			if AnthropicReasoningEffortSupported(model, effort) {
+				t.Errorf("%s: effort %q should not be supported", model, effort)
+			}
+		}
+		if !AnthropicThinkingTypeSupported(model, "adaptive") {
+			t.Errorf("%s: adaptive thinking_type should be supported", model)
+		}
+		for _, mode := range []string{"disabled", "between_tools", "enabled"} {
+			if AnthropicThinkingTypeSupported(model, mode) {
+				t.Errorf("%s: thinking_type %q should not be supported", model, mode)
+			}
+		}
+	}
+	for _, model := range []string{"MiniMax-M3", "MiniMax-M2.7", "MiniMax-M4-Preview", "MiniMax-M3.1"} {
+		if MiniMaxRequiresAdaptiveThinking(model) {
+			t.Errorf("%s: unexpected MiniMaxRequiresAdaptiveThinking match", model)
+		}
+	}
+}

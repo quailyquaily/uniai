@@ -1,6 +1,19 @@
 # Example pricing catalog for uniai.
 #
-# Latest refresh on 2026-12-12:
+# Latest refresh on 2026-12-15:
+# - MiniMax (`inference_provider: minimax`): added MiniMax-M4 ($0.80 input /
+#   $3.10 output / $0.05 cached input per million tokens), MiniMax-M4-Highspeed
+#   ($1.60 / $6.20 / $0.10), and MiniMax-M3.1-Flash ($0.15 / $0.60 / $0.015).
+#   No cache-write rate is published for M4, M4-Highspeed, M3.1-Flash, or M3;
+#   if a response reports cache-creation tokens, supply a pricing override.
+#   MiniMax-M3 (legacy, >512000 tier) is kept unchanged. MiniMax-M2.7(+highspeed),
+#   MiniMax-M2.5(+highspeed), M2-her, MiniMax-M2.1(+highspeed), and MiniMax-M2
+#   were retired on 2026-11-18; their entries are retained as historical records.
+#   Sources (checked 2026-12-15):
+#   https://platform.minimax.io/docs/guides/pricing-paygo.md and
+#   https://platform.minimax.io/docs/faq/models.md.
+#
+# Previous refresh on 2026-12-12:
 # - GPT-6.3 Astra (`gpt-6.3-astra`, released 2026-12-11) standard rates, 30-minute
 #   cache writes, and the long-context tier; every rate equals GPT-6.2 Astra's.
 #   OpenAI lists no alias or dated ID. The 12-hour cache-write rate ($20, or $40
@@ -185,7 +198,8 @@
 # - Moonshot Kimi: https://platform.kimi.ai/docs/pricing/chat
 # - Moonshot Kimi K3: https://platform.kimi.ai/docs/pricing/chat-k3
 # - Moonshot Kimi K2.7 Code: https://platform.kimi.ai/docs/pricing/chat-k27-code
-# - MiniMax: https://platform.minimax.io/docs/guides/pricing-paygo
+# - MiniMax: https://platform.minimax.io/docs/guides/pricing-paygo.md
+# - MiniMax model lifecycle / retirements: https://platform.minimax.io/docs/faq/models.md
 # - DeepSeek: https://api-docs.deepseek.com/quick_start/pricing/
 # - DeepSeek change log: https://api-docs.deepseek.com/updates/
 # - xAI: https://docs.x.ai/developers/models
@@ -223,8 +237,15 @@
 # - Kimi K3 uses flat pricing across its full 1M token context window.
 # - OpenAI GPT-6 and the tiered GPT-5.6 / GPT-5.5 / GPT-5.4 rules below
 #   use `>272000` input tokens for long-context pricing.
-# - MiniMax M3 uses `>512000` input tokens for higher-context pricing. Rates
-#   include the permanent 50% discount; no cache-write rate is published.
+# - MiniMax M4, M4-Highspeed, and M3.1-Flash use flat rates across their context
+#   windows with no published cache-write rate (checked 2026-12-15).
+# - MiniMax M3 (legacy) uses `>512000` input tokens for higher-context pricing.
+#   Rates include the permanent 50% discount; no cache-write rate is published.
+# - MiniMax M2.x entries (`MiniMax-M2.7`, `MiniMax-M2.7-highspeed`,
+#   `MiniMax-M2.5`, `MiniMax-M2.5-highspeed`, `M2-her`, `MiniMax-M2.1`,
+#   `MiniMax-M2.1-highspeed`, `MiniMax-M2`) were retired on 2026-11-18
+#   (https://platform.minimax.io/docs/faq/models.md, checked 2026-12-15) and are
+#   kept as historical records only.
 # - Gemini `gemini-3-pro-preview` and `gemini-2.5-pro` long-context tiers below use
 #   `>200000` input tokens.
 # - Gemini 3.8 Flash, 3.7 Flash, and 3.6 Flash use introductory prices through
@@ -271,7 +292,7 @@ pricing_references:
     cohere: "https://docs.cohere.com/docs/how-does-cohere-pricing-work"
     zai: "https://docs.z.ai/guides/overview/pricing"
     moonshot: "https://platform.kimi.ai/docs/pricing/chat"
-    minimax: "https://platform.minimax.io/docs/guides/pricing-paygo"
+    minimax: "https://platform.minimax.io/docs/guides/pricing-paygo.md"
     deepseek: "https://api-docs.deepseek.com/quick_start/pricing/"
     xai: "https://docs.x.ai/developers/models"
     groq: "https://console.groq.com/docs/models"
@@ -1170,7 +1191,23 @@ chat:
     cached_input_usd_per_million: 0.15
     output_usd_per_million: 2.50
 
-  # MiniMax
+  # MiniMax (checked 2026-12-15: https://platform.minimax.io/docs/guides/pricing-paygo.md)
+  - inference_provider: minimax
+    model: MiniMax-M4
+    input_usd_per_million: 0.80
+    cached_input_usd_per_million: 0.05
+    output_usd_per_million: 3.10
+  - inference_provider: minimax
+    model: MiniMax-M4-Highspeed
+    input_usd_per_million: 1.60
+    cached_input_usd_per_million: 0.10
+    output_usd_per_million: 6.20
+  - inference_provider: minimax
+    model: MiniMax-M3.1-Flash
+    input_usd_per_million: 0.15
+    cached_input_usd_per_million: 0.015
+    output_usd_per_million: 0.60
+  # Legacy
   - inference_provider: minimax
     model: MiniMax-M3
     tiers:
@@ -1181,6 +1218,8 @@ chat:
       - input_usd_per_million: 0.60
         cached_input_usd_per_million: 0.12
         output_usd_per_million: 2.40
+  # Retired on 2026-11-18 (https://platform.minimax.io/docs/faq/models.md, checked 2026-12-15).
+  # Retained as historical records only.
   - inference_provider: minimax
     model: MiniMax-M2.7
     input_usd_per_million: 0.30
