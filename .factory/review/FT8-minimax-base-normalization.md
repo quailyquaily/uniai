@@ -1,6 +1,6 @@
 ---
 branch: factory/FT8-minimax-base-normalization
-round: 2
+round: 3
 ---
 # MiniMax base normalization (global + CN hosts across Chat, TTS, ASR)
 
@@ -206,3 +206,22 @@ notes:
 - [P2] internal/providers/minimax/asr.go / speech.go: the same official-host-only strip now means `https://api.minimaxi.com` spelled with a path such as `/anthropic/v1/extra` is left as `/anthropic/v1/extra` and correctly not capped — verified by hand, no change needed.
 - [P3] client_config.go: the `?` (ForceQuery) base is passed through unchanged, which the Anthropic client can turn into a bad URL; this matches master's behaviour and the plan's "query … follows the existing path unchanged", so it is pre-existing and out of scope for this item.
 - Verified by hand at `bee39fc`: `go vet ./... && go test ./...` green, `gofmt -l .` empty, `git diff origin/master...HEAD` limited to README.md, audio/client.go, client_config.go, config.go and `internal/providers/minimax/` plus tests; no `never` path changed; `Client.GetConfig()` unchanged; mixed-case, trailing-slash/dot, `:443` and the three-host ASR cap behaviour all pass in the new tests.
+
+## factory · 2026-12-15 22:26
+Fixed FT8 (round 3) on `factory/FT8-minimax-base-normalization`, head `81cfbf0`.
+
+Fix round for the review's `fix:` list:
+- [P1] `internal/providers/minimax/speech.go`: `normalizeSpeechBase` no longer clears `u.RawPath`. It keeps the caller's path encoding: a custom proxy base with percent-escapes (`https://proxy.example/tenant%2Fabc`) and a trailing encoded slash are preserved, and an official-host suffix is stripped from both the decoded and the escaped path so `/Proxy%2FSub/ANTHROPIC/V1` keeps its prefix. `isOfficialBase` now judges `u.EscapedPath()`, so `https://api.minimax.io/%2F` is not treated as a bare official path.
+- [P2] `internal/providers/minimax/speech.go`: the suffix strip matches the official ASCII suffixes case-insensitively without lowercasing the whole path, so `https://api.minimax.io/Proxy/ANTHROPIC/V1` keeps `/Proxy` and is correctly not capped.
+
+Decisions:
+- Suffix matching uses byte-level ASCII case-folding (not `strings.ToLower`) so a non-ASCII rune cannot shift slice indices, and the caller's prefix case is preserved.
+- When `u.RawPath` is set, trailing-slash trimming and suffix matching work on the escaped path too, so `%2F` is never misread as a path separator.
+
+Installs: none.
+
+Tests: `gofmt -l .` empty; `go vet ./... && go test -count=1 ./...` green. Added `TestNormalizeSpeechBasePreservesEscapesAndPrefixCase`, extended `TestIsOfficialBase` and `TestEndpointURLNormalization` with escaped-path, mixed-case-prefix and `%2F` cases.
+
+Not checked: no live calls to the three MiniMax hosts (offline tests only).
+
+Nothing was written outside the worktree and its `$TMPDIR`; nothing under `/tmp` is named after the item.
