@@ -109,3 +109,31 @@
 3. 既有 `https://proxy.example/custom`、`/custom/v1`、`https://proxy.example/anthropic` 测试全部保持通过。
 4. `README.md` 与配置注释同步更新，与实现一致。
 5. `gofmt -l .` 无输出，`go vet ./... && go test ./...` 全量通过。
+
+## factory · plan · 2026-12-15 21:44
+Behaviour:
+1. One `Config.MiniMaxAPIBase` drives MiniMax Chat, ListModels, TTS and ASR. Empty stays as today: Chat/ListModels use `https://api.minimax.io/anthropic/v1`, TTS/ASR use `https://api.minimax.io/v1/...`.
+2. All three official hosts (`api.minimax.io`, `api.minimaxi.com`, `api.minimax.cn`) accepted, in the common spellings: bare, `/anthropic`, `/anthropic/v1`, `/v1`, with or without a trailing slash, any case, optional `:443`, trailing dot.
+3. Chat & ListModels resolve to `<origin>/anthropic/v1`; TTS & ASR resolve to `<origin>/v1/t2a_v2` and `<origin>/v1/speech_to_text`. No duplicated `/v1/v1` or `/anthropic/v1/t2a_v2`.
+4. Custom proxies keep working unchanged: a bare proxy host gets `/anthropic/v1` for Chat; `https://proxy.example/custom` gets `/custom/v1`; `https://proxy.example/v1` is left alone (external Anthropic proxies); a proxy path is never rewritten.
+5. The local 50 MB ASR cap applies on all three official hosts, whatever spelling, and only there: never for `http://`, a non-443 port, a custom host, or an official host with an extra path (`/proxy`, `/anthropic/v1/extra`).
+6. Bad input stays bad: invalid URL, non-http(s) scheme, userinfo, query or fragment is rejected/follows the existing path unchanged.
+
+Scope:
+- `client_config.go`: `resolveMiniMaxAPIBase` — bare host gets `/anthropic/v1`; official-host `/v1` is rewritten to `/anthropic/v1`; other paths get `/v1`; a path already ending in `/v1` is kept.
+- `internal/providers/minimax/speech.go`: exported `IsOfficialHost`, a shared `normalizeSpeechBase` used by `endpointURL` and `isOfficialBase`, which strips one `/anthropic/v1`, `/anthropic` or `/v1` suffix; `isOfficialBase` keeps its https / port / no-userinfo / no-query conditions and judges the stripped path.
+- `config.go`, `audio/client.go`, `README.md` comments: name all three hosts and the single-base behaviour.
+- Out of scope on purpose: no new Config field; no change to `Client.GetConfig()`; not the WebSocket/async TTS surfaces.
+
+Decisions:
+- `IsOfficialHost` is exported from `internal/providers/minimax` so `client_config.go` reuses one host list (no drift between the two packages).
+- A bare non-official host gets `/anthropic/v1` in Chat, matching today's "a base without a trailing /v1 gets /v1 appended" plus the Anthropic prefix MiniMax needs; callers who want `<proxy>/v1/messages` set `<proxy>/v1` explicitly.
+- ASR/TTS strip exactly one known suffix, longest first and matched with a leading `/`, so `/myanthropic` is untouched.
+- Confirmed against master `c4fba19`: ASR 50 MB cap is decided at `asr.go:163` by `isOfficialBase`, and `speech_test.go:496` currently asserts `https://api.minimaxi.com` is not official — that test changes here.
+
+Checking:
+- `client_minimax_test.go`: extend `TestConfigMiniMaxDefaultsAndResolution` with the host x spelling table; extend `TestClientChatRoutesMiniMaxToAnthropicCompatible` with a bare `server.URL` case.
+- `client_minimax_speech_test.go`: one `httptest.Server` serving `/anthropic/v1/messages`, `/anthropic/v1/models`, `/v1/t2a_v2`, `/v1/speech_to_text`, driven by one Client across the spellings.
+- `internal/providers/minimax/speech_test.go`: new `TestEndpointURLNormalization`; rewrite `TestIsOfficialBase` for the three hosts and the negatives.
+- `internal/providers/minimax/asr_test.go`: extend `TestTranscribe50MBCapOfficialHostOnly` to the three hosts x spellings, custom bases not capped.
+- `go vet ./... && go test ./...` green, `gofmt -l .` empty. All table-driven and offline per the `rules`.
