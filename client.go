@@ -75,6 +75,8 @@ func New(cfg Config) *Client {
 			CloudflareAPIBase:   cfg.CloudflareAPIBase,
 			DoubaoSpeechAPIKey:  cfg.DoubaoSpeechAPIKey,
 			DoubaoSpeechAPIBase: cfg.DoubaoSpeechAPIBase,
+			MiniMaxAPIKey:       cfg.MiniMaxAPIKey,
+			MiniMaxAPIBase:      cfg.MiniMaxAPIBase,
 			EstimateCost:        estimateAudioCost,
 		}),
 	}
@@ -468,7 +470,8 @@ func (c *Client) annotateImageResultCost(inferenceProvider, model string, resp *
 
 // Audio transcribes audio bytes, base64 audio, or a reader. Doubao Speech
 // (WithAudioProvider("doubao_speech")) uses its synchronous turbo API; use
-// AudioTask to transcribe a URL.
+// AudioTask to transcribe a URL. MiniMax (WithAudioProvider("minimax")) uses
+// POST /v1/speech_to_text with stream=false.
 func (c *Client) Audio(ctx context.Context, opts ...audio.Option) (*audio.Result, error) {
 	if c.audioClient == nil {
 		return nil, fmt.Errorf("audio client not configured")
@@ -476,9 +479,11 @@ func (c *Client) Audio(ctx context.Context, opts ...audio.Option) (*audio.Result
 	return c.audioClient.Create(ctx, opts...)
 }
 
-// AudioTask transcribes audio by URL (WithAudioURL) with a Doubao Speech
-// file recognition task. The standard mode polls until the task ends or ctx
-// is done; see audio.Client.Task.
+// AudioTask transcribes audio with a provider task API. For Doubao Speech (the
+// default provider), it transcribes by URL (WithAudioURL), polling in standard
+// mode until the task ends or ctx is done. For MiniMax
+// (WithAudioProvider("minimax")), which has no async task API, it performs the
+// same synchronous /v1/speech_to_text upload as Audio. See audio.Client.Task.
 func (c *Client) AudioTask(ctx context.Context, opts ...audio.Option) (*audio.Result, error) {
 	if c.audioClient == nil {
 		return nil, fmt.Errorf("audio client not configured")
@@ -488,8 +493,9 @@ func (c *Client) AudioTask(ctx context.Context, opts ...audio.Option) (*audio.Re
 
 // Speech synthesizes text. OpenAI requests run over the Realtime API with a
 // Realtime model such as "gpt-realtime-2.1-mini"; Doubao Speech requests
-// (WithSpeechProvider("doubao_speech")) use its TTS 3.0 HTTP streaming API.
-// See audio.Client.Speech.
+// (WithSpeechProvider("doubao_speech")) use its TTS 3.0 HTTP streaming API;
+// MiniMax requests (WithSpeechProvider("minimax")) use POST /v1/t2a_v2 with
+// stream=true. See audio.Client.Speech.
 // Read resp.Audio to the end, then resp.Usage() carries the usage and cost.
 func (c *Client) Speech(ctx context.Context, opts ...audio.SpeechOption) (*audio.SpeechResult, error) {
 	if c.audioClient == nil {

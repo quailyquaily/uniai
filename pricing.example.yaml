@@ -457,6 +457,12 @@ image:
 #   To price it, add a rule with inference_provider: doubao_speech, the
 #   resource ID (volc.seedasr.auc, volc.bigasr.auc or volc.bigasr.auc_turbo)
 #   as the model, and usd_per_minute.
+# - MiniMax speech and ASR (provider minimax) checked on 2026-12-15 against
+#   https://platform.minimax.io/docs/guides/pricing-paygo:
+#   speech-2.8-hd and speech-2.6-hd are $100 per 1M characters;
+#   speech-2.8-turbo and speech-2.6-turbo are $60 per 1M characters;
+#   asr-1.0 is $0.38 per audio hour ($0.38 / 60 per minute).
+#   speech-02-hd and speech-02-turbo are not included; supply an override if needed.
 audio:
   - inference_provider: openai
     model: gpt-realtime-2.1-mini
@@ -498,6 +504,22 @@ audio:
   - inference_provider: openai
     model: gpt-transcribe
     usd_per_minute: 0.0045
+  # MiniMax (checked 2026-12-15: https://platform.minimax.io/docs/guides/pricing-paygo)
+  - inference_provider: minimax
+    model: speech-2.8-hd
+    usd_per_million_characters: 100
+  - inference_provider: minimax
+    model: speech-2.8-turbo
+    usd_per_million_characters: 60
+  - inference_provider: minimax
+    model: speech-2.6-hd
+    usd_per_million_characters: 100
+  - inference_provider: minimax
+    model: speech-2.6-turbo
+    usd_per_million_characters: 60
+  - inference_provider: minimax
+    model: asr-1.0
+    usd_per_minute: 0.006333333333333333 # $0.38 / audio hour
 
 chat:
   # OpenAI

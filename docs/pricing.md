@@ -38,7 +38,7 @@ Current scope is intentionally narrow:
 - supported: chat, image generation, audio transcription, Realtime speech, and Evaluate cost estimation
 - not supported: embeddings, rerank, classify, audio tokens of chat models
 - currency: USD only
-- price unit: USD per 1 million tokens; audio rules may also price per minute of input audio
+- price unit: USD per 1 million tokens; audio rules may also price per minute of input audio or per 1 million characters
 
 `Usage.Cost` is a local derived value. It is not an upstream billing record.
 
@@ -161,6 +161,15 @@ Limits of the audio entries:
   `audio` rule with `inference_provider: doubao_speech`, the resource ID
   (`volc.seedasr.auc`, `volc.bigasr.auc`, or `volc.bigasr.auc_turbo`) as the
   model, and `usd_per_minute` to price it.
+- MiniMax speech and ASR (`inference_provider: minimax`, checked 2026-12-15
+  against [MiniMax PAYG pricing](https://platform.minimax.io/docs/guides/pricing-paygo)):
+  - `speech-2.8-hd` and `speech-2.6-hd`: $100 per 1 million characters (`usd_per_million_characters: 100`)
+  - `speech-2.8-turbo` and `speech-2.6-turbo`: $60 per 1 million characters (`usd_per_million_characters: 60`)
+  - `asr-1.0`: $0.38 per audio hour (`usd_per_minute: 0.006333333333333333`)
+  - MiniMax TTS bills by the server's reported `extra_info.usage_characters`
+    (`Usage.Type: "characters"`), not local rune counting. Older
+    `speech-02-hd` and `speech-02-turbo` models are not listed in the embedded
+    catalog; supply an override if you use them.
 
 GPT-6 Sol and Luna include standard input, output, cache-read, and cache-write
 rates, with higher rates for requests above 272,000 input tokens. Claude Opus
@@ -585,16 +594,17 @@ Each `image` entry supports these fields:
 
 All prices must be non-negative.
 
-Each `audio` entry prices transcription (`Client.Audio`, `Client.AudioTask`) and Realtime speech
+Each `audio` entry prices transcription (`Client.Audio`, `Client.AudioTask`) and speech
 (`Client.Speech`) and supports these fields:
 
-- `inference_provider`, `model`, `aliases`: as for chat rules; the provider hint is the audio request's provider (`openai`, or `doubao_speech` for Doubao Speech, whose model is the `X-Api-Resource-Id`: `volc.bigasr.auc_turbo` for `Client.Audio` unless set)
+- `inference_provider`, `model`, `aliases`: as for chat rules; the provider hint is the audio request's provider (`openai`, `minimax`, or `doubao_speech` for Doubao Speech, whose model is the `X-Api-Resource-Id`: `volc.bigasr.auc_turbo` for `Client.Audio` unless set)
 - `text_input_usd_per_million`: text input token price (Realtime instructions and input text, transcription prompts)
 - `audio_input_usd_per_million`: audio input token price
 - `cached_text_input_usd_per_million`, `cached_audio_input_usd_per_million`: optional cached input prices
 - `text_output_usd_per_million`: text output token price (transcripts, Realtime text tokens)
 - `audio_output_usd_per_million`: audio output token price (Realtime speech)
 - `usd_per_minute`: optional price for usage reported as audio duration (`usage.type: duration`)
+- `usd_per_million_characters`: optional price for usage reported in characters (`usage.type: characters`, e.g. MiniMax TTS)
 
 All prices must be non-negative.
 
@@ -762,6 +772,8 @@ tokens without a split are priced as text only when the rule has no separate
 audio output rate. Otherwise the cost stays `nil`.
 
 For duration usage, cost = `seconds / 60 * usd_per_minute`, reported as input.
+
+For character usage (`usage.type: characters`), cost = `characters * usd_per_million_characters / 1_000_000`, reported as input.
 
 ## End-To-End Example
 

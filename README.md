@@ -1020,7 +1020,7 @@ Image generation, editing, supported models, and provider-specific options are i
 
 ## Audio (ASR)
 
-The audio API supports OpenAI (and OpenAI-compatible) and Cloudflare
+The audio API supports OpenAI (and OpenAI-compatible), Cloudflare, and MiniMax
 transcription with `client.Audio`, and Doubao Speech file recognition with
 `client.Audio` (audio bytes) or `client.AudioTask` (a URL; see below). Models prefixed with `@cf/` route to Cloudflare; any other model
 routes to OpenAI unless `WithAudioProvider` is set. GPT-Live and Gemini Live
@@ -1188,10 +1188,48 @@ Sources (checked 2026-12-08):
 [versions](https://docs.volcengine.com/docs/doubao-voice/access-must-read-1),
 [error codes](https://docs.volcengine.com/docs/doubao-voice/error-code-query).
 
+### MiniMax (`minimax`) transcription
+
+Configure `MiniMaxAPIKey` and, optionally, `MiniMaxAPIBase` (defaults to
+`https://api.minimax.io`; use `https://api.minimaxi.com` for the China host).
+`client.Audio` (and `client.AudioTask`, which runs the same synchronous upload
+because MiniMax has no async ASR task API) uploads the audio via
+`POST {base}/v1/speech_to_text` (`multipart/form-data`) with `Authorization: Bearer`
+and `stream=false`:
+
+```go
+client := uniai.New(uniai.Config{MiniMaxAPIKey: os.Getenv("MINIMAX_API_KEY")})
+
+resp, err := client.Audio(ctx,
+    uniai.WithAudioProvider("minimax"),
+    uniai.WithAudioModel("asr-1.0"), // default
+    uniai.WithAudioFile(data, "meeting.mp3", ""), // or uniai.WithAudioReader(r, "meeting.mp3", "")
+    uniai.WithAudioOptions(uniai.AudioOptions{
+        MiniMax: map[string]any{"language": "zh", "timestamp_level": "sentence"},
+    }),
+)
+```
+
+- `WithAudioReader` streams the multipart upload without buffering the full
+  file in memory. On the official host (`api.minimax.io`), uploads over 50 MB
+  are rejected locally with `uniai.ErrMiniMaxAudioTooLarge`.
+- Default fields: `model=asr-1.0`, `response_format=verbose_json`,
+  `stream=false`. `AudioOptions.MiniMax` passes through extra form fields such
+  as `language` and `timestamp_level`; `file`, `model`, `stream=true`, and
+  non-JSON formats (`srt`/`vtt`) are rejected.
+- Result maps `Text`, `Language`, `Duration`, `Segments` (`ID`, `Start`, `End`,
+  `Speaker`, `Text`), `Usage{Type: "duration", Seconds: Duration}` (priced at
+  $0.38 / audio hour in the default catalog), and `Raw`. An empty 2xx response
+  returns an empty `Result`.
+- 4xx/5xx responses return `*uniai.MiniMaxTranscriptionError` with status and
+  message (non-JSON error bodies keep the HTTP status text). Redirects are
+  pinned to the configured origin.
+
 ## Speech (TTS)
 
-`client.Speech` reads text aloud with OpenAI (the default) or
-[Doubao Speech](#doubao-speech-doubao_speech). OpenAI shuts down `tts-1`, `tts-1-hd`, and
+`client.Speech` reads text aloud with OpenAI (the default),
+[Doubao Speech](#doubao-speech-doubao_speech), or
+[MiniMax](#minimax-minimax-speech). OpenAI shuts down `tts-1`, `tts-1-hd`, and
 `gpt-4o-mini-tts`, the models behind `/v1/audio/speech`, on 2027-01-06. Their
 replacement, `gpt-realtime-2.1-mini`, is served only by the Realtime API. So
 `uniai` synthesizes speech over a Realtime WebSocket session
@@ -1349,6 +1387,50 @@ resp, err := client.Speech(ctx,
   [TTS 3.0 voices](https://docs.volcengine.com/docs/doubao-voice/voice-list-3-0-1),
   [billing](https://docs.volcengine.com/docs/doubao-voice/billing-instructions).
 
+### MiniMax (`minimax`) speech
+
+`WithSpeechProvider("minimax")` synthesizes text via MiniMax's HTTP streaming
+endpoint `POST {base}/v1/t2a_v2` (`stream: true`, `Authorization: Bearer`).
+Configure `MiniMaxAPIKey` and optionally `MiniMaxAPIBase` (defaults to
+`https://api.minimax.io`; use `https://api.minimaxi.com` for the China host).
+
+```go
+client := uniai.New(uniai.Config{MiniMaxAPIKey: os.Getenv("MINIMAX_API_KEY")})
+resp, err := client.Speech(ctx,
+    uniai.WithSpeechProvider("minimax"),
+    uniai.WithSpeechModel("speech-2.8-hd"), // default
+    uniai.WithSpeechInput("Hello from uniai."),
+    uniai.WithSpeechVoice("English_expressive_narrator"),
+    uniai.WithSpeechFormat(uniai.SpeechFormatMP3), // mp3 (default), pcm, wav, flac
+    uniai.WithSpeechSpeed(1.0),
+)
+```
+
+- Preflight checks reject an empty `MiniMaxAPIKey`, empty input, or input over
+  10,000 Unicode characters before sending any request.
+- Formats: `mp3` (default), `pcm`, `wav` (raw WAV returned directly by MiniMax
+  without header rewriting), and `flac`. Other formats return
+  `uniai.ErrUnsupportedSpeechFormat`. `resp.SampleRate` is the requested
+  `audio_setting.sample_rate` or the default `32000`.
+- `Speech` returns once the first hex-encoded audio chunk is decoded; subsequent
+  chunks stream through `resp.Audio`. `stream_options.exclude_aggregated_audio`
+  defaults to `true` so the final `status == 2` chunk does not duplicate audio.
+- Errors (non-200 HTTP or any chunk with `base_resp.status_code != 0`) are
+  `*uniai.MiniMaxSpeechError` with `StatusCode`, `TraceID`, and `Message`.
+  Pre-audio errors are returned from `Speech`; mid-stream errors end
+  `resp.Audio` and `resp.Wait()`. Redirects are pinned to the configured origin.
+- Once `resp.Audio` is read to EOF, `resp.Usage()` returns
+  `{Type: "characters", Characters: <usage_characters>, Seconds: <audio seconds>}`
+  with `Cost` derived from the pricing catalog (`speech-2.8-hd`/`2.6-hd` at
+  $100/1M chars, `speech-2.8-turbo`/`2.6-turbo` at $60/1M chars). `Instructions`
+  is not used by MiniMax.
+- Not supported in v1: WebSocket/bidirectional TTS (`t2a_v2_bidi`), async
+  long-text TTS (`t2a_async_v2`), and voice clone/design endpoints.
+- Sources (checked 2026-12-15):
+  [t2a_v2 HTTP](https://platform.minimax.io/docs/api-reference/speech-t2a-http),
+  [ASR](https://platform.minimax.io/docs/api-reference/speech-to-text),
+  [pricing](https://platform.minimax.io/docs/guides/pricing-paygo).
+
 ## Rerank
 
 ```go
@@ -1444,6 +1526,7 @@ All configuration is provided via `uniai.Config`. Only the fields required for t
 - AWS Bedrock: `AwsKey`, `AwsSecret`, `AwsRegion`, `AwsBedrockModelArn`
 - Cloudflare Workers AI: `CloudflareAccountID`, `CloudflareAPIToken`, `CloudflareAPIBase`
 - Doubao Speech (豆包语音): `DoubaoSpeechAPIKey`, `DoubaoSpeechAPIBase`. One key serves both services; each has its own default host, used when the base is empty: `https://voice.cn-beijing.volces.com` for text-to-speech (`Speech` with `WithSpeechProvider("doubao_speech")`) and `https://openspeech.bytedance.com` for file recognition (`client.Audio`, `client.AudioTask`). A base you set is used for both, so set it only for a proxy that serves both. Separate from Volcengine Ark.
+- MiniMax (TTS & ASR): `MiniMaxAPIKey`, `MiniMaxAPIBase` (defaults to `https://api.minimax.io` when empty; use `https://api.minimaxi.com` for the China host). Used by `client.Speech` (`WithSpeechProvider("minimax")`) and `client.Audio` / `client.AudioTask` (`WithAudioProvider("minimax")`).
 - Embeddings/Rerank/Classify (Jina): `JinaAPIKey`, `JinaAPIBase`
 - Gemini: `GeminiAPIKey`, `GeminiAPIBase`
 

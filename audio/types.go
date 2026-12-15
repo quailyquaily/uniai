@@ -18,6 +18,11 @@ type Options struct {
 	// and show_utterances, and the audio (url or data) comes from the input
 	// options. The map is not modified.
 	Doubao JSONMap `json:"doubao_options,omitempty"`
+	// MiniMax fields are sent as multipart form fields in MiniMax ASR requests
+	// (e.g. language, timestamp_level). Fields uniai sets itself (file, model,
+	// stream) cannot be overridden; response_format defaults to "verbose_json".
+	// The map is not modified.
+	MiniMax JSONMap `json:"minimax_options,omitempty"`
 }
 
 type Request struct {
@@ -46,14 +51,17 @@ type Request struct {
 }
 
 type Segment struct {
-	Start float64 `json:"start"`
-	End   float64 `json:"end"`
-	Text  string  `json:"text,omitempty"`
+	ID      int     `json:"id,omitempty"`
+	Start   float64 `json:"start"`
+	End     float64 `json:"end"`
+	Speaker string  `json:"speaker,omitempty"`
+	Text    string  `json:"text,omitempty"`
 }
 
-// Usage is reported by OpenAI transcription and Realtime speech models. Type is
-// "tokens" (gpt-4o-transcribe family, Realtime speech) or "duration"
-// (whisper-1, billed by Seconds).
+// Usage is reported by transcription and speech models. Type is "tokens"
+// (OpenAI gpt-4o-transcribe family, Realtime speech), "duration" (whisper-1,
+// Doubao Speech, MiniMax asr-1.0, billed by Seconds), or "characters"
+// (MiniMax TTS, billed by Characters; Seconds is also set when reported).
 //
 // InputTokens includes cached tokens; Cached*Tokens break them down. Output
 // details are set for speech, where the response carries audio and text.
@@ -69,6 +77,7 @@ type Usage struct {
 	OutputTextTokens  int     `json:"output_text_tokens,omitempty"`
 	OutputAudioTokens int     `json:"output_audio_tokens,omitempty"`
 	TotalTokens       int     `json:"total_tokens,omitempty"`
+	Characters        int     `json:"characters,omitempty"`
 	Seconds           float64 `json:"seconds,omitempty"`
 	// Cost is a local estimate from the pricing catalog, when a rule matches.
 	Cost *chat.UsageCost `json:"cost,omitempty"`

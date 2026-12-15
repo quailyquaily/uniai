@@ -148,6 +148,8 @@ func TestParsePricingYAMLAudioValidation(t *testing.T) {
 	}
 	for yaml, want := range map[string]string{
 		"audio:\n  - model: x\n    usd_per_minute: -1\n":                       "usd_per_minute must be >= 0",
+		"audio:\n  - model: x\n    usd_per_million_characters: -1\n":           "usd_per_million_characters must be >= 0",
+		"audio:\n  - model: x\n    usd_per_million_characters: .nan\n":         "finite",
 		"audio:\n  - model: \"\"\n":                                            "model is required",
 		"audio:\n  - model: x\n  - model: y\n    aliases: [X]\n":               "conflicts with audio[0]",
 		"audio:\n  - model: x\n    cached_audio_input_usd_per_million: .nan\n": "finite",
@@ -177,5 +179,73 @@ func TestClientAudioUsesDefaultPricing(t *testing.T) {
 	want := 1000*1.25/1e6 + 100*5.00/1e6
 	if resp.Usage == nil || resp.Usage.Cost == nil || math.Abs(resp.Usage.Cost.Total-want) > 1e-9 {
 		t.Fatalf("usage = %+v", resp.Usage)
+	}
+}
+
+func TestDefaultPricingCatalogMiniMaxAudioRates(t *testing.T) {
+	catalog := DefaultPricingCatalog()
+
+	charTests := []struct {
+		model      string
+		characters int
+		seconds    float64
+		wantTotal  float64
+	}{
+		{"speech-2.8-hd", 12345, 9.5, roundUSD(12345 * 100.0 / 1_000_000)},
+		{"speech-2.8-turbo", 50000, 30.0, 3.0},
+		{"speech-2.6-hd", 1, 0.2, 0.0001},
+		{"speech-2.6-turbo", 333333, 120.0, roundUSD(333333 * 60.0 / 1_000_000)},
+	}
+	for _, tt := range charTests {
+		t.Run(tt.model, func(t *testing.T) {
+			// Both Characters and Seconds are set; Type="characters" must price by USDPerMillionCharacters.
+			cost, ok := catalog.EstimateAudioCostWithInferenceProvider("minimax", tt.model, audio.Usage{
+				Type:       "characters",
+				Characters: tt.characters,
+				Seconds:    tt.seconds,
+			})
+			if !ok {
+				t.Fatalf("no price for %s", tt.model)
+			}
+			if cost.Input != tt.wantTotal || cost.Total != tt.wantTotal || cost.Currency != "USD" || !cost.Estimated {
+				t.Fatalf("cost = %+v, want %v", cost, tt.wantTotal)
+			}
+		})
+	}
+
+	// asr-1.0: $0.38 / audio hour.
+	cost, ok := catalog.EstimateAudioCostWithInferenceProvider("minimax", "asr-1.0", audio.Usage{
+		Type:    "duration",
+		Seconds: 3600,
+	})
+	if !ok || math.Abs(cost.Total-0.38) > 1e-9 || math.Abs(cost.Input-0.38) > 1e-9 {
+		t.Fatalf("asr-1.0 1h cost = %+v, ok=%v, want 0.38", cost, ok)
+	}
+
+	// Does not guess mismatched usage types or zero characters.
+	if c, ok := catalog.EstimateAudioCostWithInferenceProvider("minimax", "speech-2.8-hd", audio.Usage{Type: "characters", Characters: 0, Seconds: 10}); ok {
+		t.Fatalf("zero characters priced: %+v", c)
+	}
+	if c, ok := catalog.EstimateAudioCostWithInferenceProvider("minimax", "speech-2.8-hd", audio.Usage{Type: "duration", Seconds: 60}); ok {
+		t.Fatalf("duration usage priced on char-only rule: %+v", c)
+	}
+	if c, ok := catalog.EstimateAudioCostWithInferenceProvider("minimax", "asr-1.0", audio.Usage{Type: "characters", Characters: 1000}); ok {
+		t.Fatalf("characters usage priced on duration-only rule: %+v", c)
+	}
+
+	// USDPerMillionCharacters YAML parsing, rounding, and Clone deep copy.
+	parsed, err := ParsePricingYAML([]byte("audio:\n  - inference_provider: minimax\n    model: speech-custom\n    usd_per_million_characters: 33.333333333333\n"))
+	if err != nil || len(parsed.Audio) != 1 || parsed.Audio[0].USDPerMillionCharacters == nil {
+		t.Fatalf("parsed = %+v, err = %v", parsed, err)
+	}
+	cost, ok = parsed.EstimateAudioCostWithInferenceProvider("minimax", "speech-custom", audio.Usage{Characters: 3})
+	want := roundUSD(3 * 33.333333333333 / 1_000_000)
+	if !ok || cost.Total != want {
+		t.Fatalf("custom char cost = %+v (ok=%v), want %v", cost, ok, want)
+	}
+	cloned := parsed.Clone()
+	*cloned.Audio[0].USDPerMillionCharacters = 999
+	if *parsed.Audio[0].USDPerMillionCharacters == 999 {
+		t.Fatal("Clone shares USDPerMillionCharacters pointer")
 	}
 }

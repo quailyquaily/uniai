@@ -14,6 +14,7 @@ import (
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/internal/providers/cloudflare"
 	"github.com/quailyquaily/uniai/internal/providers/doubao"
+	"github.com/quailyquaily/uniai/internal/providers/minimax"
 	"github.com/quailyquaily/uniai/internal/providers/openai"
 )
 
@@ -36,6 +37,11 @@ type Config struct {
 	// DoubaoSpeechPollInterval is the wait between Doubao Speech result
 	// queries in Task; one second when zero.
 	DoubaoSpeechPollInterval time.Duration
+
+	// MiniMaxAPIKey and MiniMaxAPIBase configure MiniMax TTS and ASR. When
+	// MiniMaxAPIBase is empty, https://api.minimax.io is used.
+	MiniMaxAPIKey  string
+	MiniMaxAPIBase string
 
 	// EstimateCost, when set, prices transcription and speech usage. The
 	// provider is the one the request was routed to.
@@ -96,6 +102,8 @@ func (c *Client) Create(ctx context.Context, opts ...Option) (*Result, error) {
 		respData, err = cloudflare.Transcribe(ctx, c.cfg.CloudflareAPIToken, c.cfg.CloudflareAPIBase, c.cfg.CloudflareAccountID, req.Model, audio, req.Options.Cloudflare)
 	case "doubao_speech":
 		respData, pricingModel, err = c.transcribeDoubao(ctx, req)
+	case "minimax":
+		respData, pricingModel, err = c.transcribeMiniMax(ctx, req)
 	default:
 		return nil, fmt.Errorf("unknown provider: %s", provider)
 	}
@@ -166,6 +174,7 @@ func (c *Client) Speech(ctx context.Context, opts ...SpeechOption) (*SpeechResul
 			InputCharacters: utf8.RuneCountInString(req.Input),
 			session:         session,
 			cost:            session.cost,
+			fixWAVHeader:    spec.wav,
 		}
 		if spec.wav {
 			result.Audio = withPrefix(wavStreamHeader(spec.sampleRate, 1, 16), result.Audio)
@@ -199,6 +208,35 @@ func (c *Client) Speech(ctx context.Context, opts ...SpeechOption) (*SpeechResul
 			Model:           stream.Model,
 			InputCharacters: utf8.RuneCountInString(req.Input),
 			session:         doubaoSpeechSession{stream},
+			cost:            c.speechCost(provider, stream.Model, req.Model),
+		}, nil
+	case "minimax":
+		if format == "" {
+			format = SpeechFormatMP3
+		}
+		spec, ok := minimaxSpeechFormats[format]
+		if !ok {
+			return nil, fmt.Errorf("%w: %q; minimax speech supports mp3, pcm, wav and flac", ErrUnsupportedSpeechFormat, req.Format)
+		}
+		stream, err := minimax.Speak(ctx, c.cfg.MiniMaxAPIKey, c.cfg.MiniMaxAPIBase, minimax.SpeechParams{
+			Model:   req.Model,
+			Input:   req.Input,
+			Voice:   req.Voice,
+			Format:  spec.format,
+			Speed:   req.Speed,
+			Options: req.Options.MiniMax,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return &SpeechResult{
+			Audio:           stream.Audio,
+			Format:          format,
+			MIMEType:        spec.mimeType,
+			SampleRate:      stream.SampleRate,
+			Model:           stream.Model,
+			InputCharacters: utf8.RuneCountInString(req.Input),
+			session:         minimaxSpeechSession{stream},
 			cost:            c.speechCost(provider, stream.Model, req.Model),
 		}, nil
 	default:
