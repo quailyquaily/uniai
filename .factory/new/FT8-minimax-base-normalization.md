@@ -162,3 +162,15 @@ Tests: `go vet ./... && go test ./...` green; `gofmt -l .` empty. Extended `Test
 Not checked: no live calls to the three MiniMax hosts (offline tests only).
 
 Nothing was written outside the worktree and its `$TMPDIR`; nothing under `/tmp` is named after the item.
+
+## factory · review · 2026-12-15 21:55
+head: d59f6f3ea658ba02463f31f0f5f54a9eaacc7e60
+verdict: fix
+fix:
+- [P1] internal/providers/minimax/speech.go:418: the official-path suffix match is case-sensitive while the plan promises "any case": `normalizeSpeechBase("https://api.minimax.cn/ANTHROPIC/V1")` keeps `/ANTHROPIC/V1`, so TTS/ASR hit `/ANTHROPIC/V1/v1/t2a_v2` (404) and `isOfficialBase` returns false, dropping the local 50 MB cap. Match the suffix case-insensitively on `u.Path` (compare `strings.ToLower(p)`, keep the stripped lowercase path), and rebuild the endpoint from the normalized path.
+- [P1] client_config.go:157: same case bug on the Chat/ListModels side: `resolveMiniMaxAPIBase("https://api.minimax.cn/ANTHROPIC/V1")` returns `https://api.minimax.cn/ANTHROPIC/V1/v1` (404). Compare the path case-insensitively and emit `<origin>/anthropic/v1`.
+notes:
+- [P1] internal/providers/minimax/speech.go:418: `normalizeSpeechBase` strips a path suffix from every host, not only the official three, so a custom proxy path is rewritten: `https://proxy.example/custom/anthropic` now sends TTS to `/custom/v1/t2a_v2` instead of `/custom/anthropic/v1/t2a_v2`. Plan word 4 says "a proxy path is never rewritten"; restrict the strip to `IsOfficialHost(u.Hostname())` and fix the tests that pinned the rewritten form.
+- [P2] client_config.go:141: a bare custom proxy host now gets `/anthropic/v1` (`https://proxy.example` → `https://proxy.example/anthropic/v1`), a behaviour change for callers pointing at an Anthropic-compatible proxy. The owner's table in the item says this, so it may be intended; if not, append `/anthropic/v1` only for official hosts. Decide and make the plan and README say one thing.
+- [P3] the review-branch tests pin compatibility changes as expected (`internal/providers/minimax/speech_test.go`, `client_minimax_test.go`): once the two P1s are fixed, add mixed-case path cases for all three hosts across Chat, ListModels, TTS, ASR and the 50 MB cap, and a custom `/custom/anthropic` case.
+- Verified by hand: `go vet ./... && go test ./...` green and `gofmt -l .` empty at `d59f6f3`; no `never` path changed; `Client.GetConfig()` unchanged; diff limited to README.md, audio/client.go, client_config.go, config.go and `internal/providers/minimax/` plus tests.
