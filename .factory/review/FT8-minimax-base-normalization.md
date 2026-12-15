@@ -1,6 +1,6 @@
 ---
 branch: factory/FT8-minimax-base-normalization
-round: 1
+round: 2
 ---
 # MiniMax base normalization (global + CN hosts across Chat, TTS, ASR)
 
@@ -174,3 +174,24 @@ notes:
 - [P2] client_config.go:141: a bare custom proxy host now gets `/anthropic/v1` (`https://proxy.example` → `https://proxy.example/anthropic/v1`), a behaviour change for callers pointing at an Anthropic-compatible proxy. The owner's table in the item says this, so it may be intended; if not, append `/anthropic/v1` only for official hosts. Decide and make the plan and README say one thing.
 - [P3] the review-branch tests pin compatibility changes as expected (`internal/providers/minimax/speech_test.go`, `client_minimax_test.go`): once the two P1s are fixed, add mixed-case path cases for all three hosts across Chat, ListModels, TTS, ASR and the 50 MB cap, and a custom `/custom/anthropic` case.
 - Verified by hand: `go vet ./... && go test ./...` green and `gofmt -l .` empty at `d59f6f3`; no `never` path changed; `Client.GetConfig()` unchanged; diff limited to README.md, audio/client.go, client_config.go, config.go and `internal/providers/minimax/` plus tests.
+
+## factory · 2026-12-15 22:20
+Fixed FT8 (round 2) on `factory/FT8-minimax-base-normalization`, head `bee39fc`.
+
+Fix round for the review's `fix:` list:
+- [P1] `internal/providers/minimax/speech.go`: `normalizeSpeechBase` now restricts the `/anthropic/v1`, `/anthropic`, `/v1` suffix strip to `IsOfficialHost(u.Hostname())` and matches case-insensitively (`strings.ToLower(p)`, stripped lowercase path kept), so `https://api.minimax.cn/ANTHROPIC/V1` reaches `/v1/t2a_v2` and `/v1/speech_to_text` and `isOfficialBase` still applies the local 50 MB cap. Custom proxy paths (e.g. `https://proxy.example/custom/anthropic`) are no longer rewritten.
+- [P1] `client_config.go`: `resolveMiniMaxAPIBase` matches `/v1`, `/anthropic` and `/anthropic/v1` case-insensitively on official hosts and emits `<origin>/anthropic/v1`, so `https://api.minimax.cn/ANTHROPIC/V1` no longer becomes `.../ANTHROPIC/V1/v1`.
+- [P2] kept, per the owner's table: a bare custom host (`https://proxy.example`) still gets `/anthropic/v1` for Chat/ListModels; README and comments say so consistently.
+- [P3] tests: added mixed-case path cases for all three official hosts across Chat, ListModels, TTS, ASR and the 50 MB cap, plus `/custom/anthropic`; updated the custom-proxy cases that pinned the old rewrite.
+
+Decisions:
+- Bare custom host -> Chat `/anthropic/v1` is unchanged, matching the owner's table in the item body.
+- The `minimax` suffix strip is official-host-only; a custom proxy path is never rewritten.
+
+Installs: none.
+
+Tests: `go vet ./... && go test -count=1 ./...` green (no FAIL); `gofmt -l .` empty.
+
+Not checked: no live calls to the three MiniMax hosts (offline tests only).
+
+Nothing was written outside the worktree and its `$TMPDIR`; nothing under `/tmp` is named after the item.
