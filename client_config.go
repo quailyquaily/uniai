@@ -83,6 +83,9 @@ func (c *Client) GetConfig() ClientConfigView {
 	case "minimax":
 		out.Model = c.cfg.MiniMaxModel
 		out.APIBase = c.cfg.MiniMaxAPIBase
+		if out.APIBase == "" {
+			out.APIBase = DefaultMiniMaxAPIBase
+		}
 	case "claude_oauth":
 		out.Model = c.cfg.AnthropicModel
 		out.APIBase = DefaultAnthropicAPIBase

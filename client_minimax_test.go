@@ -341,3 +341,21 @@ func TestMiniMaxPricingCacheWriteUnpriced(t *testing.T) {
 		}
 	}
 }
+
+func TestMiniMaxSpeechBaseKeepsItsOwnHost(t *testing.T) {
+	// FT6's chat base defaults to …/anthropic; TTS and ASR live on the root
+	// host. The field the audio client reads must stay exactly as the user
+	// set it, so an unset base falls back to DefaultMiniMaxSpeechAPIBase
+	// instead of inheriting the chat default.
+	c := New(Config{Provider: "minimax", MiniMaxAPIKey: "mm-key", MiniMaxModel: "MiniMax-M4"})
+	if c.cfg.MiniMaxAPIBase != "" {
+		t.Fatalf("cfg.MiniMaxAPIBase = %q, want empty so speech uses its own default host", c.cfg.MiniMaxAPIBase)
+	}
+	if got := c.GetConfig().APIBase; got != DefaultMiniMaxAPIBase {
+		t.Fatalf("GetConfig().APIBase = %q, want %q", got, DefaultMiniMaxAPIBase)
+	}
+	custom := New(Config{MiniMaxAPIKey: "k", MiniMaxAPIBase: "https://api.minimaxi.com/anthropic"})
+	if custom.cfg.MiniMaxAPIBase != "https://api.minimaxi.com/anthropic" {
+		t.Fatalf("custom base = %q, want it passed through unchanged", custom.cfg.MiniMaxAPIBase)
+	}
+}

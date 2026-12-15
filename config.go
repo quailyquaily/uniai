@@ -141,9 +141,6 @@ func (cfg Config) withDefaults() Config {
 	if cfg.AnthropicAPIBase == "" {
 		cfg.AnthropicAPIBase = DefaultAnthropicAPIBase
 	}
-	if cfg.MiniMaxAPIBase == "" {
-		cfg.MiniMaxAPIBase = DefaultMiniMaxAPIBase
-	}
 	if cfg.JinaAPIBase == "" {
 		cfg.JinaAPIBase = DefaultJinaAPIBase
 	}
