@@ -36,18 +36,35 @@ func TestConfigMiniMaxDefaultsAndResolution(t *testing.T) {
 		t.Fatalf("custom GetConfig() = %#v", custom)
 	}
 
-	for _, tt := range []struct {
+	cases := []struct {
 		in, want string
 	}{
 		{"", "https://api.minimax.io/anthropic/v1"},
-		{"https://api.minimax.io/anthropic", "https://api.minimax.io/anthropic/v1"},
-		{"https://api.minimax.io/anthropic/", "https://api.minimax.io/anthropic/v1"},
-		{"https://api.minimax.io/anthropic/v1", "https://api.minimax.io/anthropic/v1"},
-		{"https://api.minimax.io/anthropic/v1/", "https://api.minimax.io/anthropic/v1"},
-		{"https://api.minimaxi.com/anthropic", "https://api.minimaxi.com/anthropic/v1"},
+		{"   ", "https://api.minimax.io/anthropic/v1"},
+		// Custom proxy bases.
+		{"https://proxy.example", "https://proxy.example/anthropic/v1"},
+		{"https://proxy.example/", "https://proxy.example/anthropic/v1"},
+		{"https://proxy.example/anthropic", "https://proxy.example/anthropic/v1"},
+		{"https://proxy.example/anthropic/", "https://proxy.example/anthropic/v1"},
+		{"https://proxy.example/anthropic/v1", "https://proxy.example/anthropic/v1"},
 		{"https://proxy.example/custom", "https://proxy.example/custom/v1"},
 		{"https://proxy.example/custom/v1", "https://proxy.example/custom/v1"},
-	} {
+		{"https://proxy.example/v1", "https://proxy.example/v1"},
+		{"https://proxy.example/v1/", "https://proxy.example/v1"},
+		// Official host /v1 with port, case, and trailing dot.
+		{"https://API.MINIMAX.CN:443/v1/", "https://API.MINIMAX.CN:443/anthropic/v1"},
+		{"https://api.minimax.io./v1", "https://api.minimax.io./anthropic/v1"},
+	}
+	for _, host := range []string{"api.minimax.io", "api.minimaxi.com", "api.minimax.cn"} {
+		want := "https://" + host + "/anthropic/v1"
+		for _, suffix := range []string{"", "/", "/anthropic", "/anthropic/", "/anthropic/v1", "/anthropic/v1/", "/v1", "/v1/"} {
+			cases = append(cases, struct{ in, want string }{
+				in:   "https://" + host + suffix,
+				want: want,
+			})
+		}
+	}
+	for _, tt := range cases {
 		if got := resolveMiniMaxAPIBase(tt.in); got != tt.want {
 			t.Errorf("resolveMiniMaxAPIBase(%q) = %q, want %q", tt.in, got, tt.want)
 		}
@@ -63,6 +80,14 @@ func TestClientChatRoutesMiniMaxToAnthropicCompatible(t *testing.T) {
 		cfgModel   string
 		wantModel  string
 	}{
+		{
+			name:       "bare host base",
+			baseSuffix: "",
+			wantPath:   "/anthropic/v1/messages",
+			reqModel:   "MiniMax-M4",
+			cfgModel:   "MiniMax-M3.1-Flash",
+			wantModel:  "MiniMax-M4",
+		},
 		{
 			name:       "base without v1 and explicit model",
 			baseSuffix: "/anthropic",

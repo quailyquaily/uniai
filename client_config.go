@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/quailyquaily/uniai/internal/apibase"
+	"github.com/quailyquaily/uniai/internal/providers/minimax"
 )
 
 const (
@@ -134,21 +135,32 @@ func isOpenAIDefaultAPIBase(base string) bool {
 
 // resolveMiniMaxAPIBase normalizes a MiniMax Anthropic-compatible base URL for
 // the Anthropic Messages client, which appends /messages (and /models for
-// ListModels). MiniMax documents base https://api.minimax.io/anthropic with
-// POST /v1/messages (checked 2026-12-15:
-// https://platform.minimax.io/docs/guides/text-generation.md), so a base without
-// a trailing /v1 gets /v1 appended while a base already ending in /v1 is kept.
+// ListModels). All three official MiniMax hosts (api.minimax.io,
+// api.minimaxi.com, api.minimax.cn, checked 2026-12-15) serve Chat and
+// ListModels only under /anthropic/v1 (bare /v1/messages returns 404), so a
+// bare host gets /anthropic/v1, an official /v1 base is rewritten to
+// /anthropic/v1, custom bases already ending in /v1 are kept as-is, and other
+// paths get /v1 appended.
 func resolveMiniMaxAPIBase(base string) string {
 	trimmed := strings.TrimRight(strings.TrimSpace(base), "/")
 	if trimmed == "" {
 		trimmed = DefaultMiniMaxAPIBase
 	}
 	u, err := url.Parse(trimmed)
-	if err != nil || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return trimmed
 	}
-	if strings.HasSuffix(trimmed, "/v1") {
+	p := strings.TrimRight(u.Path, "/")
+	switch {
+	case p == "":
+		return trimmed + "/anthropic/v1"
+	case p == "/v1" && minimax.IsOfficialHost(u.Hostname()):
+		u.Path = "/anthropic/v1"
+		u.RawPath = ""
+		return u.String()
+	case strings.HasSuffix(p, "/v1"):
 		return trimmed
+	default:
+		return trimmed + "/v1"
 	}
-	return trimmed + "/v1"
 }

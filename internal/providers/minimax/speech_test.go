@@ -483,19 +483,56 @@ func TestSameOriginClientRedirectPolicy(t *testing.T) {
 }
 
 func TestIsOfficialBase(t *testing.T) {
+	hostCases := map[string]bool{
+		"api.minimax.io":           true,
+		"api.minimaxi.com":         true,
+		"api.minimax.cn":           true,
+		"API.MINIMAX.IO":           true,
+		"API.MINIMAXI.COM.":        true,
+		"api.minimax.cn.":          true,
+		"api.minimax.io..":         false,
+		"proxy.example.com":        false,
+		"api.minimax.io.evil.test": false,
+		"":                         false,
+	}
+	for host, want := range hostCases {
+		if got := IsOfficialHost(host); got != want {
+			t.Errorf("IsOfficialHost(%q) = %v, want %v", host, got, want)
+		}
+	}
+
 	cases := map[string]bool{
-		"":                                 true,
-		"https://api.minimax.io":           true,
-		"https://api.minimax.io/":          true,
-		"https://api.minimax.io:443":       true,
-		"https://API.MINIMAX.IO:443/":      true,
-		"https://api.minimax.io.":          true,
-		"http://api.minimax.io":            false,
-		"https://api.minimax.io:8443":      false,
-		"https://api.minimax.io/proxy":     false,
-		"https://api.minimaxi.com":         false,
-		"https://proxy.example.com":        false,
-		"https://api.minimax.io.evil.test": false,
+		"":                                            true,
+		"   ":                                         true,
+		"https://API.MINIMAX.IO:443/":                 true,
+		"https://API.MINIMAX.IO:443/anthropic/":       true,
+		"https://api.minimax.io.":                     true,
+		"https://api.minimaxi.com.:443/v1":            true,
+		"https://API.MINIMAX.CN./anthropic/v1/":       true,
+		"http://api.minimax.io":                       false,
+		"http://api.minimaxi.com":                     false,
+		"http://api.minimax.cn":                       false,
+		"https://api.minimax.io:8443":                 false,
+		"https://api.minimax.cn:8443/anthropic":       false,
+		"https://api.minimax.io/proxy":                false,
+		"https://api.minimaxi.com/proxy":              false,
+		"https://api.minimax.cn/proxy":                false,
+		"https://api.minimax.io/anthropic/v1/extra":   false,
+		"https://api.minimaxi.com/anthropic/v1/extra": false,
+		"https://api.minimax.cn/anthropic/v1/extra":   false,
+		"https://api.minimax.io/anthropic/anthropic":  false,
+		"https://user:pass@api.minimax.io":            false,
+		"https://api.minimax.io?a=1":                  false,
+		"https://api.minimax.io?":                     false,
+		"https://api.minimax.io#frag":                 false,
+		"https://proxy.example.com":                   false,
+		"https://proxy.example.com/anthropic":         false,
+		"https://api.minimax.io.evil.test":            false,
+	}
+	for _, host := range []string{"api.minimax.io", "api.minimaxi.com", "api.minimax.cn"} {
+		for _, suffix := range []string{"", "/", "/anthropic", "/anthropic/", "/anthropic/v1", "/anthropic/v1/", "/v1", "/v1/"} {
+			cases["https://"+host+suffix] = true
+		}
 	}
 	for base, want := range cases {
 		if got := isOfficialBase(base); got != want {
@@ -534,6 +571,58 @@ func TestSpeakNoAudioAndInvalidChunk(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
+}
+
+func TestEndpointURLNormalization(t *testing.T) {
+	type urlCase struct {
+		base   string
+		origin string // expected prefix before speechPath / asrPath
+	}
+	valid := []urlCase{
+		{"", "https://api.minimax.io"},
+		{"   ", "https://api.minimax.io"},
+		{"https://proxy.example.com/prefix/anthropic", "https://proxy.example.com/prefix"},
+		{"https://proxy.example.com/prefix/anthropic/", "https://proxy.example.com/prefix"},
+		{"https://proxy.example.com/prefix/anthropic/v1", "https://proxy.example.com/prefix"},
+		{"https://proxy.example.com/prefix/v1", "https://proxy.example.com/prefix"},
+		{"https://proxy.example.com/myanthropic", "https://proxy.example.com/myanthropic"},
+		{"https://proxy.example.com/myanthropic/", "https://proxy.example.com/myanthropic"},
+		{"https://proxy.example.com/custom", "https://proxy.example.com/custom"},
+		{"https://proxy.example.com/custom/", "https://proxy.example.com/custom"},
+		{"https://proxy.example.com/mm/", "https://proxy.example.com/mm"},
+	}
+	for _, host := range []string{"api.minimax.io", "api.minimaxi.com", "api.minimax.cn"} {
+		origin := "https://" + host
+		for _, suffix := range []string{"", "/", "/anthropic", "/anthropic/", "/anthropic/v1", "/anthropic/v1/", "/v1", "/v1/"} {
+			valid = append(valid, urlCase{base: origin + suffix, origin: origin})
+		}
+	}
+
+	invalid := []string{
+		"ftp://api.minimax.io",
+		"https://",
+		"https://user:pw@api.minimax.io",
+		"https://api.minimax.io?a=1",
+		"https://api.minimax.io?",
+		"https://api.minimax.io#frag",
+		"https://api.minimax.io/anthropic?a=1",
+		"https://api.minimax.io/anthropic#frag",
+	}
+
+	for _, endpointPath := range []string{speechPath, asrPath} {
+		for _, tc := range valid {
+			got, err := endpointURL(tc.base, endpointPath)
+			want := tc.origin + endpointPath
+			if err != nil || got != want {
+				t.Errorf("endpointURL(%q, %q) = (%q, %v), want (%q, nil)", tc.base, endpointPath, got, err, want)
+			}
+		}
+		for _, bad := range invalid {
+			if got, err := endpointURL(bad, endpointPath); err == nil {
+				t.Errorf("endpointURL(%q, %q) = %q, want error", bad, endpointPath, got)
+			}
+		}
+	}
 }
 
 func TestSpeakEndpointURLValidation(t *testing.T) {

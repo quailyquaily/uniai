@@ -221,26 +221,37 @@ func TestTranscribe50MBCapOfficialHostOnly(t *testing.T) {
 
 	bigWav := append([]byte("RIFF\x24\x00\x00\x00WAVEfmt "), make([]byte, 200)...)
 
-	// Official host (default empty base) rejects > maxAudioBytes before upload.
-	if _, err := Transcribe(context.Background(), "k", "", "", InputAudio{Data: bigWav, Filename: "a.wav"}, nil); !errors.Is(err, ErrAudioTooLarge) {
-		t.Fatalf("official host bytes err = %v, want ErrAudioTooLarge", err)
+	// Official hosts (empty default and all three official hosts across bare,
+	// /anthropic, /anthropic/v1, and /v1) reject > maxAudioBytes before upload.
+	officialBases := []string{""}
+	for _, host := range []string{"api.minimax.io", "api.minimaxi.com", "api.minimax.cn"} {
+		for _, suffix := range []string{"", "/anthropic", "/anthropic/v1", "/v1"} {
+			officialBases = append(officialBases, "https://"+host+suffix)
+		}
 	}
-	if _, err := Transcribe(context.Background(), "k", DefaultAPIBase, "", InputAudio{Data: bigWav, Filename: "a.wav"}, nil); !errors.Is(err, ErrAudioTooLarge) {
-		t.Fatalf("explicit official host bytes err = %v, want ErrAudioTooLarge", err)
+	for _, base := range officialBases {
+		if _, err := Transcribe(context.Background(), "k", base, "", InputAudio{Data: bigWav, Filename: "a.wav"}, nil); !errors.Is(err, ErrAudioTooLarge) {
+			t.Errorf("official base %q bytes err = %v, want ErrAudioTooLarge", base, err)
+		}
 	}
 
-	// Custom proxy host is NOT capped locally.
+	// Custom proxy host (bare or with /anthropic) is NOT capped locally.
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/speech_to_text" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
 		_, _ = io.Copy(io.Discard, r.Body)
 		_, _ = io.WriteString(w, `{"text":"ok","duration":1.0}`)
 	}))
 	defer server.Close()
 
-	if _, err := Transcribe(context.Background(), "k", server.URL, "", InputAudio{Data: bigWav, Filename: "a.wav"}, nil); err != nil {
-		t.Fatalf("proxy host bytes: %v", err)
-	}
-	if _, err := Transcribe(context.Background(), "k", server.URL, "", InputAudio{Reader: bytes.NewReader(bigWav), Filename: "a.wav"}, nil); err != nil {
-		t.Fatalf("proxy host reader: %v", err)
+	for _, base := range []string{server.URL, server.URL + "/anthropic"} {
+		if _, err := Transcribe(context.Background(), "k", base, "", InputAudio{Data: bigWav, Filename: "a.wav"}, nil); err != nil {
+			t.Fatalf("proxy base %q bytes: %v", base, err)
+		}
+		if _, err := Transcribe(context.Background(), "k", base, "", InputAudio{Reader: bytes.NewReader(bigWav), Filename: "a.wav"}, nil); err != nil {
+			t.Fatalf("proxy base %q reader: %v", base, err)
+		}
 	}
 
 	// Verify maxBytesReader enforces the limit for streamed reads.
