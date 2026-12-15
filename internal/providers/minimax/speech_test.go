@@ -520,6 +520,12 @@ func TestIsOfficialBase(t *testing.T) {
 		"https://api.minimax.io/proxy":                false,
 		"https://api.minimaxi.com/proxy":              false,
 		"https://api.minimax.cn/proxy":                false,
+		"https://api.minimax.io/Proxy/ANTHROPIC/V1":   false,
+		"https://api.minimax.cn/Proxy/ANTHROPIC/V1":   false,
+		"https://api.minimax.io/Proxy/ANTHROPIC":      false,
+		"https://api.minimax.io/Proxy/V1":             false,
+		"https://api.minimax.io/%2F":                  false,
+		"https://api.minimax.io/anthropic%2Fv1":       false,
 		"https://api.minimax.io/anthropic/v1/extra":   false,
 		"https://api.minimaxi.com/anthropic/v1/extra": false,
 		"https://api.minimax.cn/anthropic/v1/extra":   false,
@@ -532,6 +538,7 @@ func TestIsOfficialBase(t *testing.T) {
 		"https://proxy.example.com":                   false,
 		"https://proxy.example.com/anthropic":         false,
 		"https://proxy.example/custom/anthropic":      false,
+		"https://proxy.example/tenant%2Fabc":          false,
 		"https://api.minimax.io.evil.test":            false,
 	}
 	for _, host := range []string{"api.minimax.io", "api.minimaxi.com", "api.minimax.cn"} {
@@ -609,8 +616,19 @@ func TestEndpointURLNormalization(t *testing.T) {
 		{"https://proxy.example.com/custom", "https://proxy.example.com/custom"},
 		{"https://proxy.example.com/custom/", "https://proxy.example.com/custom"},
 		{"https://proxy.example.com/mm/", "https://proxy.example.com/mm"},
-		// Official host with extra prefix + mixed-case suffix normalizes the stripped path to lowercase.
-		{"https://api.minimax.cn/Proxy/ANTHROPIC/V1", "https://api.minimax.cn/proxy"},
+		// Custom proxy paths with percent-escapes are preserved unmodified.
+		{"https://proxy.example/tenant%2Fabc", "https://proxy.example/tenant%2Fabc"},
+		{"https://proxy.example/tenant%2Fabc/", "https://proxy.example/tenant%2Fabc"},
+		{"https://proxy.example/tenant%2Fabc/anthropic", "https://proxy.example/tenant%2Fabc/anthropic"},
+		{"https://proxy.example/tenant%2F", "https://proxy.example/tenant%2F"},
+		// Official host with extra prefix + mixed-case suffix preserves original prefix case (and escapes).
+		{"https://api.minimax.io/Proxy/ANTHROPIC/V1", "https://api.minimax.io/Proxy"},
+		{"https://api.minimax.cn/Proxy/ANTHROPIC/V1", "https://api.minimax.cn/Proxy"},
+		{"https://api.minimax.io/Proxy/ANTHROPIC", "https://api.minimax.io/Proxy"},
+		{"https://api.minimax.io/Proxy/V1", "https://api.minimax.io/Proxy"},
+		{"https://api.minimax.io/Proxy%2FSub/ANTHROPIC/V1/", "https://api.minimax.io/Proxy%2FSub"},
+		{"https://api.minimax.io/tenant%2Fabc", "https://api.minimax.io/tenant%2Fabc"},
+		{"https://api.minimax.io/anthropic%2Fv1", "https://api.minimax.io/anthropic%2Fv1"},
 	}
 	for _, host := range []string{"api.minimax.io", "api.minimaxi.com", "api.minimax.cn"} {
 		origin := "https://" + host
@@ -650,6 +668,61 @@ func TestEndpointURLNormalization(t *testing.T) {
 			if got, err := endpointURL(bad, endpointPath); err == nil {
 				t.Errorf("endpointURL(%q, %q) = %q, want error", bad, endpointPath, got)
 			}
+		}
+	}
+}
+
+func TestNormalizeSpeechBasePreservesEscapesAndPrefixCase(t *testing.T) {
+	cases := []struct {
+		base        string
+		wantURL     string
+		wantRawPath string
+		official    bool
+	}{
+		{
+			base:        "https://proxy.example/tenant%2Fabc",
+			wantURL:     "https://proxy.example/tenant%2Fabc",
+			wantRawPath: "/tenant%2Fabc",
+			official:    false,
+		},
+		{
+			base:        "https://proxy.example/tenant%2Fabc/",
+			wantURL:     "https://proxy.example/tenant%2Fabc",
+			wantRawPath: "/tenant%2Fabc",
+			official:    false,
+		},
+		{
+			base:        "https://proxy.example/tenant%2F",
+			wantURL:     "https://proxy.example/tenant%2F",
+			wantRawPath: "/tenant%2F",
+			official:    false,
+		},
+		{
+			base:        "https://api.minimax.io/Proxy/ANTHROPIC/V1",
+			wantURL:     "https://api.minimax.io/Proxy",
+			wantRawPath: "",
+			official:    false,
+		},
+		{
+			base:        "https://api.minimax.io/Proxy%2FSub/ANTHROPIC/V1",
+			wantURL:     "https://api.minimax.io/Proxy%2FSub",
+			wantRawPath: "/Proxy%2FSub",
+			official:    false,
+		},
+	}
+	for _, tc := range cases {
+		u, err := normalizeSpeechBase(tc.base)
+		if err != nil {
+			t.Fatalf("normalizeSpeechBase(%q): %v", tc.base, err)
+		}
+		if got := u.String(); got != tc.wantURL {
+			t.Errorf("normalizeSpeechBase(%q).String() = %q, want %q", tc.base, got, tc.wantURL)
+		}
+		if u.RawPath != tc.wantRawPath {
+			t.Errorf("normalizeSpeechBase(%q).RawPath = %q, want %q", tc.base, u.RawPath, tc.wantRawPath)
+		}
+		if got := isOfficialBase(tc.base); got != tc.official {
+			t.Errorf("isOfficialBase(%q) = %v, want %v", tc.base, got, tc.official)
 		}
 	}
 }
