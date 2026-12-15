@@ -508,6 +508,15 @@ carry usage when the upstream backend supports it.
 Current support is:
 
 - `anthropic`: cache stats + explicit cache control
+- `minimax`: routes through the Anthropic Messages protocol, so cache metrics
+  (`cache_read_input_tokens`, `cache_creation_input_tokens`) are normalized into
+  `Usage.Cache` and added to `InputTokens` as for `anthropic`. MiniMax
+  documents automatic prompt caching on its Anthropic-compatible endpoint
+  ([text generation](https://platform.minimax.io/docs/guides/text-generation.md),
+  checked 2026-12-15); cached-input rates for `MiniMax-M4`,
+  `MiniMax-M4-Highspeed`, `MiniMax-M3.1-Flash`, and `MiniMax-M3` are in the
+  default pricing catalog, with no published cache-write rate. Explicit
+  `CacheControl` blocks are forwarded in the Anthropic format if supplied.
 - `bedrock`: cache stats + limited explicit cache control
 - `openai`: cache stats + root cache options + system, user, and assistant text
   breakpoints for GPT-5.6 and supported GPT-6 models

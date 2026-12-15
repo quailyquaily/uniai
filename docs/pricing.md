@@ -51,8 +51,33 @@ cost or selecting an input-length tier. `CountTokens` estimates do not populate
 
 ## Current Catalog Rates
 
-The latest catalog refresh is dated 2026-12-12. Model rates and official sources
+The latest catalog refresh is dated 2026-12-15. Model rates and official sources
 are recorded in [`pricing.example.yaml`](../pricing.example.yaml).
+
+The 2026-12-15 refresh covers MiniMax (`inference_provider: minimax`), checked
+against [MiniMax PAYG pricing](https://platform.minimax.io/docs/guides/pricing-paygo.md)
+and the [MiniMax model FAQ](https://platform.minimax.io/docs/faq/models.md):
+
+| Model | Input | Cached input | Output | Note |
+| --- | --- | --- | --- | --- |
+| `MiniMax-M4` | $0.80 | $0.05 | $3.10 | Flat across context window |
+| `MiniMax-M4-Highspeed` | $1.60 | $0.10 | $6.20 | Flat across context window |
+| `MiniMax-M3.1-Flash` | $0.15 | $0.015 | $0.60 | Flat across context window |
+| `MiniMax-M3`, up to 512,000 input tokens | $0.30 | $0.06 | $1.20 | Legacy |
+| `MiniMax-M3`, above 512,000 input tokens | $0.60 | $0.12 | $2.40 | Legacy |
+
+Limits of the MiniMax entries:
+
+- Prices are USD per million tokens; thinking tokens count toward output tokens.
+- MiniMax publishes no cache-write rate for `MiniMax-M4`, `MiniMax-M4-Highspeed`,
+  `MiniMax-M3.1-Flash`, or `MiniMax-M3`. If an upstream response reports
+  `cache_creation_input_tokens > 0`, `Usage.Cost` stays `nil` unless you supply
+  a `Config.Pricing` override with a cache-creation rate.
+- `MiniMax-M2.7`, `MiniMax-M2.7-highspeed`, `MiniMax-M2.5`,
+  `MiniMax-M2.5-highspeed`, `M2-her`, `MiniMax-M2.1`, `MiniMax-M2.1-highspeed`,
+  and `MiniMax-M2` were retired on 2026-11-18
+  ([model FAQ](https://platform.minimax.io/docs/faq/models.md), checked
+  2026-12-15). Their catalog entries are retained as historical records only.
 
 The 2026-12-09 refresh also covers Meta Muse, from
 [Meta's pricing page](https://dev.meta.ai/docs/pricing-rate-limits):

@@ -6,7 +6,7 @@
 
 ## Features
 
-- Chat routing with OpenAI-compatible providers (OpenAI, DeepSeek, xAI, Groq, Meta Model API, Volcengine Ark / Doubao), OpenAI Responses and Codex, Sakana AI, Azure OpenAI, Anthropic, AWS Bedrock, and Cloudflare Workers AI.
+- Chat routing with OpenAI-compatible providers (OpenAI, DeepSeek, xAI, Groq, Meta Model API, Volcengine Ark / Doubao), OpenAI Responses and Codex, Sakana AI, Azure OpenAI, Anthropic, MiniMax (Anthropic-compatible), AWS Bedrock, and Cloudflare Workers AI.
 - Input token counting through `CountTokens` for Anthropic, Gemini, OpenAI Responses, and supported Bedrock models.
 - Live model discovery through `ListModels` for OpenAI-compatible APIs, Anthropic, Gemini, and Cloudflare Workers AI.
 - Multimodal chat input via `Message.Parts` (`text`, `image_url`, `image_base64`) with provider-aware validation.
@@ -97,6 +97,7 @@ after earlier pages succeeded. An empty catalog returns an empty slice.
 | `deepseek`, `xai`, `groq`, `meta`, `sakana` | OpenAI-compatible `/models` at the same base used for Chat | `OpenAIAPIKey`; custom bases follow Chat routing |
 | `ark` (alias `doubao`) | `GET {Ark base}/models`, Ark Beijing by default | `OpenAIAPIKey`; `OpenAIAPIBase` selects another region as for Chat |
 | `anthropic` | `GET {AnthropicAPIBase}/models` | `AnthropicAPIKey`, `AnthropicAPIBase` |
+| `minimax` | `GET {MiniMaxAPIBase}/v1/models` (keeps existing `/v1` suffix) | `MiniMaxAPIKey`, `MiniMaxAPIBase` |
 | `gemini` | `GET {GeminiAPIBase}/v1beta/models` | `GeminiAPIKey`, falling back to `OpenAIAPIKey` |
 | `cloudflare` | `GET {CloudflareAPIBase}/accounts/{account}/ai/models/search` | `CloudflareAccountID`, `CloudflareAPIToken` |
 
@@ -187,6 +188,7 @@ Supported provider names:
 - `gemini` (native Gemini API)
 - `azure`
 - `anthropic`
+- `minimax` (MiniMax Anthropic-compatible Messages API)
 - `claude_oauth` (Claude subscription with a Claude Code HTTP request profile)
 - `bedrock`
 - `cloudflare`
@@ -278,7 +280,7 @@ sessions and independent subtasks. Subscription requests still use `store: false
 and both TTL options remain filtered. Ordinary `openai_resp` requests retain their
 existing cache behavior and do not derive session headers from the cache key.
 
-Current model compatibility (OpenAI GPT-6.3 Astra checked 2026-12-12; OpenAI GPT-6.2 checked 2026-11-18; OpenAI Terra, Claude 5.5, DeepSeek, and Kimi checked 2026-10-27):
+Current model compatibility (MiniMax checked 2026-12-15; OpenAI GPT-6.3 Astra checked 2026-12-12; OpenAI GPT-6.2 checked 2026-11-18; OpenAI Terra, Claude 5.5, DeepSeek, and Kimi checked 2026-10-27):
 
 - `gpt-6.3-astra`: accepts `low`, `medium`, `high`, `xhigh`, and `max`
   reasoning effort; `none` and `minimal` return a local error on `openai` and
@@ -408,6 +410,31 @@ Current model compatibility (OpenAI GPT-6.3 Astra checked 2026-12-12; OpenAI GPT
   model pages for [Carbon](https://aistudio.google.com/docs/whats-new-gemini-4-carbon),
   [Argon](https://aistudio.google.com/docs/whats-new-gemini-4-argon), and
   [Hydrogen](https://aistudio.google.com/docs/whats-new-gemini-4-hydrogen).
+- `MiniMax-M4`, `MiniMax-M4-Highspeed`, and `MiniMax-M3.1-Flash` (and legacy
+  `MiniMax-M3`): use `Provider: "minimax"` with `MiniMaxAPIKey`, optional
+  `MiniMaxModel`, and optional `MiniMaxAPIBase` (defaults to
+  `https://api.minimax.io/anthropic`, which resolves to `POST /v1/messages` over
+  the Anthropic Messages protocol; bases already ending in `/v1` are kept
+  as-is). Model IDs are capitalised as published (`MiniMax-M4`, etc.).
+  `MiniMax-M4`, `MiniMax-M4-Highspeed`, and `MiniMax-M3.1-Flash` require
+  adaptive thinking: upstream returns HTTP 400 if `output_config.effort="none"`
+  or `thinking.type="disabled"` is sent, so `uniai` drops reasoning-disable
+  flags (`WithReasoningEffort(ReasoningEffortNone)` or raw
+  `thinking_type: "disabled"`) for those models rather than serializing a
+  rejected value. They accept `low`, `medium`, `high`, `xhigh`, and `max`
+  effort (omitted effort leaves the model's `max` default), reject `minimal`
+  and manual `WithReasoningBudgetTokens(...)` locally, preserve sampling
+  parameters, and support `WithReasoningDetails()` and
+  `AssistantReplayMessages(result)` for multi-turn thinking and tool loops.
+  `CountTokens` is not enabled for `minimax`, and MiniMax speech TTS/ASR is out
+  of scope. M2.x models (`MiniMax-M2.7`, `MiniMax-M2.5`, `MiniMax-M2.1`,
+  `MiniMax-M2`, `M2-her`, and `-highspeed` variants) were retired on
+  2026-11-18 and remain in the pricing catalog as historical records only.
+  Checked on 2026-12-15 against MiniMax's
+  [text generation guide](https://platform.minimax.io/docs/guides/text-generation.md),
+  [pricing](https://platform.minimax.io/docs/guides/pricing-paygo.md), and
+  [model FAQ](https://platform.minimax.io/docs/faq/models.md). Passing local
+  offline tests does not confirm live upstream API acceptance.
 
 The native Anthropic and Gemini providers use HTTP/JSON directly, without their
 vendor SDKs. Sonnet 5.5 uses the existing Messages API and version header;
@@ -839,7 +866,7 @@ resp, err := client.Chat(ctx,
 Use the [stream reasoning test](cmd/stream/README.md) to verify live
 `ReasoningDelta` events with API keys supplied through environment variables.
 
-Text streaming is implemented for OpenAI (`openai`, `openai_resp`, `openai_codex`), OpenAI-compatible (`deepseek`, `xai`, `groq`, `meta`, `ark`), Sakana (`sakana`), Azure, Anthropic, Gemini, and Bedrock. Cloudflare ignores streaming and falls back to blocking. This list does not mean that every provider or model exposes readable reasoning.
+Text streaming is implemented for OpenAI (`openai`, `openai_resp`, `openai_codex`), OpenAI-compatible (`deepseek`, `xai`, `groq`, `meta`, `ark`), Sakana (`sakana`), Azure, Anthropic, MiniMax (`minimax`), Gemini, and Bedrock. Cloudflare ignores streaming and falls back to blocking. This list does not mean that every provider or model exposes readable reasoning.
 
 For OpenAI Chat Completions, Responses, Anthropic, and Gemini, stream errors and premature EOF return an error without a final `Done` event. Completion is checked against the protocol: Chat Completions accepts `[DONE]` or finish reasons for all received choices, Responses requires a terminal response, Anthropic requires `message_stop`, and Gemini requires a finish reason or prompt-block feedback. Chat Completions and Gemini preserve trailing usage chunks before the stream ends.
 
@@ -1413,6 +1440,7 @@ All configuration is provided via `uniai.Config`. Only the fields required for t
 - Sakana AI: use `Provider: "sakana"` with `OpenAIAPIKey`, `OpenAIModel`, and optional `OpenAIAPIBase` override
 - Azure OpenAI: `AzureOpenAIAPIKey`, `AzureOpenAIEndpoint`, `AzureOpenAIModel`
 - Anthropic: `AnthropicAPIKey`, `AnthropicAPIBase`, `AnthropicModel`
+- MiniMax: `MiniMaxAPIKey`, `MiniMaxAPIBase` (default `https://api.minimax.io/anthropic`; resolves to `/v1/messages` and `/v1/models`), `MiniMaxModel`
 - AWS Bedrock: `AwsKey`, `AwsSecret`, `AwsRegion`, `AwsBedrockModelArn`
 - Cloudflare Workers AI: `CloudflareAccountID`, `CloudflareAPIToken`, `CloudflareAPIBase`
 - Doubao Speech (豆包语音): `DoubaoSpeechAPIKey`, `DoubaoSpeechAPIBase`. One key serves both services; each has its own default host, used when the base is empty: `https://voice.cn-beijing.volces.com` for text-to-speech (`Speech` with `WithSpeechProvider("doubao_speech")`) and `https://openspeech.bytedance.com` for file recognition (`client.Audio`, `client.AudioTask`). A base you set is used for both, so set it only for a proxy that serves both. Separate from Volcengine Ark.
