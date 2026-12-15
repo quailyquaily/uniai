@@ -97,7 +97,7 @@ after earlier pages succeeded. An empty catalog returns an empty slice.
 | `deepseek`, `xai`, `groq`, `meta`, `sakana` | OpenAI-compatible `/models` at the same base used for Chat | `OpenAIAPIKey`; custom bases follow Chat routing |
 | `ark` (alias `doubao`) | `GET {Ark base}/models`, Ark Beijing by default | `OpenAIAPIKey`; `OpenAIAPIBase` selects another region as for Chat |
 | `anthropic` | `GET {AnthropicAPIBase}/models` | `AnthropicAPIKey`, `AnthropicAPIBase` |
-| `minimax` | `GET {base}/anthropic/v1/models` (normalizes bare host, `/anthropic`, `/anthropic/v1`, and official `/v1`; custom `/v1` proxies stay as-is) | `MiniMaxAPIKey`, `MiniMaxAPIBase` (one base serves Chat, `ListModels`, TTS, and ASR; official hosts: `api.minimax.io`, `api.minimax.cn`, `api.minimaxi.com`, checked 2026-12-15) |
+| `minimax` | `GET {base}/anthropic/v1/models` (normalizes bare host, and official `/anthropic`, `/anthropic/v1`, `/v1` in any case; custom `/v1` proxies stay as-is) | `MiniMaxAPIKey`, `MiniMaxAPIBase` (one base serves Chat, `ListModels`, TTS, and ASR; official hosts: `api.minimax.io`, `api.minimax.cn`, `api.minimaxi.com`, checked 2026-12-15) |
 | `gemini` | `GET {GeminiAPIBase}/v1beta/models` | `GeminiAPIKey`, falling back to `OpenAIAPIKey` |
 | `cloudflare` | `GET {CloudflareAPIBase}/accounts/{account}/ai/models/search` | `CloudflareAccountID`, `CloudflareAPIToken` |
 
@@ -415,10 +415,11 @@ Current model compatibility (MiniMax checked 2026-12-15; OpenAI GPT-6.3 Astra ch
   `MiniMaxModel`, and optional `MiniMaxAPIBase` (one `MiniMaxAPIBase` works for
   Chat, `ListModels`, TTS, and ASR across all three official hosts:
   `https://api.minimax.io` international default, `https://api.minimax.cn`, and
-  `https://api.minimaxi.com` for China; bare host, `/anthropic`, `/anthropic/v1`,
-  and official `/v1` all resolve to `POST /anthropic/v1/messages` over the
-  Anthropic Messages protocol, while custom proxies ending in `/v1` are kept
-  as-is). Model IDs are capitalised as published (`MiniMax-M4`, etc.).
+  `https://api.minimaxi.com` for China; bare hosts (including bare custom
+  proxies) and official `/anthropic`, `/anthropic/v1`, or `/v1` (any case) all
+  resolve to `POST /anthropic/v1/messages` over the Anthropic Messages protocol,
+  while custom proxies ending in `/v1` are kept as-is and other custom paths
+  append `/v1`). Model IDs are capitalised as published (`MiniMax-M4`, etc.).
   `MiniMax-M4`, `MiniMax-M4-Highspeed`, and `MiniMax-M3.1-Flash` require
   adaptive thinking: upstream returns HTTP 400 if `output_config.effort="none"`
   or `thinking.type="disabled"` is sent, so `uniai` drops reasoning-disable
@@ -1199,10 +1200,11 @@ Configure `MiniMaxAPIKey` and, optionally, `MiniMaxAPIBase`. One
 `MiniMaxAPIBase` works for Chat, `ListModels`, TTS, and ASR across all three
 official hosts (checked 2026-12-15): `https://api.minimax.io` (international,
 default when empty), `https://api.minimax.cn`, and `https://api.minimaxi.com`
-(China). Any trailing `/anthropic`, `/anthropic/v1`, or `/v1` suffix is stripped
-before uploading. `client.Audio` (and `client.AudioTask`, which runs the same
+(China). On the official hosts, a trailing `/anthropic`, `/anthropic/v1`, or
+`/v1` suffix (any case) is stripped before uploading; custom proxy paths are
+kept as-is. `client.Audio` (and `client.AudioTask`, which runs the same
 synchronous upload because MiniMax has no async ASR task API) uploads the audio
-via `POST {origin}/v1/speech_to_text` (`multipart/form-data`) with
+via `POST {base}/v1/speech_to_text` (`multipart/form-data`) with
 `Authorization: Bearer` and `stream=false`:
 
 ```go
@@ -1401,13 +1403,14 @@ resp, err := client.Speech(ctx,
 ### MiniMax (`minimax`) speech
 
 `WithSpeechProvider("minimax")` synthesizes text via MiniMax's HTTP streaming
-endpoint `POST {origin}/v1/t2a_v2` (`stream: true`, `Authorization: Bearer`).
+endpoint `POST {base}/v1/t2a_v2` (`stream: true`, `Authorization: Bearer`).
 Configure `MiniMaxAPIKey` and optionally `MiniMaxAPIBase`. One `MiniMaxAPIBase`
 works for Chat, `ListModels`, TTS, and ASR across all three official hosts
 (checked 2026-12-15): `https://api.minimax.io` (international, default when
-empty), `https://api.minimax.cn`, and `https://api.minimaxi.com` (China). Any
-trailing `/anthropic`, `/anthropic/v1`, or `/v1` suffix is stripped before
-posting to `/v1/t2a_v2`.
+empty), `https://api.minimax.cn`, and `https://api.minimaxi.com` (China). On the
+official hosts, a trailing `/anthropic`, `/anthropic/v1`, or `/v1` suffix (any
+case) is stripped before posting to `/v1/t2a_v2`; custom proxy paths are kept
+as-is.
 
 ```go
 client := uniai.New(uniai.Config{MiniMaxAPIKey: os.Getenv("MINIMAX_API_KEY")})
@@ -1537,7 +1540,7 @@ All configuration is provided via `uniai.Config`. Only the fields required for t
 - Sakana AI: use `Provider: "sakana"` with `OpenAIAPIKey`, `OpenAIModel`, and optional `OpenAIAPIBase` override
 - Azure OpenAI: `AzureOpenAIAPIKey`, `AzureOpenAIEndpoint`, `AzureOpenAIModel`
 - Anthropic: `AnthropicAPIKey`, `AnthropicAPIBase`, `AnthropicModel`
-- MiniMax: `MiniMaxAPIKey`, `MiniMaxAPIBase`, `MiniMaxModel`. One `MiniMaxAPIBase` serves Chat, `ListModels`, TTS (`client.Speech` with `WithSpeechProvider("minimax")`), and ASR (`client.Audio` / `client.AudioTask` with `WithAudioProvider("minimax")`) across all three official hosts (checked 2026-12-15): `https://api.minimax.io` (international default), `https://api.minimax.cn`, and `https://api.minimaxi.com` (China). Common spellings (bare host, `/anthropic`, `/anthropic/v1`, or `/v1`) normalize to `/anthropic/v1/{messages,models}` for Chat/`ListModels` and `/v1/{t2a_v2,speech_to_text}` for TTS/ASR; custom proxies ending in `/v1` stay as-is for Chat/`ListModels`.
+- MiniMax: `MiniMaxAPIKey`, `MiniMaxAPIBase`, `MiniMaxModel`. One `MiniMaxAPIBase` serves Chat, `ListModels`, TTS (`client.Speech` with `WithSpeechProvider("minimax")`), and ASR (`client.Audio` / `client.AudioTask` with `WithAudioProvider("minimax")`) across all three official hosts (checked 2026-12-15): `https://api.minimax.io` (international default), `https://api.minimax.cn`, and `https://api.minimaxi.com` (China). On the official hosts, common spellings (bare host, `/anthropic`, `/anthropic/v1`, or `/v1`, any case) normalize to `/anthropic/v1/{messages,models}` for Chat/`ListModels` and `/v1/{t2a_v2,speech_to_text}` for TTS/ASR. On custom proxies, a bare host routes Chat/`ListModels` to `/anthropic/v1/{messages,models}` and TTS/ASR to `/v1/{t2a_v2,speech_to_text}`; custom proxy paths are never rewritten for TTS/ASR, and custom paths ending in `/v1` stay as-is for Chat/`ListModels` (other custom paths append `/v1`).
 - AWS Bedrock: `AwsKey`, `AwsSecret`, `AwsRegion`, `AwsBedrockModelArn`
 - Cloudflare Workers AI: `CloudflareAccountID`, `CloudflareAPIToken`, `CloudflareAPIBase`
 - Doubao Speech (豆包语音): `DoubaoSpeechAPIKey`, `DoubaoSpeechAPIBase`. One key serves both services; each has its own default host, used when the base is empty: `https://voice.cn-beijing.volces.com` for text-to-speech (`Speech` with `WithSpeechProvider("doubao_speech")`) and `https://openspeech.bytedance.com` for file recognition (`client.Audio`, `client.AudioTask`). A base you set is used for both, so set it only for a proxy that serves both. Separate from Volcengine Ark.

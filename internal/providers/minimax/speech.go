@@ -414,13 +414,16 @@ func normalizeSpeechBase(base string) (*url.URL, error) {
 		return nil, fmt.Errorf("invalid minimax api base: %w", err)
 	}
 	p := strings.TrimRight(u.Path, "/")
-	switch {
-	case strings.HasSuffix(p, "/anthropic/v1"):
-		p = strings.TrimSuffix(p, "/anthropic/v1")
-	case strings.HasSuffix(p, "/anthropic"):
-		p = strings.TrimSuffix(p, "/anthropic")
-	case strings.HasSuffix(p, "/v1"):
-		p = strings.TrimSuffix(p, "/v1")
+	if IsOfficialHost(u.Hostname()) {
+		lower := strings.ToLower(p)
+		switch {
+		case strings.HasSuffix(lower, "/anthropic/v1"):
+			p = strings.TrimSuffix(lower, "/anthropic/v1")
+		case strings.HasSuffix(lower, "/anthropic"):
+			p = strings.TrimSuffix(lower, "/anthropic")
+		case strings.HasSuffix(lower, "/v1"):
+			p = strings.TrimSuffix(lower, "/v1")
+		}
 	}
 	u.Path = p
 	u.RawPath = ""

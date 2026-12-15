@@ -41,9 +41,10 @@ type Config struct {
 	// MiniMaxAPIKey and MiniMaxAPIBase configure MiniMax TTS and ASR. One
 	// MiniMaxAPIBase works for Chat, ListModels, TTS, and ASR across the three
 	// official hosts (checked 2026-12-15): https://api.minimax.io (default when
-	// empty), https://api.minimax.cn, and https://api.minimaxi.com. Any
-	// trailing /anthropic, /anthropic/v1, or /v1 suffix is stripped before
-	// appending /v1/t2a_v2 or /v1/speech_to_text.
+	// empty), https://api.minimax.cn, and https://api.minimaxi.com. On the
+	// official hosts, a trailing /anthropic, /anthropic/v1, or /v1 suffix (any
+	// case) is stripped before appending /v1/t2a_v2 or /v1/speech_to_text;
+	// custom proxy paths are kept as-is.
 	MiniMaxAPIKey  string
 	MiniMaxAPIBase string
 

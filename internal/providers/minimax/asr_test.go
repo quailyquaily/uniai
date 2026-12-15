@@ -222,10 +222,16 @@ func TestTranscribe50MBCapOfficialHostOnly(t *testing.T) {
 	bigWav := append([]byte("RIFF\x24\x00\x00\x00WAVEfmt "), make([]byte, 200)...)
 
 	// Official hosts (empty default and all three official hosts across bare,
-	// /anthropic, /anthropic/v1, and /v1) reject > maxAudioBytes before upload.
+	// /anthropic, /anthropic/v1, and /v1 in any case) reject > maxAudioBytes
+	// before upload.
 	officialBases := []string{""}
 	for _, host := range []string{"api.minimax.io", "api.minimaxi.com", "api.minimax.cn"} {
-		for _, suffix := range []string{"", "/anthropic", "/anthropic/v1", "/v1"} {
+		for _, suffix := range []string{
+			"", "/",
+			"/anthropic", "/ANTHROPIC", "/Anthropic/",
+			"/anthropic/v1", "/ANTHROPIC/V1", "/Anthropic/v1/",
+			"/v1", "/V1", "/V1/",
+		} {
 			officialBases = append(officialBases, "https://"+host+suffix)
 		}
 	}
@@ -235,17 +241,28 @@ func TestTranscribe50MBCapOfficialHostOnly(t *testing.T) {
 		}
 	}
 
-	// Custom proxy host (bare or with /anthropic) is NOT capped locally.
+	// Custom proxy host (bare or with custom paths) is NOT capped locally, and
+	// proxy paths are never rewritten.
+	var wantPath string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/speech_to_text" {
-			t.Errorf("unexpected path %s", r.URL.Path)
+		if r.URL.Path != wantPath {
+			t.Errorf("unexpected path %s, want %s", r.URL.Path, wantPath)
 		}
 		_, _ = io.Copy(io.Discard, r.Body)
 		_, _ = io.WriteString(w, `{"text":"ok","duration":1.0}`)
 	}))
 	defer server.Close()
 
-	for _, base := range []string{server.URL, server.URL + "/anthropic"} {
+	for _, tc := range []struct {
+		suffix   string
+		wantPath string
+	}{
+		{"", "/v1/speech_to_text"},
+		{"/anthropic", "/anthropic/v1/speech_to_text"},
+		{"/custom/anthropic", "/custom/anthropic/v1/speech_to_text"},
+	} {
+		wantPath = tc.wantPath
+		base := server.URL + tc.suffix
 		if _, err := Transcribe(context.Background(), "k", base, "", InputAudio{Data: bigWav, Filename: "a.wav"}, nil); err != nil {
 			t.Fatalf("proxy base %q bytes: %v", base, err)
 		}

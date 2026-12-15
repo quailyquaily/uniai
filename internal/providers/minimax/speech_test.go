@@ -506,9 +506,12 @@ func TestIsOfficialBase(t *testing.T) {
 		"   ":                                         true,
 		"https://API.MINIMAX.IO:443/":                 true,
 		"https://API.MINIMAX.IO:443/anthropic/":       true,
+		"https://API.MINIMAX.IO:443/ANTHROPIC/":       true,
 		"https://api.minimax.io.":                     true,
 		"https://api.minimaxi.com.:443/v1":            true,
+		"https://api.minimaxi.com.:443/V1":            true,
 		"https://API.MINIMAX.CN./anthropic/v1/":       true,
+		"https://API.MINIMAX.CN./ANTHROPIC/V1/":       true,
 		"http://api.minimax.io":                       false,
 		"http://api.minimaxi.com":                     false,
 		"http://api.minimax.cn":                       false,
@@ -521,16 +524,26 @@ func TestIsOfficialBase(t *testing.T) {
 		"https://api.minimaxi.com/anthropic/v1/extra": false,
 		"https://api.minimax.cn/anthropic/v1/extra":   false,
 		"https://api.minimax.io/anthropic/anthropic":  false,
+		"https://api.minimax.io/ANTHROPIC/ANTHROPIC":  false,
 		"https://user:pass@api.minimax.io":            false,
 		"https://api.minimax.io?a=1":                  false,
 		"https://api.minimax.io?":                     false,
 		"https://api.minimax.io#frag":                 false,
 		"https://proxy.example.com":                   false,
 		"https://proxy.example.com/anthropic":         false,
+		"https://proxy.example/custom/anthropic":      false,
 		"https://api.minimax.io.evil.test":            false,
 	}
 	for _, host := range []string{"api.minimax.io", "api.minimaxi.com", "api.minimax.cn"} {
-		for _, suffix := range []string{"", "/", "/anthropic", "/anthropic/", "/anthropic/v1", "/anthropic/v1/", "/v1", "/v1/"} {
+		for _, suffix := range []string{
+			"", "/",
+			"/anthropic", "/anthropic/",
+			"/ANTHROPIC", "/Anthropic/",
+			"/anthropic/v1", "/anthropic/v1/",
+			"/ANTHROPIC/V1", "/Anthropic/v1/", "/anthropic/V1",
+			"/v1", "/v1/",
+			"/V1", "/V1/",
+		} {
 			cases["https://"+host+suffix] = true
 		}
 	}
@@ -581,19 +594,35 @@ func TestEndpointURLNormalization(t *testing.T) {
 	valid := []urlCase{
 		{"", "https://api.minimax.io"},
 		{"   ", "https://api.minimax.io"},
-		{"https://proxy.example.com/prefix/anthropic", "https://proxy.example.com/prefix"},
-		{"https://proxy.example.com/prefix/anthropic/", "https://proxy.example.com/prefix"},
-		{"https://proxy.example.com/prefix/anthropic/v1", "https://proxy.example.com/prefix"},
-		{"https://proxy.example.com/prefix/v1", "https://proxy.example.com/prefix"},
+		// Custom proxy paths are never rewritten (only trailing slashes are trimmed).
+		{"https://proxy.example", "https://proxy.example"},
+		{"https://proxy.example/", "https://proxy.example"},
+		{"https://proxy.example/anthropic", "https://proxy.example/anthropic"},
+		{"https://proxy.example/custom/anthropic", "https://proxy.example/custom/anthropic"},
+		{"https://proxy.example/custom/anthropic/", "https://proxy.example/custom/anthropic"},
+		{"https://proxy.example.com/prefix/anthropic", "https://proxy.example.com/prefix/anthropic"},
+		{"https://proxy.example.com/prefix/anthropic/", "https://proxy.example.com/prefix/anthropic"},
+		{"https://proxy.example.com/prefix/anthropic/v1", "https://proxy.example.com/prefix/anthropic/v1"},
+		{"https://proxy.example.com/prefix/v1", "https://proxy.example.com/prefix/v1"},
 		{"https://proxy.example.com/myanthropic", "https://proxy.example.com/myanthropic"},
 		{"https://proxy.example.com/myanthropic/", "https://proxy.example.com/myanthropic"},
 		{"https://proxy.example.com/custom", "https://proxy.example.com/custom"},
 		{"https://proxy.example.com/custom/", "https://proxy.example.com/custom"},
 		{"https://proxy.example.com/mm/", "https://proxy.example.com/mm"},
+		// Official host with extra prefix + mixed-case suffix normalizes the stripped path to lowercase.
+		{"https://api.minimax.cn/Proxy/ANTHROPIC/V1", "https://api.minimax.cn/proxy"},
 	}
 	for _, host := range []string{"api.minimax.io", "api.minimaxi.com", "api.minimax.cn"} {
 		origin := "https://" + host
-		for _, suffix := range []string{"", "/", "/anthropic", "/anthropic/", "/anthropic/v1", "/anthropic/v1/", "/v1", "/v1/"} {
+		for _, suffix := range []string{
+			"", "/",
+			"/anthropic", "/anthropic/",
+			"/ANTHROPIC", "/Anthropic/",
+			"/anthropic/v1", "/anthropic/v1/",
+			"/ANTHROPIC/V1", "/Anthropic/v1/", "/anthropic/V1",
+			"/v1", "/v1/",
+			"/V1", "/V1/",
+		} {
 			valid = append(valid, urlCase{base: origin + suffix, origin: origin})
 		}
 	}

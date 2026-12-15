@@ -41,23 +41,35 @@ func TestConfigMiniMaxDefaultsAndResolution(t *testing.T) {
 	}{
 		{"", "https://api.minimax.io/anthropic/v1"},
 		{"   ", "https://api.minimax.io/anthropic/v1"},
-		// Custom proxy bases.
+		// Custom proxy bases (bare host keeps /anthropic/v1 per spec; paths are never stripped).
 		{"https://proxy.example", "https://proxy.example/anthropic/v1"},
 		{"https://proxy.example/", "https://proxy.example/anthropic/v1"},
 		{"https://proxy.example/anthropic", "https://proxy.example/anthropic/v1"},
 		{"https://proxy.example/anthropic/", "https://proxy.example/anthropic/v1"},
 		{"https://proxy.example/anthropic/v1", "https://proxy.example/anthropic/v1"},
 		{"https://proxy.example/custom", "https://proxy.example/custom/v1"},
+		{"https://proxy.example/custom/anthropic", "https://proxy.example/custom/anthropic/v1"},
+		{"https://proxy.example/custom/anthropic/", "https://proxy.example/custom/anthropic/v1"},
 		{"https://proxy.example/custom/v1", "https://proxy.example/custom/v1"},
 		{"https://proxy.example/v1", "https://proxy.example/v1"},
 		{"https://proxy.example/v1/", "https://proxy.example/v1"},
-		// Official host /v1 with port, case, and trailing dot.
+		// Official host with port, case, trailing dot, and mixed-case paths.
 		{"https://API.MINIMAX.CN:443/v1/", "https://API.MINIMAX.CN:443/anthropic/v1"},
+		{"https://API.MINIMAX.CN:443/ANTHROPIC/V1/", "https://API.MINIMAX.CN:443/anthropic/v1"},
 		{"https://api.minimax.io./v1", "https://api.minimax.io./anthropic/v1"},
+		{"https://api.minimax.io./ANTHROPIC/V1", "https://api.minimax.io./anthropic/v1"},
 	}
 	for _, host := range []string{"api.minimax.io", "api.minimaxi.com", "api.minimax.cn"} {
 		want := "https://" + host + "/anthropic/v1"
-		for _, suffix := range []string{"", "/", "/anthropic", "/anthropic/", "/anthropic/v1", "/anthropic/v1/", "/v1", "/v1/"} {
+		for _, suffix := range []string{
+			"", "/",
+			"/anthropic", "/anthropic/",
+			"/ANTHROPIC", "/Anthropic/",
+			"/anthropic/v1", "/anthropic/v1/",
+			"/ANTHROPIC/V1", "/Anthropic/v1/", "/anthropic/V1",
+			"/v1", "/v1/",
+			"/V1", "/V1/",
+		} {
 			cases = append(cases, struct{ in, want string }{
 				in:   "https://" + host + suffix,
 				want: want,
@@ -103,6 +115,14 @@ func TestClientChatRoutesMiniMaxToAnthropicCompatible(t *testing.T) {
 			reqModel:   "",
 			cfgModel:   "MiniMax-M4-Highspeed",
 			wantModel:  "MiniMax-M4-Highspeed",
+		},
+		{
+			name:       "custom proxy path ending in /anthropic",
+			baseSuffix: "/custom/anthropic",
+			wantPath:   "/custom/anthropic/v1/messages",
+			reqModel:   "MiniMax-M4",
+			cfgModel:   "MiniMax-M3.1-Flash",
+			wantModel:  "MiniMax-M4",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -382,5 +402,62 @@ func TestMiniMaxSpeechBaseKeepsItsOwnHost(t *testing.T) {
 	custom := New(Config{MiniMaxAPIKey: "k", MiniMaxAPIBase: "https://api.minimaxi.com/anthropic"})
 	if custom.cfg.MiniMaxAPIBase != "https://api.minimaxi.com/anthropic" {
 		t.Fatalf("custom base = %q, want it passed through unchanged", custom.cfg.MiniMaxAPIBase)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestListModelsMiniMaxBaseNormalization(t *testing.T) {
+	type tc struct {
+		base    string
+		wantURL string
+	}
+	cases := []tc{
+		{"https://proxy.example", "https://proxy.example/anthropic/v1/models"},
+		{"https://proxy.example/custom/anthropic", "https://proxy.example/custom/anthropic/v1/models"},
+		{"https://proxy.example/v1", "https://proxy.example/v1/models"},
+	}
+	for _, host := range []string{"api.minimax.io", "api.minimaxi.com", "api.minimax.cn"} {
+		wantURL := "https://" + host + "/anthropic/v1/models"
+		for _, suffix := range []string{
+			"", "/",
+			"/anthropic", "/ANTHROPIC", "/Anthropic/",
+			"/anthropic/v1", "/ANTHROPIC/V1", "/Anthropic/v1/",
+			"/v1", "/V1", "/V1/",
+		} {
+			cases = append(cases, tc{base: "https://" + host + suffix, wantURL: wantURL})
+		}
+	}
+
+	for _, c := range cases {
+		var gotURL string
+		client := New(Config{
+			MiniMaxAPIKey:  "mm-secret",
+			MiniMaxAPIBase: c.base,
+			ModelsHTTPClient: &http.Client{
+				Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					gotURL = req.URL.Scheme + "://" + req.URL.Host + req.URL.Path
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": []string{"application/json"}},
+						Body:       io.NopCloser(strings.NewReader(`{"data":[{"id":"MiniMax-M4","display_name":"MiniMax-M4"}],"has_more":false}`)),
+					}, nil
+				}),
+			},
+		})
+		models, err := client.ListModels(context.Background(), "minimax")
+		if err != nil {
+			t.Fatalf("ListModels(%q): %v", c.base, err)
+		}
+		if gotURL != c.wantURL {
+			t.Errorf("ListModels(%q) requested %q, want %q", c.base, gotURL, c.wantURL)
+		}
+		if len(models) != 1 || models[0].ID != "MiniMax-M4" {
+			t.Errorf("ListModels(%q) = %+v", c.base, models)
+		}
 	}
 }

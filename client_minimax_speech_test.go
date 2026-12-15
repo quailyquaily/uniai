@@ -98,19 +98,19 @@ func TestClientMiniMaxUnifiedBaseAcrossServices(t *testing.T) {
 		mu.Unlock()
 
 		switch r.URL.Path {
-		case "/anthropic/v1/messages", "/v1/messages":
+		case "/anthropic/v1/messages", "/v1/messages", "/custom/anthropic/v1/messages":
 			if got := r.Header.Get("x-api-key"); got != "mm-secret" {
 				t.Errorf("%s x-api-key = %q, want mm-secret", r.URL.Path, got)
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"id":"msg_1","model":"MiniMax-M4","stop_reason":"end_turn","content":[{"type":"text","text":"hello"}],"usage":{"input_tokens":10,"output_tokens":5}}`)
-		case "/anthropic/v1/models", "/v1/models":
+		case "/anthropic/v1/models", "/v1/models", "/custom/anthropic/v1/models":
 			if got := r.Header.Get("x-api-key"); got != "mm-secret" {
 				t.Errorf("%s x-api-key = %q, want mm-secret", r.URL.Path, got)
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"data":[{"id":"MiniMax-M4","display_name":"MiniMax-M4"}],"has_more":false}`)
-		case "/v1/t2a_v2":
+		case "/v1/t2a_v2", "/anthropic/v1/t2a_v2", "/anthropic/v1/v1/t2a_v2", "/custom/anthropic/v1/t2a_v2", "/v1/v1/t2a_v2":
 			if got := r.Header.Get("Authorization"); got != "Bearer mm-secret" {
 				t.Errorf("%s Authorization = %q, want Bearer mm-secret", r.URL.Path, got)
 			}
@@ -118,7 +118,7 @@ func TestClientMiniMaxUnifiedBaseAcrossServices(t *testing.T) {
 				"data":      map[string]any{"audio": hex.EncodeToString(audioBytes), "status": 2},
 				"base_resp": map[string]any{"status_code": 0, "status_msg": "success"},
 			})
-		case "/v1/speech_to_text":
+		case "/v1/speech_to_text", "/anthropic/v1/speech_to_text", "/anthropic/v1/v1/speech_to_text", "/custom/anthropic/v1/speech_to_text", "/v1/v1/speech_to_text":
 			if got := r.Header.Get("Authorization"); got != "Bearer mm-secret" {
 				t.Errorf("%s Authorization = %q, want Bearer mm-secret", r.URL.Path, got)
 			}
@@ -131,21 +131,25 @@ func TestClientMiniMaxUnifiedBaseAcrossServices(t *testing.T) {
 	}))
 	defer server.Close()
 
+	// httptest.Server is a custom proxy host (127.0.0.1), so bare host routes
+	// Chat/ListModels to /anthropic/v1 and TTS/ASR to /v1, while non-empty
+	// custom proxy paths are never stripped or rewritten for TTS/ASR.
 	for _, tt := range []struct {
 		name           string
 		suffix         string
 		wantChatPath   string
 		wantModelsPath string
+		wantTTSPath    string
+		wantASRPath    string
 	}{
-		{"bare", "", "/anthropic/v1/messages", "/anthropic/v1/models"},
-		{"trailing_slash", "/", "/anthropic/v1/messages", "/anthropic/v1/models"},
-		{"anthropic", "/anthropic", "/anthropic/v1/messages", "/anthropic/v1/models"},
-		{"anthropic_slash", "/anthropic/", "/anthropic/v1/messages", "/anthropic/v1/models"},
-		{"anthropic_v1", "/anthropic/v1", "/anthropic/v1/messages", "/anthropic/v1/models"},
-		{"anthropic_v1_slash", "/anthropic/v1/", "/anthropic/v1/messages", "/anthropic/v1/models"},
-		// httptest.Server is a non-official host (127.0.0.1), so /v1 is kept
-		// for Chat/ListModels while TTS/ASR strip /v1 to avoid /v1/v1/...
-		{"v1", "/v1", "/v1/messages", "/v1/models"},
+		{"bare", "", "/anthropic/v1/messages", "/anthropic/v1/models", "/v1/t2a_v2", "/v1/speech_to_text"},
+		{"trailing_slash", "/", "/anthropic/v1/messages", "/anthropic/v1/models", "/v1/t2a_v2", "/v1/speech_to_text"},
+		{"anthropic", "/anthropic", "/anthropic/v1/messages", "/anthropic/v1/models", "/anthropic/v1/t2a_v2", "/anthropic/v1/speech_to_text"},
+		{"anthropic_slash", "/anthropic/", "/anthropic/v1/messages", "/anthropic/v1/models", "/anthropic/v1/t2a_v2", "/anthropic/v1/speech_to_text"},
+		{"anthropic_v1", "/anthropic/v1", "/anthropic/v1/messages", "/anthropic/v1/models", "/anthropic/v1/v1/t2a_v2", "/anthropic/v1/v1/speech_to_text"},
+		{"anthropic_v1_slash", "/anthropic/v1/", "/anthropic/v1/messages", "/anthropic/v1/models", "/anthropic/v1/v1/t2a_v2", "/anthropic/v1/v1/speech_to_text"},
+		{"custom_anthropic", "/custom/anthropic", "/custom/anthropic/v1/messages", "/custom/anthropic/v1/models", "/custom/anthropic/v1/t2a_v2", "/custom/anthropic/v1/speech_to_text"},
+		{"v1", "/v1", "/v1/messages", "/v1/models", "/v1/v1/t2a_v2", "/v1/v1/speech_to_text"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			mu.Lock()
@@ -201,7 +205,7 @@ func TestClientMiniMaxUnifiedBaseAcrossServices(t *testing.T) {
 
 			mu.Lock()
 			defer mu.Unlock()
-			for _, wantPath := range []string{tt.wantChatPath, tt.wantModelsPath, "/v1/t2a_v2", "/v1/speech_to_text"} {
+			for _, wantPath := range []string{tt.wantChatPath, tt.wantModelsPath, tt.wantTTSPath, tt.wantASRPath} {
 				if hits[wantPath] != 1 {
 					t.Errorf("hits[%q] = %d, want 1 (all hits: %v)", wantPath, hits[wantPath], hits)
 				}
