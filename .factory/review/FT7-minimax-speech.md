@@ -84,3 +84,18 @@ WebSocket/双向 TTS（t2a_v2_bidi）、异步长文本 TTS（t2a_async_v2）、
 - `pricing_audio_test.go`: `USDPerMillionCharacters` rounding and the `"characters"` usage type.
 - `test` = `go vet ./... && go test ./...`, plus `gofmt -w .`.
 - Hand-check: none possible against the live API (no key); all tests are `httptest`-based and offline.
+
+## factory · 2026-12-15 20:52
+---
+source:
+branch: factory/FT7-minimax-speech
+round: 1
+---
+Built: MiniMax speech adapter, both directions. `internal/providers/minimax/speech.go` implements the `t2a_v2` HTTP streaming session behind `Client.Speech` (`"minimax"`), with hex audio decoding, `SpeechError` mapping, same-origin redirect pinning and the 10,000-character preflight; `internal/providers/minimax/asr.go` does the synchronous multipart `speech_to_text` upload behind `Client.Audio`/`AudioTask` with a 50 MB cap on the official host. `audio/client.go` routes both, `audio/types.go` gains `Options.MiniMax`, `Usage.Characters`, `Segment.ID/Speaker`, and `pricing_audio.go` gains `USDPerMillionCharacters` with the `"characters"` usage type. `config.go`/`client.go` add `MiniMaxAPIKey`/`MiniMaxAPIBase` and `DefaultMiniMaxSpeechAPIBase = https://api.minimax.io`. `pricing.example.yaml` and `docs/pricing.md` carry the five models.
+
+Decisions: ASR stays synchronous (`stream: false`) and no async task API is exposed; TTS uses the HTTP stream, not the WebSocket one; MiniMax's own `usage_characters` drives the cost, the local rune count only gates the 10,000-character preflight; `Bytes()` no longer patches the WAV length fields on a MiniMax clip (MiniMax returns a complete WAV), so an internal flag keeps that fix to the OpenAI Realtime route; `stream_options.exclude_aggregated_audio` defaults to true so the final `status == 2` chunk does not resend the whole clip; `Config.MiniMaxAPIBase` stays empty in `withDefaults()` and each speech call falls back to `DefaultMiniMaxSpeechAPIBase`, so a merge with FT6's `/anthropic` chat base is a two-line conflict at most. The branch does not contain FT6: master has no MiniMax chat adapter yet, so these `Config` fields are separate from FT6's and one of the two will need a look when the second one merges.
+
+Installs: none.
+Test: `gofmt -l .` clean; `go vet ./...` pass; `go test ./...` pass, 37 packages, on the committed tree. `-race` also passes on `./internal/providers/minimax`, `./audio` and the root package.
+Not checked: no live call to `api.minimax.io` (no key), so upstream acceptance of the route, the exact `verbose_json` segment shape with a `speaker` field, the `stream_options` field name and the real `usage_characters` reporting stay unverified. No UI changed.
+Written outside dir: none of the run's own; nothing new under `/tmp`.
