@@ -249,10 +249,12 @@ func buildParams(req *chat.Request, defaultModel string, openAICodex bool) (resp
 		if req.Options.ReasoningEffort != nil {
 			reasoning.Effort = shared.ReasoningEffort(*req.Options.ReasoningEffort)
 		}
-		if req.Options.ReasoningDetails {
+		if req.Options.ReasoningDetails && !modelcompat.ResponsesOmitsReasoningSummary(model) {
 			reasoning.Summary = shared.ReasoningSummaryAuto
 		}
-		params.Reasoning = reasoning
+		if reasoning.Effort != "" || reasoning.Summary != "" {
+			params.Reasoning = reasoning
+		}
 	}
 	if !modelcompat.OpenAIReasoningEffortSupported(model, string(params.Reasoning.Effort)) {
 		return responses.ResponseNewParams{}, fmt.Errorf("openai model %q does not support reasoning effort %q", model, params.Reasoning.Effort)
@@ -349,6 +351,10 @@ func buildParams(req *chat.Request, defaultModel string, openAICodex bool) (resp
 		!(params.ToolChoice.OfToolChoiceMode.Valid() && params.ToolChoice.OfToolChoiceMode.Value == responses.ToolChoiceOptionsAuto) {
 		// Meta accepts only tool_choice auto on the Responses API too.
 		return responses.ResponseNewParams{}, fmt.Errorf("meta model %q supports only tool choice auto", model)
+	}
+	if modelcompat.IsMiniMaxM3OrLater(model) && !param.IsOmitted(params.ToolChoice) &&
+		!(params.ToolChoice.OfToolChoiceMode.Valid() && params.ToolChoice.OfToolChoiceMode.Value == responses.ToolChoiceOptionsAuto) {
+		return responses.ResponseNewParams{}, fmt.Errorf("minimax model %q supports only tool choice auto", model)
 	}
 
 	applyModelParameterOverlay(&params, opts.HasKey("prompt_cache_options"))
@@ -566,7 +572,7 @@ func applyModelParameterOverlay(params *responses.ResponseNewParams, hasPromptCa
 		params.Reasoning.Mode != "" ||
 		params.Reasoning.Context != ""
 	dropSampling := modelcompat.OpenAIDropsSampling(model, string(params.Reasoning.Effort), reasoningRequested)
-	if modelcompat.KimiUsesFixedSampling(model) || dropSampling {
+	if modelcompat.KimiUsesFixedSampling(model) || modelcompat.IsMiniMaxM3OrLater(model) || dropSampling {
 		params.Temperature = param.Opt[float64]{}
 		params.TopP = param.Opt[float64]{}
 		params.TopLogprobs = param.Opt[int64]{}

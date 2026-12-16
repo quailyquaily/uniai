@@ -11,23 +11,110 @@ import (
 	"github.com/quailyquaily/uniai/chat"
 )
 
-// Volcengine Ark doubao-* IDs have only CNY prices, so the USD-only default
-// catalog must leave them unpriced (no currency conversion).
-var arkVolcengineModels = []string{
-	"doubao-seed-evolving", "doubao-seed-2-1-pro-260915", "doubao-seed-2-1-lite-260915",
-	"doubao-seed-2-1-turbo-260628", "doubao-seed-2-1-pro-260628", "doubao-seed-2-0-pro-260215",
-	"doubao-seed-2-0-lite-260428", "doubao-seed-2-0-mini-260428", "doubao-seed-character-260628",
-	"doubao-seed-character-251128", "doubao-seed-translation-250915",
-}
-
-func TestDefaultPricingCatalogLeavesVolcengineDoubaoUnpriced(t *testing.T) {
+// Volcengine Ark doubao-* standard online CNY rates per million tokens,
+// https://docs.volcengine.com/docs/82379/1544106 (updated 2026-12-15, checked
+// 2026-12-16). Tier boundaries take 1K as 1024 tokens: 32K = 32768 and
+// 128K = 131072, inclusive.
+func TestDefaultPricingCatalogVolcengineDoubaoCNYRates(t *testing.T) {
+	type rates struct{ in, cached, out float64 }
 	catalog := DefaultPricingCatalog()
-	usage := Usage{InputTokens: 1000, OutputTokens: 100, TotalTokens: 1100}
-	for _, model := range arkVolcengineModels {
+
+	// Single-tier models.
+	for _, tt := range []struct {
+		model     string
+		want      rates
+		hasCached bool
+	}{
+		{"doubao-seed-evolving", rates{3.00, 0.15, 15.00}, true},
+		{"doubao-seed-2-2-turbo-261215", rates{3.00, 0.15, 15.00}, true},
+		{"doubao-seed-2-1-pro-260915", rates{6.00, 1.20, 30.00}, true},
+		{"doubao-seed-2-1-pro-260628", rates{6.00, 1.20, 30.00}, true},
+		{"doubao-seed-2-1-lite-260915", rates{0.80, 0.16, 2.70}, true},
+		{"doubao-seed-2-1-turbo-260628", rates{3.00, 0.60, 15.00}, true},
+		{"doubao-seed-translation-250915", rates{1.20, 0, 3.60}, false},
+	} {
 		for _, provider := range []string{"", "ark"} {
-			if cost, ok := catalog.EstimateChatCostWithInferenceProvider(provider, model, usage); ok {
-				t.Errorf("%s/%s: unexpected default price %#v", provider, model, cost)
+			t.Run(fmt.Sprintf("%s/%q", tt.model, provider), func(t *testing.T) {
+				cachedTokens := 0
+				if tt.hasCached {
+					cachedTokens = 400
+				}
+				cost, ok := catalog.EstimateChatCostWithInferenceProvider(provider, tt.model, Usage{
+					InputTokens: 1000, OutputTokens: 200, TotalTokens: 1200,
+					Cache: UsageCache{CachedInputTokens: cachedTokens},
+				})
+				if !ok || cost == nil {
+					t.Fatal("expected default CNY price")
+				}
+				if cost.Currency != "CNY" || !cost.Estimated {
+					t.Fatalf("unexpected cost metadata: %#v", cost)
+				}
+				assertNearlyEqual(t, cost.Input, float64(1000-cachedTokens)*tt.want.in/1_000_000)
+				assertNearlyEqual(t, cost.CachedInput, float64(cachedTokens)*tt.want.cached/1_000_000)
+				assertNearlyEqual(t, cost.Output, 200*tt.want.out/1_000_000)
+				assertNearlyEqual(t, cost.Total, cost.Input+cost.CachedInput+cost.Output)
+			})
+		}
+	}
+
+	// Doubao-Seed-Translation publishes no online cached-input rate.
+	if cost, ok := catalog.EstimateChatCostWithInferenceProvider("ark", "doubao-seed-translation-250915", Usage{
+		InputTokens: 1000, OutputTokens: 100, Cache: UsageCache{CachedInputTokens: 100},
+	}); ok || cost != nil {
+		t.Fatalf("expected unpriced translation cache hit, got %#v", cost)
+	}
+
+	// Three-tier Seed 2.0 models: [0, 32768], (32768, 131072], (131072, ...).
+	for _, tt := range []struct {
+		model          string
+		low, mid, high rates
+	}{
+		{"doubao-seed-2-0-pro-260215", rates{3.20, 0.64, 16.00}, rates{4.80, 0.96, 24.00}, rates{9.60, 1.92, 48.00}},
+		{"doubao-seed-2-0-lite-260428", rates{0.60, 0.12, 3.60}, rates{0.90, 0.18, 5.40}, rates{1.80, 0.36, 10.80}},
+		{"doubao-seed-2-0-mini-260428", rates{0.20, 0.04, 2.00}, rates{0.40, 0.08, 4.00}, rates{0.80, 0.16, 8.00}},
+	} {
+		for _, c := range []struct {
+			input int
+			want  rates
+		}{
+			{1000, tt.low}, {32768, tt.low}, {32769, tt.mid}, {131072, tt.mid}, {131073, tt.high}, {262144, tt.high},
+		} {
+			for _, provider := range []string{"ark", ""} {
+				t.Run(fmt.Sprintf("%s/%q/%d", tt.model, provider, c.input), func(t *testing.T) {
+					cost, ok := catalog.EstimateChatCostWithInferenceProvider(provider, tt.model, Usage{
+						InputTokens: c.input, OutputTokens: 200, TotalTokens: c.input + 200,
+						Cache: UsageCache{CachedInputTokens: 500},
+					})
+					if !ok || cost == nil || cost.Currency != "CNY" {
+						t.Fatalf("expected CNY price, got %#v (ok=%v)", cost, ok)
+					}
+					assertNearlyEqual(t, cost.Input, float64(c.input-500)*c.want.in/1_000_000)
+					assertNearlyEqual(t, cost.CachedInput, 500*c.want.cached/1_000_000)
+					assertNearlyEqual(t, cost.Output, 200*c.want.out/1_000_000)
+				})
 			}
+		}
+	}
+
+	// Two-tier Character models: [0, 32768] and (32768, 131072].
+	for _, model := range []string{"doubao-seed-character-260628", "doubao-seed-character-251128"} {
+		for _, c := range []struct {
+			input int
+			want  rates
+		}{
+			{1000, rates{0.80, 0.16, 2.00}},
+			{32768, rates{0.80, 0.16, 2.00}},
+			{32769, rates{1.20, 0.16, 6.00}},
+		} {
+			cost, ok := catalog.EstimateChatCostWithInferenceProvider("ark", model, Usage{
+				InputTokens: c.input, OutputTokens: 100, Cache: UsageCache{CachedInputTokens: 200},
+			})
+			if !ok || cost == nil || cost.Currency != "CNY" {
+				t.Fatalf("%s/%d: expected CNY price, got %#v", model, c.input, cost)
+			}
+			assertNearlyEqual(t, cost.Input, float64(c.input-200)*c.want.in/1_000_000)
+			assertNearlyEqual(t, cost.CachedInput, 200*c.want.cached/1_000_000)
+			assertNearlyEqual(t, cost.Output, 100*c.want.out/1_000_000)
 		}
 	}
 }

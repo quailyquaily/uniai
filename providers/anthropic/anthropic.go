@@ -439,6 +439,9 @@ func buildRequest(req *chat.Request, model string) (*anthropicRequest, error) {
 		}
 	}
 	if req.ToolChoice != nil {
+		if modelcompat.AnthropicSupportsOnlyAutoToolChoice(modelKey) && req.ToolChoice.Mode != "auto" {
+			return nil, fmt.Errorf("anthropic model %q supports only tool_choice \"auto\"", model)
+		}
 		if modelcompat.AnthropicRejectsForcedToolChoice(modelKey) &&
 			(req.ToolChoice.Mode == "required" || req.ToolChoice.Mode == "function") {
 			return nil, fmt.Errorf("anthropic model %q does not support forced tool_choice %q; use auto or none", model, req.ToolChoice.Mode)
@@ -495,7 +498,7 @@ func applyAnthropicReasoningOptions(body *anthropicRequest, model string, opts c
 		if budget < 1024 {
 			return fmt.Errorf("anthropic reasoning budget must be at least 1024")
 		}
-		if modelcompat.AnthropicPrefersReasoningEffort(model) {
+		if modelcompat.AnthropicPrefersReasoningEffort(model) || modelcompat.IsMiniMaxM3OrLater(model) {
 			return fmt.Errorf("anthropic model %q prefers reasoning effort; reasoning budget tokens are not supported in this path", model)
 		}
 		body.Thinking = &anthropicThinking{
@@ -511,16 +514,33 @@ func applyAnthropicReasoningOptions(body *anthropicRequest, model string, opts c
 		if !modelcompat.AnthropicReasoningEffortSupported(model, effort) {
 			return fmt.Errorf("anthropic model %q does not support reasoning effort %q", model, effort)
 		}
-		body.OutputConfig = &anthropicOutputConfig{Effort: effort}
+		if effort == string(chat.ReasoningEffortNone) &&
+			(modelcompat.DeepSeekUsesThinkingMode(model) || modelcompat.Normalize(model) == "minimax-m3") {
+			if thinkingType == "enabled" || thinkingType == "adaptive" {
+				return fmt.Errorf("anthropic model %q cannot combine reasoning effort %q with thinking_type %q", model, effort, thinkingType)
+			}
+			body.Thinking = &anthropicThinking{Type: "disabled"}
+		} else {
+			body.OutputConfig = &anthropicOutputConfig{Effort: effort}
+		}
 	}
 
 	if thinkingType == "between_tools" || thinkingType == "disabled" {
+		if modelcompat.DeepSeekUsesThinkingMode(model) && hasEffort && effort != string(chat.ReasoningEffortNone) {
+			return fmt.Errorf("anthropic model %q cannot combine reasoning effort %q with thinking_type %q", model, effort, thinkingType)
+		}
 		if hasEffort && (effort == string(chat.ReasoningEffortXHigh) || effort == string(chat.ReasoningEffortMax)) {
 			return fmt.Errorf("anthropic %s thinking supports only low, medium, or high effort", thinkingType)
 		}
 		body.Thinking = &anthropicThinking{Type: thinkingType}
-	} else if thinkingType == "adaptive" || (opts.ReasoningDetails && modelcompat.AnthropicPrefersReasoningEffort(model)) {
-		body.Thinking = &anthropicThinking{Type: "adaptive"}
+	} else if thinkingType == "enabled" {
+		body.Thinking = &anthropicThinking{Type: "enabled"}
+	} else if thinkingType == "adaptive" || (opts.ReasoningDetails && modelcompat.AnthropicPrefersReasoningEffort(model) && body.Thinking == nil) {
+		defaultType := "adaptive"
+		if thinkingType == "" && modelcompat.DeepSeekUsesThinkingMode(model) {
+			defaultType = "enabled"
+		}
+		body.Thinking = &anthropicThinking{Type: defaultType}
 		if opts.ReasoningDetails && modelcompat.AnthropicSummarizesThinkingDetails(model) {
 			body.Thinking.Display = "summarized"
 		}

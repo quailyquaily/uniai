@@ -51,7 +51,7 @@ func (c *Client) GetConfig() ClientConfigView {
 	case "openai":
 		out.Model = c.cfg.OpenAIModel
 		out.APIBase = c.cfg.OpenAIAPIBase
-	case "deepseek":
+	case "deepseek", "deepseek_cn":
 		out.Model = c.cfg.OpenAIModel
 		out.APIBase = deepseekAPIBase
 	case "xai":

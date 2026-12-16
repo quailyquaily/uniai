@@ -34,9 +34,11 @@ func TestClientAudioTaskDoubaoSpeechTurbo(t *testing.T) {
 	if resp.Text != "ok" || resp.Usage == nil || resp.Usage.Seconds != 3 {
 		t.Fatalf("resp = %+v usage %+v", resp, resp.Usage)
 	}
-	// Doubao Speech is billed in CNY and has no catalog entry.
-	if resp.Usage.Cost != nil {
-		t.Errorf("cost = %+v, want unpriced", resp.Usage.Cost)
+	// Doubao Speech ASR is priced in CNY at 4.50 CNY/hour for volc.bigasr.auc_turbo
+	// (3s / 3600s * 4.50 = 0.00375 CNY).
+	if resp.Usage.Cost == nil || resp.Usage.Cost.Currency != "CNY" || !resp.Usage.Cost.Estimated ||
+		resp.Usage.Cost.Total < 0.003749 || resp.Usage.Cost.Total > 0.003751 {
+		t.Errorf("cost = %+v, want 0.00375 CNY", resp.Usage.Cost)
 	}
 }
 

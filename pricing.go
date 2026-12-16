@@ -21,11 +21,16 @@ type PricingCatalog struct {
 // EvaluationPricingRule prices native Evaluate calls only. Provider is required;
 // matching never falls back to another provider or a model's slash suffix.
 type EvaluationPricingRule struct {
-	InferenceProvider   string   `json:"inference_provider" yaml:"inference_provider"`
-	Model               string   `json:"model" yaml:"model"`
-	Aliases             []string `json:"aliases,omitempty" yaml:"aliases,omitempty"`
-	InputUSDPerMillion  float64  `json:"input_usd_per_million" yaml:"input_usd_per_million"`
-	OutputUSDPerMillion float64  `json:"output_usd_per_million" yaml:"output_usd_per_million"`
+	InferenceProvider string   `json:"inference_provider" yaml:"inference_provider"`
+	Currency          string   `json:"currency,omitempty" yaml:"currency,omitempty"`
+	Model             string   `json:"model" yaml:"model"`
+	Aliases           []string `json:"aliases,omitempty" yaml:"aliases,omitempty"`
+
+	InputPerMillion  float64 `json:"input_per_million,omitempty" yaml:"input_per_million,omitempty"`
+	OutputPerMillion float64 `json:"output_per_million,omitempty" yaml:"output_per_million,omitempty"`
+
+	InputUSDPerMillion  float64 `json:"input_usd_per_million,omitempty" yaml:"input_usd_per_million,omitempty"`
+	OutputUSDPerMillion float64 `json:"output_usd_per_million,omitempty" yaml:"output_usd_per_million,omitempty"`
 }
 
 // ChatPricingRule defines one chat model price entry.
@@ -33,11 +38,23 @@ type EvaluationPricingRule struct {
 // Matching is exact on normalized model strings only by default. Aliases are
 // optional explicit alternate model names for the same price. InferenceProvider
 // is optional metadata, and can be used as an explicit runtime hint via
-// EstimateChatCostWithInferenceProvider.
+// EstimateChatCostWithInferenceProvider. Currency defaults to "USD" when empty.
 type ChatPricingRule struct {
 	InferenceProvider string   `json:"inference_provider,omitempty" yaml:"inference_provider,omitempty"`
+	Currency          string   `json:"currency,omitempty" yaml:"currency,omitempty"`
 	Model             string   `json:"model" yaml:"model"`
 	Aliases           []string `json:"aliases,omitempty" yaml:"aliases,omitempty"`
+
+	InputPerMillion  float64 `json:"input_per_million,omitempty" yaml:"input_per_million,omitempty"`
+	OutputPerMillion float64 `json:"output_per_million,omitempty" yaml:"output_per_million,omitempty"`
+
+	CachedInputPerMillion        *float64 `json:"cached_input_per_million,omitempty" yaml:"cached_input_per_million,omitempty"`
+	CacheCreationInputPerMillion *float64 `json:"cache_creation_input_per_million,omitempty" yaml:"cache_creation_input_per_million,omitempty"`
+
+	// CacheCreationInputDetailPerMillion maps provider-specific cache creation
+	// counters, such as "ephemeral_5m_input_tokens", to their per 1M token rate
+	// in Currency.
+	CacheCreationInputDetailPerMillion map[string]float64 `json:"cache_creation_input_detail_per_million,omitempty" yaml:"cache_creation_input_detail_per_million,omitempty"`
 
 	InputUSDPerMillion  float64 `json:"input_usd_per_million,omitempty" yaml:"input_usd_per_million,omitempty"`
 	OutputUSDPerMillion float64 `json:"output_usd_per_million,omitempty" yaml:"output_usd_per_million,omitempty"`
@@ -60,8 +77,16 @@ type ChatPricingRule struct {
 
 // ChatPricingRates records one complete set of chat token rates.
 type ChatPricingRates struct {
-	InputUSDPerMillion  float64 `json:"input_usd_per_million" yaml:"input_usd_per_million"`
-	OutputUSDPerMillion float64 `json:"output_usd_per_million" yaml:"output_usd_per_million"`
+	InputPerMillion  float64 `json:"input_per_million,omitempty" yaml:"input_per_million,omitempty"`
+	OutputPerMillion float64 `json:"output_per_million,omitempty" yaml:"output_per_million,omitempty"`
+
+	CachedInputPerMillion        *float64 `json:"cached_input_per_million,omitempty" yaml:"cached_input_per_million,omitempty"`
+	CacheCreationInputPerMillion *float64 `json:"cache_creation_input_per_million,omitempty" yaml:"cache_creation_input_per_million,omitempty"`
+
+	CacheCreationInputDetailPerMillion map[string]float64 `json:"cache_creation_input_detail_per_million,omitempty" yaml:"cache_creation_input_detail_per_million,omitempty"`
+
+	InputUSDPerMillion  float64 `json:"input_usd_per_million,omitempty" yaml:"input_usd_per_million,omitempty"`
+	OutputUSDPerMillion float64 `json:"output_usd_per_million,omitempty" yaml:"output_usd_per_million,omitempty"`
 
 	CachedInputUSDPerMillion        *float64 `json:"cached_input_usd_per_million,omitempty" yaml:"cached_input_usd_per_million,omitempty"`
 	CacheCreationInputUSDPerMillion *float64 `json:"cache_creation_input_usd_per_million,omitempty" yaml:"cache_creation_input_usd_per_million,omitempty"`
@@ -75,8 +100,16 @@ type ChatPricingTier struct {
 	// Nil means "and above".
 	MaxInputTokens *int `json:"max_input_tokens,omitempty" yaml:"max_input_tokens,omitempty"`
 
-	InputUSDPerMillion  float64 `json:"input_usd_per_million" yaml:"input_usd_per_million"`
-	OutputUSDPerMillion float64 `json:"output_usd_per_million" yaml:"output_usd_per_million"`
+	InputPerMillion  float64 `json:"input_per_million,omitempty" yaml:"input_per_million,omitempty"`
+	OutputPerMillion float64 `json:"output_per_million,omitempty" yaml:"output_per_million,omitempty"`
+
+	CachedInputPerMillion        *float64 `json:"cached_input_per_million,omitempty" yaml:"cached_input_per_million,omitempty"`
+	CacheCreationInputPerMillion *float64 `json:"cache_creation_input_per_million,omitempty" yaml:"cache_creation_input_per_million,omitempty"`
+
+	CacheCreationInputDetailPerMillion map[string]float64 `json:"cache_creation_input_detail_per_million,omitempty" yaml:"cache_creation_input_detail_per_million,omitempty"`
+
+	InputUSDPerMillion  float64 `json:"input_usd_per_million,omitempty" yaml:"input_usd_per_million,omitempty"`
+	OutputUSDPerMillion float64 `json:"output_usd_per_million,omitempty" yaml:"output_usd_per_million,omitempty"`
 
 	CachedInputUSDPerMillion        *float64 `json:"cached_input_usd_per_million,omitempty" yaml:"cached_input_usd_per_million,omitempty"`
 	CacheCreationInputUSDPerMillion *float64 `json:"cache_creation_input_usd_per_million,omitempty" yaml:"cache_creation_input_usd_per_million,omitempty"`
@@ -87,25 +120,37 @@ type ChatPricingTier struct {
 }
 
 type chatPricingRates struct {
-	InputUSDPerMillion  float64
-	OutputUSDPerMillion float64
+	Currency string
 
-	CachedInputUSDPerMillion        *float64
-	CacheCreationInputUSDPerMillion *float64
+	InputPerMillion  float64
+	OutputPerMillion float64
 
-	CacheCreationInputDetailUSDPerMillion map[string]float64
+	CachedInputPerMillion        *float64
+	CacheCreationInputPerMillion *float64
+
+	CacheCreationInputDetailPerMillion map[string]float64
 }
 
 // ImagePricingRule defines one image generation model price entry.
 //
 // Text and image input token rates are separate because image generation APIs
-// may price prompt text and reference images differently. OutputUSDPerMillion
-// is the generated image rate; TextOutputUSDPerMillion optionally overrides it
-// for returned text and thinking tokens.
+// may price prompt text and reference images differently. OutputPerMillion /
+// OutputUSDPerMillion is the generated image rate; TextOutputPerMillion /
+// TextOutputUSDPerMillion optionally overrides it for returned text and
+// thinking tokens. Currency defaults to "USD" when empty.
 type ImagePricingRule struct {
 	InferenceProvider string   `json:"inference_provider,omitempty" yaml:"inference_provider,omitempty"`
+	Currency          string   `json:"currency,omitempty" yaml:"currency,omitempty"`
 	Model             string   `json:"model" yaml:"model"`
 	Aliases           []string `json:"aliases,omitempty" yaml:"aliases,omitempty"`
+
+	TextInputPerMillion  float64  `json:"text_input_per_million,omitempty" yaml:"text_input_per_million,omitempty"`
+	ImageInputPerMillion float64  `json:"image_input_per_million,omitempty" yaml:"image_input_per_million,omitempty"`
+	OutputPerMillion     float64  `json:"output_per_million,omitempty" yaml:"output_per_million,omitempty"`
+	TextOutputPerMillion *float64 `json:"text_output_per_million,omitempty" yaml:"text_output_per_million,omitempty"`
+
+	CachedTextInputPerMillion  *float64 `json:"cached_text_input_per_million,omitempty" yaml:"cached_text_input_per_million,omitempty"`
+	CachedImageInputPerMillion *float64 `json:"cached_image_input_per_million,omitempty" yaml:"cached_image_input_per_million,omitempty"`
 
 	TextInputUSDPerMillion  float64  `json:"text_input_usd_per_million,omitempty" yaml:"text_input_usd_per_million,omitempty"`
 	ImageInputUSDPerMillion float64  `json:"image_input_usd_per_million,omitempty" yaml:"image_input_usd_per_million,omitempty"`
@@ -198,13 +243,15 @@ func (c *PricingCatalog) Validate() error {
 		if provider == "" {
 			return fmt.Errorf("evaluate[%d]: inference_provider is required", i)
 		}
-		for field, rate := range map[string]float64{"input_usd_per_million": rule.InputUSDPerMillion, "output_usd_per_million": rule.OutputUSDPerMillion} {
-			if err := validateFinitePrice(field, rate); err != nil {
-				return fmt.Errorf("evaluate[%d]: %w", i, err)
-			}
-			if rate < 0 {
-				return fmt.Errorf("evaluate[%d]: %s must be non-negative", i, field)
-			}
+		currency, err := normalizePricingCurrency(rule.Currency)
+		if err != nil {
+			return fmt.Errorf("evaluate[%d]: %w", i, err)
+		}
+		if _, err := resolveFloatRate(currency, "input_per_million", rule.InputPerMillion, "input_usd_per_million", rule.InputUSDPerMillion); err != nil {
+			return fmt.Errorf("evaluate[%d]: %w", i, err)
+		}
+		if _, err := resolveFloatRate(currency, "output_per_million", rule.OutputPerMillion, "output_usd_per_million", rule.OutputUSDPerMillion); err != nil {
+			return fmt.Errorf("evaluate[%d]: %w", i, err)
 		}
 		for _, name := range append([]string{rule.Model}, rule.Aliases...) {
 			model := normalizeModel(name)
@@ -237,9 +284,21 @@ func (c *PricingCatalog) EstimateEvaluateCost(provider, model string, usage eval
 			if normalizeModel(name) != model {
 				continue
 			}
-			input := tokensCost(*usage.InputTokens, rule.InputUSDPerMillion)
-			output := tokensCost(*usage.OutputTokens, rule.OutputUSDPerMillion)
-			return &UsageCost{Currency: "USD", Estimated: true, Input: roundUSD(input), Output: roundUSD(output), Total: roundUSD(input + output)}, true
+			currency, err := normalizePricingCurrency(rule.Currency)
+			if err != nil {
+				return nil, false
+			}
+			inRate, err := resolveFloatRate(currency, "input_per_million", rule.InputPerMillion, "input_usd_per_million", rule.InputUSDPerMillion)
+			if err != nil {
+				return nil, false
+			}
+			outRate, err := resolveFloatRate(currency, "output_per_million", rule.OutputPerMillion, "output_usd_per_million", rule.OutputUSDPerMillion)
+			if err != nil {
+				return nil, false
+			}
+			input := tokensCost(*usage.InputTokens, inRate)
+			output := tokensCost(*usage.OutputTokens, outRate)
+			return &UsageCost{Currency: currency, Estimated: true, Input: roundUSD(input), Output: roundUSD(output), Total: roundUSD(input + output)}, true
 		}
 	}
 	return nil, false
@@ -442,25 +501,41 @@ func estimateChatCostForRule(rule ChatPricingRule, usage Usage) (*UsageCost, boo
 }
 
 func resolveChatPricingRates(rule ChatPricingRule, usage Usage) (chatPricingRates, bool) {
+	currency, err := normalizePricingCurrency(rule.Currency)
+	if err != nil {
+		return chatPricingRates{}, false
+	}
 	if len(rule.Tiers) == 0 {
-		return chatPricingRates{
-			InputUSDPerMillion:                    rule.InputUSDPerMillion,
-			OutputUSDPerMillion:                   rule.OutputUSDPerMillion,
-			CachedInputUSDPerMillion:              rule.CachedInputUSDPerMillion,
-			CacheCreationInputUSDPerMillion:       rule.CacheCreationInputUSDPerMillion,
-			CacheCreationInputDetailUSDPerMillion: rule.CacheCreationInputDetailUSDPerMillion,
-		}, true
+		rates, err := resolveChatRateFields("", currency, chatRatePairInput{
+			in:          rule.InputPerMillion,
+			inUSD:       rule.InputUSDPerMillion,
+			out:         rule.OutputPerMillion,
+			outUSD:      rule.OutputUSDPerMillion,
+			cached:      rule.CachedInputPerMillion,
+			cachedUSD:   rule.CachedInputUSDPerMillion,
+			creation:    rule.CacheCreationInputPerMillion,
+			creationUSD: rule.CacheCreationInputUSDPerMillion,
+			detail:      rule.CacheCreationInputDetailPerMillion,
+			detailUSD:   rule.CacheCreationInputDetailUSDPerMillion,
+		})
+		return rates, err == nil
 	}
 
 	for _, tier := range rule.Tiers {
 		if tier.MaxInputTokens == nil || usage.InputTokens <= *tier.MaxInputTokens {
-			return chatPricingRates{
-				InputUSDPerMillion:                    tier.InputUSDPerMillion,
-				OutputUSDPerMillion:                   tier.OutputUSDPerMillion,
-				CachedInputUSDPerMillion:              tier.CachedInputUSDPerMillion,
-				CacheCreationInputUSDPerMillion:       tier.CacheCreationInputUSDPerMillion,
-				CacheCreationInputDetailUSDPerMillion: tier.CacheCreationInputDetailUSDPerMillion,
-			}, true
+			rates, err := resolveChatRateFields("", currency, chatRatePairInput{
+				in:          tier.InputPerMillion,
+				inUSD:       tier.InputUSDPerMillion,
+				out:         tier.OutputPerMillion,
+				outUSD:      tier.OutputUSDPerMillion,
+				cached:      tier.CachedInputPerMillion,
+				cachedUSD:   tier.CachedInputUSDPerMillion,
+				creation:    tier.CacheCreationInputPerMillion,
+				creationUSD: tier.CacheCreationInputUSDPerMillion,
+				detail:      tier.CacheCreationInputDetailPerMillion,
+				detailUSD:   tier.CacheCreationInputDetailUSDPerMillion,
+			})
+			return rates, err == nil
 		}
 	}
 
@@ -477,16 +552,16 @@ func estimateChatCostForRates(rates chatPricingRates, usage Usage) (*UsageCost, 
 		baseInputTokens = 0
 	}
 
-	inputCost := tokensCost(baseInputTokens, rates.InputUSDPerMillion)
-	outputCost := tokensCost(usage.OutputTokens, rates.OutputUSDPerMillion)
+	inputCost := tokensCost(baseInputTokens, rates.InputPerMillion)
+	outputCost := tokensCost(usage.OutputTokens, rates.OutputPerMillion)
 	cachedInputCost := 0.0
 	cacheCreationCost := 0.0
 
 	if usage.Cache.CachedInputTokens > 0 {
-		if rates.CachedInputUSDPerMillion == nil {
+		if rates.CachedInputPerMillion == nil {
 			return nil, false
 		}
-		cachedInputCost = tokensCost(usage.Cache.CachedInputTokens, *rates.CachedInputUSDPerMillion)
+		cachedInputCost = tokensCost(usage.Cache.CachedInputTokens, *rates.CachedInputPerMillion)
 	}
 
 	if usage.Cache.CacheCreationInputTokens > 0 {
@@ -497,9 +572,13 @@ func estimateChatCostForRates(rates chatPricingRates, usage Usage) (*UsageCost, 
 		}
 	}
 
+	currency := rates.Currency
+	if currency == "" {
+		currency = "USD"
+	}
 	total := inputCost + cachedInputCost + cacheCreationCost + outputCost
 	return &UsageCost{
-		Currency:           "USD",
+		Currency:           currency,
 		Estimated:          true,
 		Input:              roundUSD(inputCost),
 		CachedInput:        roundUSD(cachedInputCost),
@@ -511,6 +590,34 @@ func estimateChatCostForRates(rates chatPricingRates, usage Usage) (*UsageCost, 
 
 func estimateImageCostForRule(rule ImagePricingRule, usage image.CreateImageUsage) (*UsageCost, bool) {
 	if !hasPricableImageUsage(usage) {
+		return nil, false
+	}
+	currency, err := normalizePricingCurrency(rule.Currency)
+	if err != nil {
+		return nil, false
+	}
+	textInRate, err := resolveFloatRate(currency, "text_input_per_million", rule.TextInputPerMillion, "text_input_usd_per_million", rule.TextInputUSDPerMillion)
+	if err != nil {
+		return nil, false
+	}
+	imageInRate, err := resolveFloatRate(currency, "image_input_per_million", rule.ImageInputPerMillion, "image_input_usd_per_million", rule.ImageInputUSDPerMillion)
+	if err != nil {
+		return nil, false
+	}
+	outRate, err := resolveFloatRate(currency, "output_per_million", rule.OutputPerMillion, "output_usd_per_million", rule.OutputUSDPerMillion)
+	if err != nil {
+		return nil, false
+	}
+	textOutOpt, err := resolveOptionalFloatRate(currency, "text_output_per_million", rule.TextOutputPerMillion, "text_output_usd_per_million", rule.TextOutputUSDPerMillion)
+	if err != nil {
+		return nil, false
+	}
+	cachedTextOpt, err := resolveOptionalFloatRate(currency, "cached_text_input_per_million", rule.CachedTextInputPerMillion, "cached_text_input_usd_per_million", rule.CachedTextInputUSDPerMillion)
+	if err != nil {
+		return nil, false
+	}
+	cachedImageOpt, err := resolveOptionalFloatRate(currency, "cached_image_input_per_million", rule.CachedImageInputPerMillion, "cached_image_input_usd_per_million", rule.CachedImageInputUSDPerMillion)
+	if err != nil {
 		return nil, false
 	}
 
@@ -533,24 +640,24 @@ func estimateImageCostForRule(rule ImagePricingRule, usage image.CreateImageUsag
 		baseImageInputTokens = 0
 	}
 
-	textInputCost := tokensCost(baseTextInputTokens, rule.TextInputUSDPerMillion)
-	imageInputCost := tokensCost(baseImageInputTokens, rule.ImageInputUSDPerMillion)
+	textInputCost := tokensCost(baseTextInputTokens, textInRate)
+	imageInputCost := tokensCost(baseImageInputTokens, imageInRate)
 	cachedInputCost := 0.0
 	if usage.CachedTextTokens > 0 {
-		if rule.CachedTextInputUSDPerMillion == nil {
+		if cachedTextOpt == nil {
 			return nil, false
 		}
-		cachedInputCost += tokensCost(usage.CachedTextTokens, *rule.CachedTextInputUSDPerMillion)
+		cachedInputCost += tokensCost(usage.CachedTextTokens, *cachedTextOpt)
 	}
 	if usage.CachedImageTokens > 0 {
-		if rule.CachedImageInputUSDPerMillion == nil {
+		if cachedImageOpt == nil {
 			return nil, false
 		}
-		cachedInputCost += tokensCost(usage.CachedImageTokens, *rule.CachedImageInputUSDPerMillion)
+		cachedInputCost += tokensCost(usage.CachedImageTokens, *cachedImageOpt)
 	}
-	textOutputRate := rule.OutputUSDPerMillion
-	if rule.TextOutputUSDPerMillion != nil {
-		textOutputRate = *rule.TextOutputUSDPerMillion
+	textOutputRate := outRate
+	if textOutOpt != nil {
+		textOutputRate = *textOutOpt
 	}
 	textOutputTokens := usage.OutputTextTokens + usage.ThoughtsTokens
 	imageOutputTokens := usage.OutputImageTokens
@@ -558,12 +665,12 @@ func estimateImageCostForRule(rule ImagePricingRule, usage image.CreateImageUsag
 		imageOutputTokens += unclassified
 	}
 	outputCost := tokensCost(textOutputTokens, textOutputRate)
-	outputCost += tokensCost(imageOutputTokens, rule.OutputUSDPerMillion)
+	outputCost += tokensCost(imageOutputTokens, outRate)
 	inputCost := textInputCost + imageInputCost
 	total := inputCost + cachedInputCost + outputCost
 
 	return &UsageCost{
-		Currency:    "USD",
+		Currency:    currency,
 		Estimated:   true,
 		Input:       roundUSD(inputCost),
 		CachedInput: roundUSD(cachedInputCost),
@@ -612,7 +719,7 @@ func estimateCacheCreationCost(rates chatPricingRates, cache UsageCache) (float6
 	cost := 0.0
 
 	for key, tokens := range cache.Details {
-		rate, ok := findDetailRate(rates.CacheCreationInputDetailUSDPerMillion, key)
+		rate, ok := findDetailRate(rates.CacheCreationInputDetailPerMillion, key)
 		if !ok || tokens <= 0 {
 			continue
 		}
@@ -624,38 +731,52 @@ func estimateCacheCreationCost(rates chatPricingRates, cache UsageCache) (float6
 	}
 
 	if remaining > 0 {
-		if rates.CacheCreationInputUSDPerMillion == nil {
+		if rates.CacheCreationInputPerMillion == nil {
 			return 0, false
 		}
-		cost += tokensCost(remaining, *rates.CacheCreationInputUSDPerMillion)
+		cost += tokensCost(remaining, *rates.CacheCreationInputPerMillion)
 	}
 
 	return cost, true
 }
 
+func cloneOptionalFloat64(in *float64) *float64 {
+	if in == nil {
+		return nil
+	}
+	v := *in
+	return &v
+}
+
+func cloneDetailRateMap(in map[string]float64) map[string]float64 {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]float64, len(in))
+	for key, value := range in {
+		out[normalizeDetailKey(key)] = value
+	}
+	return out
+}
+
 func cloneChatPricingRule(in ChatPricingRule) ChatPricingRule {
 	out := ChatPricingRule{
-		InferenceProvider:   in.InferenceProvider,
-		Model:               in.Model,
-		InputUSDPerMillion:  in.InputUSDPerMillion,
-		OutputUSDPerMillion: in.OutputUSDPerMillion,
+		InferenceProvider:                     in.InferenceProvider,
+		Currency:                              in.Currency,
+		Model:                                 in.Model,
+		InputPerMillion:                       in.InputPerMillion,
+		OutputPerMillion:                      in.OutputPerMillion,
+		CachedInputPerMillion:                 cloneOptionalFloat64(in.CachedInputPerMillion),
+		CacheCreationInputPerMillion:          cloneOptionalFloat64(in.CacheCreationInputPerMillion),
+		CacheCreationInputDetailPerMillion:    cloneDetailRateMap(in.CacheCreationInputDetailPerMillion),
+		InputUSDPerMillion:                    in.InputUSDPerMillion,
+		OutputUSDPerMillion:                   in.OutputUSDPerMillion,
+		CachedInputUSDPerMillion:              cloneOptionalFloat64(in.CachedInputUSDPerMillion),
+		CacheCreationInputUSDPerMillion:       cloneOptionalFloat64(in.CacheCreationInputUSDPerMillion),
+		CacheCreationInputDetailUSDPerMillion: cloneDetailRateMap(in.CacheCreationInputDetailUSDPerMillion),
 	}
 	if len(in.Aliases) > 0 {
 		out.Aliases = append([]string{}, in.Aliases...)
-	}
-	if in.CachedInputUSDPerMillion != nil {
-		v := *in.CachedInputUSDPerMillion
-		out.CachedInputUSDPerMillion = &v
-	}
-	if in.CacheCreationInputUSDPerMillion != nil {
-		v := *in.CacheCreationInputUSDPerMillion
-		out.CacheCreationInputUSDPerMillion = &v
-	}
-	if len(in.CacheCreationInputDetailUSDPerMillion) > 0 {
-		out.CacheCreationInputDetailUSDPerMillion = make(map[string]float64, len(in.CacheCreationInputDetailUSDPerMillion))
-		for key, value := range in.CacheCreationInputDetailUSDPerMillion {
-			out.CacheCreationInputDetailUSDPerMillion[normalizeDetailKey(key)] = value
-		}
 	}
 	if len(in.Tiers) > 0 {
 		out.Tiers = make([]ChatPricingTier, len(in.Tiers))
@@ -672,108 +793,242 @@ func cloneChatPricingRule(in ChatPricingRule) ChatPricingRule {
 
 func cloneImagePricingRule(in ImagePricingRule) ImagePricingRule {
 	out := ImagePricingRule{
-		InferenceProvider:       in.InferenceProvider,
-		Model:                   in.Model,
-		TextInputUSDPerMillion:  in.TextInputUSDPerMillion,
-		ImageInputUSDPerMillion: in.ImageInputUSDPerMillion,
-		OutputUSDPerMillion:     in.OutputUSDPerMillion,
+		InferenceProvider:             in.InferenceProvider,
+		Currency:                      in.Currency,
+		Model:                         in.Model,
+		TextInputPerMillion:           in.TextInputPerMillion,
+		ImageInputPerMillion:          in.ImageInputPerMillion,
+		OutputPerMillion:              in.OutputPerMillion,
+		TextOutputPerMillion:          cloneOptionalFloat64(in.TextOutputPerMillion),
+		CachedTextInputPerMillion:     cloneOptionalFloat64(in.CachedTextInputPerMillion),
+		CachedImageInputPerMillion:    cloneOptionalFloat64(in.CachedImageInputPerMillion),
+		TextInputUSDPerMillion:        in.TextInputUSDPerMillion,
+		ImageInputUSDPerMillion:       in.ImageInputUSDPerMillion,
+		OutputUSDPerMillion:           in.OutputUSDPerMillion,
+		TextOutputUSDPerMillion:       cloneOptionalFloat64(in.TextOutputUSDPerMillion),
+		CachedTextInputUSDPerMillion:  cloneOptionalFloat64(in.CachedTextInputUSDPerMillion),
+		CachedImageInputUSDPerMillion: cloneOptionalFloat64(in.CachedImageInputUSDPerMillion),
 	}
 	if len(in.Aliases) > 0 {
 		out.Aliases = append([]string{}, in.Aliases...)
-	}
-	if in.CachedTextInputUSDPerMillion != nil {
-		v := *in.CachedTextInputUSDPerMillion
-		out.CachedTextInputUSDPerMillion = &v
-	}
-	if in.CachedImageInputUSDPerMillion != nil {
-		v := *in.CachedImageInputUSDPerMillion
-		out.CachedImageInputUSDPerMillion = &v
-	}
-	if in.TextOutputUSDPerMillion != nil {
-		v := *in.TextOutputUSDPerMillion
-		out.TextOutputUSDPerMillion = &v
 	}
 	return out
 }
 
 func cloneChatPricingTier(in ChatPricingTier) ChatPricingTier {
 	out := ChatPricingTier{
-		InputUSDPerMillion:  in.InputUSDPerMillion,
-		OutputUSDPerMillion: in.OutputUSDPerMillion,
+		InputPerMillion:                       in.InputPerMillion,
+		OutputPerMillion:                      in.OutputPerMillion,
+		CachedInputPerMillion:                 cloneOptionalFloat64(in.CachedInputPerMillion),
+		CacheCreationInputPerMillion:          cloneOptionalFloat64(in.CacheCreationInputPerMillion),
+		CacheCreationInputDetailPerMillion:    cloneDetailRateMap(in.CacheCreationInputDetailPerMillion),
+		InputUSDPerMillion:                    in.InputUSDPerMillion,
+		OutputUSDPerMillion:                   in.OutputUSDPerMillion,
+		CachedInputUSDPerMillion:              cloneOptionalFloat64(in.CachedInputUSDPerMillion),
+		CacheCreationInputUSDPerMillion:       cloneOptionalFloat64(in.CacheCreationInputUSDPerMillion),
+		CacheCreationInputDetailUSDPerMillion: cloneDetailRateMap(in.CacheCreationInputDetailUSDPerMillion),
 	}
 	if in.MaxInputTokens != nil {
 		v := *in.MaxInputTokens
 		out.MaxInputTokens = &v
 	}
-	if in.CachedInputUSDPerMillion != nil {
-		v := *in.CachedInputUSDPerMillion
-		out.CachedInputUSDPerMillion = &v
-	}
-	if in.CacheCreationInputUSDPerMillion != nil {
-		v := *in.CacheCreationInputUSDPerMillion
-		out.CacheCreationInputUSDPerMillion = &v
-	}
-	if len(in.CacheCreationInputDetailUSDPerMillion) > 0 {
-		out.CacheCreationInputDetailUSDPerMillion = make(map[string]float64, len(in.CacheCreationInputDetailUSDPerMillion))
-		for key, value := range in.CacheCreationInputDetailUSDPerMillion {
-			out.CacheCreationInputDetailUSDPerMillion[normalizeDetailKey(key)] = value
-		}
-	}
 	return out
 }
 
 func cloneChatPricingRates(in ChatPricingRates) ChatPricingRates {
-	out := ChatPricingRates{
-		InputUSDPerMillion:  in.InputUSDPerMillion,
-		OutputUSDPerMillion: in.OutputUSDPerMillion,
+	return ChatPricingRates{
+		InputPerMillion:                       in.InputPerMillion,
+		OutputPerMillion:                      in.OutputPerMillion,
+		CachedInputPerMillion:                 cloneOptionalFloat64(in.CachedInputPerMillion),
+		CacheCreationInputPerMillion:          cloneOptionalFloat64(in.CacheCreationInputPerMillion),
+		CacheCreationInputDetailPerMillion:    cloneDetailRateMap(in.CacheCreationInputDetailPerMillion),
+		InputUSDPerMillion:                    in.InputUSDPerMillion,
+		OutputUSDPerMillion:                   in.OutputUSDPerMillion,
+		CachedInputUSDPerMillion:              cloneOptionalFloat64(in.CachedInputUSDPerMillion),
+		CacheCreationInputUSDPerMillion:       cloneOptionalFloat64(in.CacheCreationInputUSDPerMillion),
+		CacheCreationInputDetailUSDPerMillion: cloneDetailRateMap(in.CacheCreationInputDetailUSDPerMillion),
 	}
-	if in.CachedInputUSDPerMillion != nil {
-		value := *in.CachedInputUSDPerMillion
-		out.CachedInputUSDPerMillion = &value
+}
+
+type chatRatePairInput struct {
+	in, inUSD         float64
+	out, outUSD       float64
+	cached, cachedUSD *float64
+	creation          *float64
+	creationUSD       *float64
+	detail, detailUSD map[string]float64
+}
+
+func normalizePricingCurrency(currency string) (string, error) {
+	trimmed := strings.ToUpper(strings.TrimSpace(currency))
+	switch trimmed {
+	case "", "USD":
+		return "USD", nil
+	case "CNY":
+		return "CNY", nil
+	default:
+		return "", fmt.Errorf("unsupported currency %q (supported: USD, CNY)", currency)
 	}
-	if in.CacheCreationInputUSDPerMillion != nil {
-		value := *in.CacheCreationInputUSDPerMillion
-		out.CacheCreationInputUSDPerMillion = &value
+}
+
+func resolveFloatRate(currency, genericField string, generic float64, usdField string, usd float64) (float64, error) {
+	if err := validateFiniteNonNegativePrice(genericField, generic); err != nil {
+		return 0, err
 	}
-	if len(in.CacheCreationInputDetailUSDPerMillion) > 0 {
-		out.CacheCreationInputDetailUSDPerMillion = make(map[string]float64, len(in.CacheCreationInputDetailUSDPerMillion))
-		for key, value := range in.CacheCreationInputDetailUSDPerMillion {
-			out.CacheCreationInputDetailUSDPerMillion[normalizeDetailKey(key)] = value
+	if err := validateFiniteNonNegativePrice(usdField, usd); err != nil {
+		return 0, err
+	}
+	if currency != "USD" && usd != 0 {
+		return 0, fmt.Errorf("%s cannot be used when currency is %q; use %s", usdField, currency, genericField)
+	}
+	if generic != 0 && usd != 0 {
+		return 0, fmt.Errorf("%s and %s cannot both be set", genericField, usdField)
+	}
+	if generic != 0 {
+		return generic, nil
+	}
+	return usd, nil
+}
+
+func resolveOptionalFloatRate(currency, genericField string, generic *float64, usdField string, usd *float64) (*float64, error) {
+	if generic != nil {
+		if err := validateFiniteNonNegativePrice(genericField, *generic); err != nil {
+			return nil, err
 		}
 	}
-	return out
+	if usd != nil {
+		if err := validateFiniteNonNegativePrice(usdField, *usd); err != nil {
+			return nil, err
+		}
+		if currency != "USD" {
+			return nil, fmt.Errorf("%s cannot be used when currency is %q; use %s", usdField, currency, genericField)
+		}
+	}
+	if generic != nil && usd != nil {
+		return nil, fmt.Errorf("%s and %s cannot both be set", genericField, usdField)
+	}
+	if generic != nil {
+		return generic, nil
+	}
+	return usd, nil
+}
+
+func resolveDetailRateMap(currency, genericField string, generic map[string]float64, usdField string, usd map[string]float64) (map[string]float64, error) {
+	if err := validateDetailRateMap(genericField, generic); err != nil {
+		return nil, err
+	}
+	if err := validateDetailRateMap(usdField, usd); err != nil {
+		return nil, err
+	}
+	if currency != "USD" && len(usd) > 0 {
+		return nil, fmt.Errorf("%s cannot be used when currency is %q; use %s", usdField, currency, genericField)
+	}
+	if len(generic) > 0 && len(usd) > 0 {
+		return nil, fmt.Errorf("%s and %s cannot both be set", genericField, usdField)
+	}
+	if len(generic) > 0 {
+		return generic, nil
+	}
+	return usd, nil
+}
+
+func validateDetailRateMap(field string, m map[string]float64) error {
+	for key, value := range m {
+		if strings.TrimSpace(key) == "" {
+			return fmt.Errorf("%s key is required", field)
+		}
+		if err := validateFiniteNonNegativePrice(fmt.Sprintf("%s[%q]", field, key), value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateFiniteNonNegativePrice(field string, value float64) error {
+	if err := validateFinitePrice(field, value); err != nil {
+		return err
+	}
+	if value < 0 {
+		return fmt.Errorf("%s must be >= 0", field)
+	}
+	return nil
+}
+
+func resolveChatRateFields(prefix, currency string, in chatRatePairInput) (chatPricingRates, error) {
+	inRate, err := resolveFloatRate(currency, prefix+"input_per_million", in.in, prefix+"input_usd_per_million", in.inUSD)
+	if err != nil {
+		return chatPricingRates{}, err
+	}
+	outRate, err := resolveFloatRate(currency, prefix+"output_per_million", in.out, prefix+"output_usd_per_million", in.outUSD)
+	if err != nil {
+		return chatPricingRates{}, err
+	}
+	cachedRate, err := resolveOptionalFloatRate(currency, prefix+"cached_input_per_million", in.cached, prefix+"cached_input_usd_per_million", in.cachedUSD)
+	if err != nil {
+		return chatPricingRates{}, err
+	}
+	creationRate, err := resolveOptionalFloatRate(currency, prefix+"cache_creation_input_per_million", in.creation, prefix+"cache_creation_input_usd_per_million", in.creationUSD)
+	if err != nil {
+		return chatPricingRates{}, err
+	}
+	detailMap, err := resolveDetailRateMap(currency, prefix+"cache_creation_input_detail_per_million", in.detail, prefix+"cache_creation_input_detail_usd_per_million", in.detailUSD)
+	if err != nil {
+		return chatPricingRates{}, err
+	}
+	return chatPricingRates{
+		Currency:                           currency,
+		InputPerMillion:                    inRate,
+		OutputPerMillion:                   outRate,
+		CachedInputPerMillion:              cachedRate,
+		CacheCreationInputPerMillion:       creationRate,
+		CacheCreationInputDetailPerMillion: detailMap,
+	}, nil
 }
 
 func validateChatPricingRule(rule ChatPricingRule) error {
 	if strings.TrimSpace(rule.Model) == "" {
 		return fmt.Errorf("model is required")
 	}
-	var err error
+	currency, err := normalizePricingCurrency(rule.Currency)
+	if err != nil {
+		return err
+	}
 	if len(rule.Tiers) > 0 {
 		if hasFlatChatPricingFields(rule) {
 			return fmt.Errorf("flat price fields and tiers cannot be mixed")
 		}
-		err = validateChatPricingTiers(rule.Tiers)
+		err = validateChatPricingTiers(currency, rule.Tiers)
 	} else {
-		err = validateChatPricingRates("", chatPricingRates{
-			InputUSDPerMillion:                    rule.InputUSDPerMillion,
-			OutputUSDPerMillion:                   rule.OutputUSDPerMillion,
-			CachedInputUSDPerMillion:              rule.CachedInputUSDPerMillion,
-			CacheCreationInputUSDPerMillion:       rule.CacheCreationInputUSDPerMillion,
-			CacheCreationInputDetailUSDPerMillion: rule.CacheCreationInputDetailUSDPerMillion,
+		_, err = resolveChatRateFields("", currency, chatRatePairInput{
+			in:          rule.InputPerMillion,
+			inUSD:       rule.InputUSDPerMillion,
+			out:         rule.OutputPerMillion,
+			outUSD:      rule.OutputUSDPerMillion,
+			cached:      rule.CachedInputPerMillion,
+			cachedUSD:   rule.CachedInputUSDPerMillion,
+			creation:    rule.CacheCreationInputPerMillion,
+			creationUSD: rule.CacheCreationInputUSDPerMillion,
+			detail:      rule.CacheCreationInputDetailPerMillion,
+			detailUSD:   rule.CacheCreationInputDetailUSDPerMillion,
 		})
 	}
 	if err != nil {
 		return err
 	}
 	if rule.PeakRates != nil {
-		return validateChatPricingRates("peak_rates.", chatPricingRates{
-			InputUSDPerMillion:                    rule.PeakRates.InputUSDPerMillion,
-			OutputUSDPerMillion:                   rule.PeakRates.OutputUSDPerMillion,
-			CachedInputUSDPerMillion:              rule.PeakRates.CachedInputUSDPerMillion,
-			CacheCreationInputUSDPerMillion:       rule.PeakRates.CacheCreationInputUSDPerMillion,
-			CacheCreationInputDetailUSDPerMillion: rule.PeakRates.CacheCreationInputDetailUSDPerMillion,
+		_, err = resolveChatRateFields("peak_rates.", currency, chatRatePairInput{
+			in:          rule.PeakRates.InputPerMillion,
+			inUSD:       rule.PeakRates.InputUSDPerMillion,
+			out:         rule.PeakRates.OutputPerMillion,
+			outUSD:      rule.PeakRates.OutputUSDPerMillion,
+			cached:      rule.PeakRates.CachedInputPerMillion,
+			cachedUSD:   rule.PeakRates.CachedInputUSDPerMillion,
+			creation:    rule.PeakRates.CacheCreationInputPerMillion,
+			creationUSD: rule.PeakRates.CacheCreationInputUSDPerMillion,
+			detail:      rule.PeakRates.CacheCreationInputDetailPerMillion,
+			detailUSD:   rule.PeakRates.CacheCreationInputDetailUSDPerMillion,
 		})
+		return err
 	}
 	return nil
 }
@@ -782,60 +1037,45 @@ func validateImagePricingRule(rule ImagePricingRule) error {
 	if strings.TrimSpace(rule.Model) == "" {
 		return fmt.Errorf("model is required")
 	}
-	if err := validateFinitePrice("text_input_usd_per_million", rule.TextInputUSDPerMillion); err != nil {
+	currency, err := normalizePricingCurrency(rule.Currency)
+	if err != nil {
 		return err
 	}
-	if err := validateFinitePrice("image_input_usd_per_million", rule.ImageInputUSDPerMillion); err != nil {
+	if _, err := resolveFloatRate(currency, "text_input_per_million", rule.TextInputPerMillion, "text_input_usd_per_million", rule.TextInputUSDPerMillion); err != nil {
 		return err
 	}
-	if err := validateFinitePrice("output_usd_per_million", rule.OutputUSDPerMillion); err != nil {
+	if _, err := resolveFloatRate(currency, "image_input_per_million", rule.ImageInputPerMillion, "image_input_usd_per_million", rule.ImageInputUSDPerMillion); err != nil {
 		return err
 	}
-	if rule.TextOutputUSDPerMillion != nil {
-		if err := validateFinitePrice("text_output_usd_per_million", *rule.TextOutputUSDPerMillion); err != nil {
-			return err
-		}
-		if *rule.TextOutputUSDPerMillion < 0 {
-			return fmt.Errorf("text_output_usd_per_million must be >= 0")
-		}
+	if _, err := resolveFloatRate(currency, "output_per_million", rule.OutputPerMillion, "output_usd_per_million", rule.OutputUSDPerMillion); err != nil {
+		return err
 	}
-	if rule.TextInputUSDPerMillion < 0 {
-		return fmt.Errorf("text_input_usd_per_million must be >= 0")
+	if _, err := resolveOptionalFloatRate(currency, "text_output_per_million", rule.TextOutputPerMillion, "text_output_usd_per_million", rule.TextOutputUSDPerMillion); err != nil {
+		return err
 	}
-	if rule.ImageInputUSDPerMillion < 0 {
-		return fmt.Errorf("image_input_usd_per_million must be >= 0")
+	if _, err := resolveOptionalFloatRate(currency, "cached_text_input_per_million", rule.CachedTextInputPerMillion, "cached_text_input_usd_per_million", rule.CachedTextInputUSDPerMillion); err != nil {
+		return err
 	}
-	if rule.OutputUSDPerMillion < 0 {
-		return fmt.Errorf("output_usd_per_million must be >= 0")
-	}
-	if rule.CachedTextInputUSDPerMillion != nil {
-		if err := validateFinitePrice("cached_text_input_usd_per_million", *rule.CachedTextInputUSDPerMillion); err != nil {
-			return err
-		}
-		if *rule.CachedTextInputUSDPerMillion < 0 {
-			return fmt.Errorf("cached_text_input_usd_per_million must be >= 0")
-		}
-	}
-	if rule.CachedImageInputUSDPerMillion != nil {
-		if err := validateFinitePrice("cached_image_input_usd_per_million", *rule.CachedImageInputUSDPerMillion); err != nil {
-			return err
-		}
-		if *rule.CachedImageInputUSDPerMillion < 0 {
-			return fmt.Errorf("cached_image_input_usd_per_million must be >= 0")
-		}
+	if _, err := resolveOptionalFloatRate(currency, "cached_image_input_per_million", rule.CachedImageInputPerMillion, "cached_image_input_usd_per_million", rule.CachedImageInputUSDPerMillion); err != nil {
+		return err
 	}
 	return nil
 }
 
 func hasFlatChatPricingFields(rule ChatPricingRule) bool {
-	return rule.InputUSDPerMillion != 0 ||
+	return rule.InputPerMillion != 0 ||
+		rule.OutputPerMillion != 0 ||
+		rule.CachedInputPerMillion != nil ||
+		rule.CacheCreationInputPerMillion != nil ||
+		len(rule.CacheCreationInputDetailPerMillion) > 0 ||
+		rule.InputUSDPerMillion != 0 ||
 		rule.OutputUSDPerMillion != 0 ||
 		rule.CachedInputUSDPerMillion != nil ||
 		rule.CacheCreationInputUSDPerMillion != nil ||
 		len(rule.CacheCreationInputDetailUSDPerMillion) > 0
 }
 
-func validateChatPricingTiers(tiers []ChatPricingTier) error {
+func validateChatPricingTiers(currency string, tiers []ChatPricingTier) error {
 	if len(tiers) == 0 {
 		return fmt.Errorf("tiers must not be empty")
 	}
@@ -843,12 +1083,17 @@ func validateChatPricingTiers(tiers []ChatPricingTier) error {
 	var prevMax *int
 	for i, tier := range tiers {
 		prefix := fmt.Sprintf("tiers[%d].", i)
-		if err := validateChatPricingRates(prefix, chatPricingRates{
-			InputUSDPerMillion:                    tier.InputUSDPerMillion,
-			OutputUSDPerMillion:                   tier.OutputUSDPerMillion,
-			CachedInputUSDPerMillion:              tier.CachedInputUSDPerMillion,
-			CacheCreationInputUSDPerMillion:       tier.CacheCreationInputUSDPerMillion,
-			CacheCreationInputDetailUSDPerMillion: tier.CacheCreationInputDetailUSDPerMillion,
+		if _, err := resolveChatRateFields(prefix, currency, chatRatePairInput{
+			in:          tier.InputPerMillion,
+			inUSD:       tier.InputUSDPerMillion,
+			out:         tier.OutputPerMillion,
+			outUSD:      tier.OutputUSDPerMillion,
+			cached:      tier.CachedInputPerMillion,
+			cachedUSD:   tier.CachedInputUSDPerMillion,
+			creation:    tier.CacheCreationInputPerMillion,
+			creationUSD: tier.CacheCreationInputUSDPerMillion,
+			detail:      tier.CacheCreationInputDetailPerMillion,
+			detailUSD:   tier.CacheCreationInputDetailUSDPerMillion,
 		}); err != nil {
 			return err
 		}
@@ -869,49 +1114,6 @@ func validateChatPricingTiers(tiers []ChatPricingTier) error {
 		prevMax = &v
 	}
 
-	return nil
-}
-
-func validateChatPricingRates(prefix string, rates chatPricingRates) error {
-	if err := validateFinitePrice(prefix+"input_usd_per_million", rates.InputUSDPerMillion); err != nil {
-		return err
-	}
-	if err := validateFinitePrice(prefix+"output_usd_per_million", rates.OutputUSDPerMillion); err != nil {
-		return err
-	}
-	if rates.InputUSDPerMillion < 0 {
-		return fmt.Errorf("%sinput_usd_per_million must be >= 0", prefix)
-	}
-	if rates.OutputUSDPerMillion < 0 {
-		return fmt.Errorf("%soutput_usd_per_million must be >= 0", prefix)
-	}
-	if rates.CachedInputUSDPerMillion != nil {
-		if err := validateFinitePrice(prefix+"cached_input_usd_per_million", *rates.CachedInputUSDPerMillion); err != nil {
-			return err
-		}
-		if *rates.CachedInputUSDPerMillion < 0 {
-			return fmt.Errorf("%scached_input_usd_per_million must be >= 0", prefix)
-		}
-	}
-	if rates.CacheCreationInputUSDPerMillion != nil {
-		if err := validateFinitePrice(prefix+"cache_creation_input_usd_per_million", *rates.CacheCreationInputUSDPerMillion); err != nil {
-			return err
-		}
-		if *rates.CacheCreationInputUSDPerMillion < 0 {
-			return fmt.Errorf("%scache_creation_input_usd_per_million must be >= 0", prefix)
-		}
-	}
-	for key, value := range rates.CacheCreationInputDetailUSDPerMillion {
-		if strings.TrimSpace(key) == "" {
-			return fmt.Errorf("%scache_creation_input_detail_usd_per_million key is required", prefix)
-		}
-		if err := validateFinitePrice(fmt.Sprintf("%scache_creation_input_detail_usd_per_million[%q]", prefix, key), value); err != nil {
-			return err
-		}
-		if value < 0 {
-			return fmt.Errorf("%scache_creation_input_detail_usd_per_million[%q] must be >= 0", prefix, key)
-		}
-	}
 	return nil
 }
 

@@ -303,6 +303,10 @@ func buildChatParams(req *chat.Request, defaultModel string, route chatRoute) (o
 			return openai.ChatCompletionNewParams{}, err
 		}
 	}
+	if modelcompat.IsMiniMaxM3OrLater(model) && !param.IsOmitted(params.ToolChoice) &&
+		!(params.ToolChoice.OfAuto.Valid() && params.ToolChoice.OfAuto.Value == string(openai.ChatCompletionToolChoiceOptionAutoAuto)) {
+		return openai.ChatCompletionNewParams{}, fmt.Errorf("minimax model %q supports only tool choice auto", model)
+	}
 	applyModelParameterOverlay(&params, openAIOptions.HasKey("prompt_cache_options"), route)
 
 	return params, nil
@@ -387,8 +391,8 @@ func applyModelParameterOverlay(params *openai.ChatCompletionNewParams, hasPromp
 		params.PresencePenalty = param.Opt[float64]{}
 		params.FrequencyPenalty = param.Opt[float64]{}
 	}
-	if modelcompat.IsGemini4(model) {
-		// Gemini 4 ignores temperature and top_p; omit them rather than imply control.
+	if modelcompat.IsGemini4(model) || modelcompat.IsMiniMaxM3OrLater(model) {
+		// Gemini 4 and MiniMax M3/M4 fix temperature and top_p; omit them rather than imply control.
 		params.Temperature = param.Opt[float64]{}
 		params.TopP = param.Opt[float64]{}
 	}
@@ -420,6 +424,7 @@ func useMaxCompletionTokens(model string) bool {
 	return strings.HasPrefix(model, "gpt") ||
 		modelcompat.IsKimiK3(model) ||
 		modelcompat.IsMuse(model) ||
+		modelcompat.IsMiniMaxM3OrLater(model) ||
 		strings.HasPrefix(model, "o1") ||
 		strings.HasPrefix(model, "o3") ||
 		strings.HasPrefix(model, "o4")

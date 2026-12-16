@@ -1,17 +1,36 @@
 # Example pricing catalog for uniai.
 #
-# Latest refresh on 2026-12-15:
-# - MiniMax (`inference_provider: minimax`): added MiniMax-M4 ($0.80 input /
-#   $3.10 output / $0.05 cached input per million tokens), MiniMax-M4-Highspeed
-#   ($1.60 / $6.20 / $0.10), and MiniMax-M3.1-Flash ($0.15 / $0.60 / $0.015).
-#   No cache-write rate is published for M4, M4-Highspeed, M3.1-Flash, or M3;
-#   if a response reports cache-creation tokens, supply a pricing override.
-#   MiniMax-M3 (legacy, >512000 tier) is kept unchanged. MiniMax-M2.7(+highspeed),
-#   MiniMax-M2.5(+highspeed), M2-her, MiniMax-M2.1(+highspeed), and MiniMax-M2
-#   were retired on 2026-11-18; their entries are retained as historical records.
-#   Sources (checked 2026-12-15):
-#   https://platform.minimax.io/docs/guides/pricing-paygo.md and
-#   https://platform.minimax.io/docs/faq/models.md.
+# Latest refresh on 2026-12-16:
+# - Native CNY pricing (`currency: CNY`, generic `*_per_million`, `per_minute`,
+#   `per_hour`, and `per_million_characters` fields) for Volcengine Ark (`ark`),
+#   Doubao Speech ASR (`doubao_speech`), MiniMax China (`minimax_cn` Chat, TTS,
+#   and ASR), and DeepSeek China (`deepseek_cn`), plus MiniMax M4 / M3.1-Flash
+#   international USD rates under `minimax`:
+#   - Volcengine Ark standard online text rates (`doubao-seed-evolving`,
+#     `doubao-seed-2-2-turbo-261215`, `doubao-seed-2-1-*`, `doubao-seed-2-0-*`,
+#     `doubao-seed-character-*`, `doubao-seed-translation-250915`), taking 1K as
+#     1024 tokens (32K = 32768, 128K = 131072). Cache storage (0.017 CNY per
+#     million tokens per hour), audio input, Fast/Flex/Batch tiers, and Coding /
+#     Agent Plan subscriptions are not modelled. Sources:
+#     https://docs.volcengine.com/docs/82379/1544106 (updated 2026-12-15) and
+#     https://docs.volcengine.com/docs/82379/1330310.
+#   - Doubao Speech file recognition pay-as-you-go rates (`volc.seedasr.auc`
+#     0.80 CNY/hour, `volc.bigasr.auc` 2.30 CNY/hour, `volc.bigasr.auc_turbo`
+#     4.50 CNY/hour). TTS 3.0 reports no usage and remains unpriced. Source:
+#     https://docs.volcengine.com/docs/doubao-voice/billing-instructions.
+#   - MiniMax China (`minimax_cn`, CNY) and International (`minimax`, USD)
+#     pay-as-you-go rates for `MiniMax-M4`, `MiniMax-M4-Highspeed`,
+#     `MiniMax-M3.1-Flash`, `MiniMax-M3`, MiniMax China's hosted `DeepSeek-Flash`,
+#     and MiniMax TTS (`speech-2.8-hd`, `speech-2.8-turbo`, `speech-2.6-hd`,
+#     `speech-2.6-turbo`) and ASR (`asr-1.0`). M3 priority tier (1.5x),
+#     web_search, and M Plan subscriptions are not modelled. Retired M2.x models
+#     (2026-11-18) are kept under `minimax` as historical records only. Sources:
+#     https://platform.minimaxi.com/docs/guides/pricing-paygo and
+#     https://platform.minimax.io/docs/guides/pricing-paygo.
+#   - DeepSeek China (`deepseek_cn`, CNY) off-peak and peak rates for
+#     `deepseek-flash` (updated 2026-12-14 to `DeepSeek-V4.1-Flash-1214`) and
+#     `deepseek-v4-pro`. Source:
+#     https://api-docs.deepseek.com/zh-cn/quick_start/pricing.
 #
 # Previous refresh on 2026-12-12:
 # - GPT-6.3 Astra (`gpt-6.3-astra`, released 2026-12-11) standard rates, 30-minute
@@ -198,9 +217,11 @@
 # - Moonshot Kimi: https://platform.kimi.ai/docs/pricing/chat
 # - Moonshot Kimi K3: https://platform.kimi.ai/docs/pricing/chat-k3
 # - Moonshot Kimi K2.7 Code: https://platform.kimi.ai/docs/pricing/chat-k27-code
-# - MiniMax: https://platform.minimax.io/docs/guides/pricing-paygo.md
-# - MiniMax model lifecycle / retirements: https://platform.minimax.io/docs/faq/models.md
-# - DeepSeek: https://api-docs.deepseek.com/quick_start/pricing/
+# - MiniMax (USD): https://platform.minimax.io/docs/guides/pricing-paygo
+# - MiniMax (CNY): https://platform.minimaxi.com/docs/guides/pricing-paygo
+# - MiniMax model lifecycle / retirements: https://platform.minimax.io/docs/faq/models
+# - DeepSeek (USD): https://api-docs.deepseek.com/quick_start/pricing/
+# - DeepSeek (CNY): https://api-docs.deepseek.com/zh-cn/quick_start/pricing/
 # - DeepSeek change log: https://api-docs.deepseek.com/updates/
 # - xAI: https://docs.x.ai/developers/models
 # - xAI pricing: https://docs.x.ai/developers/pricing
@@ -262,13 +283,16 @@
 #   client's driver/provider name. Callers can optionally pass an explicit
 #   `inference_provider` hint. If that provider exists in the catalog, matching
 #   stays within that provider. Otherwise lookup falls back to model-only matching.
-# - DeepSeek `deepseek-flash` serves V4.1 Flash-1017. Legacy `deepseek-v4-flash`
-#   and `deepseek-v4-flash-vision-exp` route to it at the same rates.
-#   `deepseek-v4.1-flash` is the versioned name other hosts use for it, as in
-#   `deepseek-ai/DeepSeek-V4.1-Flash`; it and the dated `deepseek-v4.1-flash-1017`
-#   are priced at DeepSeek's direct rates, not the host's own.
-#   `deepseek-v4-pro` serves V4-Pro-0813. The retired
-#   `deepseek-chat` and `deepseek-reasoner` model names are not pricing aliases.
+# - DeepSeek `deepseek-flash` serves V4.1 Flash-1214 (updated 2026-12-14). Legacy
+#   `deepseek-v4-flash` and `deepseek-v4-flash-vision-exp` route to it at the same
+#   rates. `deepseek-v4.1-flash` is the versioned name other hosts use for it, as
+#   in `deepseek-ai/DeepSeek-V4.1-Flash`; it and the dated
+#   `deepseek-v4.1-flash-1214` / `deepseek-v4.1-flash-1017` IDs are priced at
+#   DeepSeek's direct rates, not the host's own. `deepseek-v4-pro` serves
+#   V4-Pro-0813. The retired `deepseek-chat` and `deepseek-reasoner` model names
+#   are not pricing aliases. Use `inference_provider: deepseek` for USD accounts
+#   and `inference_provider: deepseek_cn` (or `Provider: "deepseek_cn"`) for CNY
+#   accounts.
 # - Direct DeepSeek flat fields contain off-peak rates and `peak_rates` contains peak
 #   rates. Callers decide which rate set applies.
 # - GLM-5.3-Flash uses standard input/cached/output rates of $0.15/$0.03/$0.50
@@ -292,19 +316,22 @@ pricing_references:
     cohere: "https://docs.cohere.com/docs/how-does-cohere-pricing-work"
     zai: "https://docs.z.ai/guides/overview/pricing"
     moonshot: "https://platform.kimi.ai/docs/pricing/chat"
-    minimax: "https://platform.minimax.io/docs/guides/pricing-paygo.md"
+    minimax: "https://platform.minimax.io/docs/guides/pricing-paygo"
+    minimax_cn: "https://platform.minimaxi.com/docs/guides/pricing-paygo"
     deepseek: "https://api-docs.deepseek.com/quick_start/pricing/"
+    deepseek_cn: "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/"
     xai: "https://docs.x.ai/developers/models"
     groq: "https://console.groq.com/docs/models"
     meta: "https://dev.meta.ai/docs/pricing-rate-limits"
     cloudflare: "https://developers.cloudflare.com/workers-ai/platform/pricing/"
     sakana: "https://console.sakana.ai/pricing"
     qwen: "https://www.alibabacloud.com/help/en/model-studio/model-pricing"
-    # BytePlus ModelArk USD pricing, used for the `ark` entries.
+    # BytePlus ModelArk USD pricing, used for the `ark` regional `seed-*` entries.
     ark: "https://docs.byteplus.com/en/docs/modelark/model-pricing"
-    # Volcengine CNY pricing; not used for catalog entries (USD only, no
-    # currency conversion). Volcengine doubao-* IDs are unpriced.
-    doubao: "https://www.volcengine.com/docs/82379/1544106"
+    # Volcengine Ark CNY pricing, used for the `ark` `doubao-*` entries (`currency: CNY`).
+    doubao: "https://docs.volcengine.com/docs/82379/1544106"
+    # Volcengine Doubao Speech CNY pricing, used for `doubao_speech` ASR entries.
+    doubao_speech: "https://docs.volcengine.com/docs/doubao-voice/billing-instructions"
 
 evaluate:
   # Decisions standard input pricing, verified 2026-10-13:
@@ -445,23 +472,22 @@ image:
 # - Shutdowns: whisper-1 and the gpt-4o transcribe models on 2027-02-26,
 #   gpt-4o-mini-transcribe-2025-03-20 on 2027-01-20. tts-1, tts-1-hd and
 #   gpt-4o-mini-tts shut down on 2027-01-06 and are not used by uniai.
-# - Doubao Speech (doubao_speech, doubao-seed-tts-3.0) has no entry. Checked on
-#   2026-12-08 against
+# - Doubao Speech TTS (doubao_speech, doubao-seed-tts-3.0) has no entry. Checked
+#   on 2026-12-16 against
 #   https://docs.volcengine.com/docs/doubao-voice/billing-instructions: it is
 #   billed at 1.5 CNY per 10,000 characters (a Chinese character counts as 2),
-#   which this USD token/minute catalog cannot express, and its responses
-#   report no usage.
-# - Doubao Speech file recognition (Client.Audio and Client.AudioTask,
-#   provider doubao_speech) is not listed. Checked 2026-12-08: Volcengine bills it in CNY per audio
-#   duration with no USD price page, and this catalog does not convert CNY.
-#   To price it, add a rule with inference_provider: doubao_speech, the
-#   resource ID (volc.seedasr.auc, volc.bigasr.auc or volc.bigasr.auc_turbo)
-#   as the model, and usd_per_minute.
-# - MiniMax speech and ASR (provider minimax) checked on 2026-12-15 against
-#   https://platform.minimax.io/docs/guides/pricing-paygo:
-#   speech-2.8-hd and speech-2.6-hd are $100 per 1M characters;
-#   speech-2.8-turbo and speech-2.6-turbo are $60 per 1M characters;
-#   asr-1.0 is $0.38 per audio hour ($0.38 / 60 per minute).
+#   and its streaming responses report no usage.
+# - Doubao Speech file recognition (Client.Audio and Client.AudioTask, provider
+#   doubao_speech) uses Volcengine's pay-as-you-go CNY per-hour rates, checked
+#   2026-12-16 against https://docs.volcengine.com/docs/doubao-voice/billing-instructions.
+#   Prepaid duration packages are cheaper and need an override.
+# - MiniMax speech and ASR: International (`minimax`, USD, checked 2026-12-15
+#   against https://platform.minimax.io/docs/guides/pricing-paygo) and China
+#   (`minimax_cn`, CNY, checked 2026-12-16 against
+#   https://platform.minimaxi.com/docs/guides/pricing-paygo):
+#   speech-2.8-hd and speech-2.6-hd are $100 / ¥350 per 1M characters;
+#   speech-2.8-turbo and speech-2.6-turbo are $60 / ¥200 per 1M characters;
+#   asr-1.0 is $0.38 / ¥2.50 per audio hour.
 #   speech-02-hd and speech-02-turbo are not included; supply an override if needed.
 audio:
   - inference_provider: openai
@@ -504,7 +530,7 @@ audio:
   - inference_provider: openai
     model: gpt-transcribe
     usd_per_minute: 0.0045
-  # MiniMax (checked 2026-12-15: https://platform.minimax.io/docs/guides/pricing-paygo)
+  # MiniMax International (USD, checked 2026-12-15: https://platform.minimax.io/docs/guides/pricing-paygo)
   - inference_provider: minimax
     model: speech-2.8-hd
     usd_per_million_characters: 100
@@ -520,6 +546,40 @@ audio:
   - inference_provider: minimax
     model: asr-1.0
     usd_per_minute: 0.006333333333333333 # $0.38 / audio hour
+  # MiniMax China (CNY, checked 2026-12-16: https://platform.minimaxi.com/docs/guides/pricing-paygo)
+  - inference_provider: minimax_cn
+    currency: CNY
+    model: speech-2.8-hd
+    per_million_characters: 350 # 3.50 CNY / 10,000 characters
+  - inference_provider: minimax_cn
+    currency: CNY
+    model: speech-2.8-turbo
+    per_million_characters: 200 # 2.00 CNY / 10,000 characters
+  - inference_provider: minimax_cn
+    currency: CNY
+    model: speech-2.6-hd
+    per_million_characters: 350
+  - inference_provider: minimax_cn
+    currency: CNY
+    model: speech-2.6-turbo
+    per_million_characters: 200
+  - inference_provider: minimax_cn
+    currency: CNY
+    model: asr-1.0
+    per_hour: 2.50
+  # Doubao Speech ASR (CNY, checked 2026-12-16: https://docs.volcengine.com/docs/doubao-voice/billing-instructions)
+  - inference_provider: doubao_speech
+    currency: CNY
+    model: volc.seedasr.auc
+    per_hour: 0.80
+  - inference_provider: doubao_speech
+    currency: CNY
+    model: volc.bigasr.auc
+    per_hour: 2.30
+  - inference_provider: doubao_speech
+    currency: CNY
+    model: volc.bigasr.auc_turbo
+    per_hour: 4.50
 
 chat:
   # OpenAI
@@ -1213,7 +1273,9 @@ chat:
     cached_input_usd_per_million: 0.15
     output_usd_per_million: 2.50
 
-  # MiniMax (checked 2026-12-15: https://platform.minimax.io/docs/guides/pricing-paygo.md)
+  # MiniMax International (USD), verified 2026-12-16:
+  # https://platform.minimax.io/docs/guides/pricing-paygo
+  # Listed before `minimax_cn` so unhinted model-only lookups default to USD.
   - inference_provider: minimax
     model: MiniMax-M4
     input_usd_per_million: 0.80
@@ -1294,6 +1356,7 @@ chat:
     model: deepseek-flash
     aliases:
       - deepseek-v4.1-flash
+      - deepseek-v4.1-flash-1214
       - deepseek-v4.1-flash-1017
       - deepseek-v4-flash
       - deepseek-v4-flash-vision-exp
@@ -1472,6 +1535,201 @@ chat:
       - input_usd_per_million: 0.30
         cached_input_usd_per_million: 0.012
         output_usd_per_million: 1.50
+
+  # MiniMax China (CNY), verified 2026-12-16:
+  # https://platform.minimaxi.com/docs/guides/pricing-paygo
+  # Placed after primary first-party USD vendors so unhinted model-only lookups
+  # (such as MiniMax-M3 or DeepSeek-Flash) default to USD. Auto-selected by
+  # Client.Chat when the base URL uses minimaxi.com, minimax.cn, or minimax.chat,
+  # or explicitly with WithInferenceProvider("minimax_cn"). M2.x models retired
+  # on 2026-11-18 and have no published CNY rates on this page.
+  - inference_provider: minimax_cn
+    currency: CNY
+    model: MiniMax-M4
+    input_per_million: 5.00
+    cached_input_per_million: 0.30
+    output_per_million: 20.00
+  - inference_provider: minimax_cn
+    currency: CNY
+    model: MiniMax-M4-Highspeed
+    input_per_million: 10.00
+    cached_input_per_million: 0.60
+    output_per_million: 40.00
+  - inference_provider: minimax_cn
+    currency: CNY
+    model: MiniMax-M3.1-Flash
+    input_per_million: 1.00
+    cached_input_per_million: 0.10
+    output_per_million: 4.00
+  - inference_provider: minimax_cn
+    currency: CNY
+    model: MiniMax-M3
+    tiers:
+      - max_input_tokens: 512000
+        input_per_million: 2.10
+        cached_input_per_million: 0.42
+        output_per_million: 8.40
+      - input_per_million: 4.20
+        cached_input_per_million: 0.84
+        output_per_million: 16.80
+  - inference_provider: minimax_cn
+    currency: CNY
+    model: DeepSeek-Flash
+    input_per_million: 1.00
+    cached_input_per_million: 0.02
+    output_per_million: 4.00
+    peak_rates:
+      input_per_million: 2.00
+      cached_input_per_million: 0.04
+      output_per_million: 8.00
+
+  # DeepSeek China (CNY), verified 2026-12-16:
+  # https://api-docs.deepseek.com/zh-cn/quick_start/pricing
+  # Off-peak rates are half of peak rates (Beijing Time Mon-Fri 09:00-12:00 and
+  # 14:00-18:00, excluding Chinese public holidays). Selected automatically by
+  # Provider: "deepseek_cn" or explicitly via WithInferenceProvider("deepseek_cn").
+  - inference_provider: deepseek_cn
+    currency: CNY
+    model: deepseek-flash
+    aliases:
+      - deepseek-v4.1-flash
+      - deepseek-v4.1-flash-1214
+      - deepseek-v4.1-flash-1017
+      - deepseek-v4-flash
+      - deepseek-v4-flash-vision-exp
+    input_per_million: 1.00
+    cached_input_per_million: 0.02
+    output_per_million: 4.00
+    peak_rates:
+      input_per_million: 2.00
+      cached_input_per_million: 0.04
+      output_per_million: 8.00
+  - inference_provider: deepseek_cn
+    currency: CNY
+    model: deepseek-v4-pro
+    input_per_million: 4.50
+    cached_input_per_million: 0.15
+    output_per_million: 13.50
+    peak_rates:
+      input_per_million: 9.00
+      cached_input_per_million: 0.30
+      output_per_million: 27.00
+
+  # Volcengine Ark (Doubao, CNY), standard online rates, verified 2026-12-16:
+  # https://docs.volcengine.com/docs/82379/1544106 (updated 2026-12-15) and
+  # https://docs.volcengine.com/docs/82379/1330310.
+  # Tiers are by prompt length: [0, 32K], (32K, 128K], and (128K, 256K]; K taken
+  # as 1024 (32768 and 131072). Cache storage (0.017 CNY per million tokens per
+  # hour), audio input, Fast, Flex, and Batch rates are not modelled; ark
+  # requests on a non-standard service_tier get no estimate.
+  - inference_provider: ark
+    currency: CNY
+    model: doubao-seed-evolving
+    input_per_million: 3.00
+    cached_input_per_million: 0.15
+    output_per_million: 15.00
+  - inference_provider: ark
+    currency: CNY
+    model: doubao-seed-2-2-turbo-261215
+    input_per_million: 3.00
+    cached_input_per_million: 0.15
+    output_per_million: 15.00
+  - inference_provider: ark
+    currency: CNY
+    model: doubao-seed-2-1-pro-260915
+    input_per_million: 6.00
+    cached_input_per_million: 1.20
+    output_per_million: 30.00
+  - inference_provider: ark
+    currency: CNY
+    model: doubao-seed-2-1-pro-260628
+    input_per_million: 6.00
+    cached_input_per_million: 1.20
+    output_per_million: 30.00
+  - inference_provider: ark
+    currency: CNY
+    model: doubao-seed-2-1-lite-260915
+    input_per_million: 0.80
+    cached_input_per_million: 0.16
+    output_per_million: 2.70
+  - inference_provider: ark
+    currency: CNY
+    model: doubao-seed-2-1-turbo-260628
+    input_per_million: 3.00
+    cached_input_per_million: 0.60
+    output_per_million: 15.00
+  - inference_provider: ark
+    currency: CNY
+    model: doubao-seed-2-0-pro-260215
+    tiers:
+      - max_input_tokens: 32768
+        input_per_million: 3.20
+        cached_input_per_million: 0.64
+        output_per_million: 16.00
+      - max_input_tokens: 131072
+        input_per_million: 4.80
+        cached_input_per_million: 0.96
+        output_per_million: 24.00
+      - input_per_million: 9.60
+        cached_input_per_million: 1.92
+        output_per_million: 48.00
+  - inference_provider: ark
+    currency: CNY
+    model: doubao-seed-2-0-lite-260428
+    tiers:
+      - max_input_tokens: 32768
+        input_per_million: 0.60
+        cached_input_per_million: 0.12
+        output_per_million: 3.60
+      - max_input_tokens: 131072
+        input_per_million: 0.90
+        cached_input_per_million: 0.18
+        output_per_million: 5.40
+      - input_per_million: 1.80
+        cached_input_per_million: 0.36
+        output_per_million: 10.80
+  - inference_provider: ark
+    currency: CNY
+    model: doubao-seed-2-0-mini-260428
+    tiers:
+      - max_input_tokens: 32768
+        input_per_million: 0.20
+        cached_input_per_million: 0.04
+        output_per_million: 2.00
+      - max_input_tokens: 131072
+        input_per_million: 0.40
+        cached_input_per_million: 0.08
+        output_per_million: 4.00
+      - input_per_million: 0.80
+        cached_input_per_million: 0.16
+        output_per_million: 8.00
+  - inference_provider: ark
+    currency: CNY
+    model: doubao-seed-character-260628
+    tiers:
+      - max_input_tokens: 32768
+        input_per_million: 0.80
+        cached_input_per_million: 0.16
+        output_per_million: 2.00
+      - input_per_million: 1.20
+        cached_input_per_million: 0.16
+        output_per_million: 6.00
+  - inference_provider: ark
+    currency: CNY
+    model: doubao-seed-character-251128
+    tiers:
+      - max_input_tokens: 32768
+        input_per_million: 0.80
+        cached_input_per_million: 0.16
+        output_per_million: 2.00
+      - input_per_million: 1.20
+        cached_input_per_million: 0.16
+        output_per_million: 6.00
+  - inference_provider: ark
+    currency: CNY
+    model: doubao-seed-translation-250915
+    input_per_million: 1.20
+    output_per_million: 3.60
 
   # BytePlus ModelArk (Seed), standard rates, verified 2026-12-08:
   # https://docs.byteplus.com/en/docs/modelark/model-pricing

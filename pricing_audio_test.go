@@ -189,37 +189,57 @@ func TestDefaultPricingCatalogMiniMaxAudioRates(t *testing.T) {
 		model      string
 		characters int
 		seconds    float64
-		wantTotal  float64
+		wantUSD    float64
+		wantCNY    float64
 	}{
-		{"speech-2.8-hd", 12345, 9.5, roundUSD(12345 * 100.0 / 1_000_000)},
-		{"speech-2.8-turbo", 50000, 30.0, 3.0},
-		{"speech-2.6-hd", 1, 0.2, 0.0001},
-		{"speech-2.6-turbo", 333333, 120.0, roundUSD(333333 * 60.0 / 1_000_000)},
+		{"speech-2.8-hd", 12345, 9.5, roundUSD(12345 * 100.0 / 1_000_000), roundUSD(12345 * 350.0 / 1_000_000)},
+		{"speech-2.8-turbo", 50000, 30.0, 3.0, 10.0},
+		{"speech-2.6-hd", 1, 0.2, 0.0001, 0.00035},
+		{"speech-2.6-turbo", 333333, 120.0, roundUSD(333333 * 60.0 / 1_000_000), roundUSD(333333 * 200.0 / 1_000_000)},
 	}
 	for _, tt := range charTests {
 		t.Run(tt.model, func(t *testing.T) {
-			// Both Characters and Seconds are set; Type="characters" must price by USDPerMillionCharacters.
+			// Both Characters and Seconds are set; Type="characters" must price by character rate.
 			cost, ok := catalog.EstimateAudioCostWithInferenceProvider("minimax", tt.model, audio.Usage{
 				Type:       "characters",
 				Characters: tt.characters,
 				Seconds:    tt.seconds,
 			})
 			if !ok {
-				t.Fatalf("no price for %s", tt.model)
+				t.Fatalf("no USD price for %s", tt.model)
 			}
-			if cost.Input != tt.wantTotal || cost.Total != tt.wantTotal || cost.Currency != "USD" || !cost.Estimated {
-				t.Fatalf("cost = %+v, want %v", cost, tt.wantTotal)
+			if cost.Input != tt.wantUSD || cost.Total != tt.wantUSD || cost.Currency != "USD" || !cost.Estimated {
+				t.Fatalf("USD cost = %+v, want %v", cost, tt.wantUSD)
+			}
+
+			cnyCost, ok := catalog.EstimateAudioCostWithInferenceProvider("minimax_cn", tt.model, audio.Usage{
+				Type:       "characters",
+				Characters: tt.characters,
+				Seconds:    tt.seconds,
+			})
+			if !ok {
+				t.Fatalf("no CNY price for %s", tt.model)
+			}
+			if cnyCost.Input != tt.wantCNY || cnyCost.Total != tt.wantCNY || cnyCost.Currency != "CNY" || !cnyCost.Estimated {
+				t.Fatalf("CNY cost = %+v, want %v", cnyCost, tt.wantCNY)
 			}
 		})
 	}
 
-	// asr-1.0: $0.38 / audio hour.
+	// asr-1.0: $0.38 / audio hour (USD) and ¥2.50 / audio hour (CNY).
 	cost, ok := catalog.EstimateAudioCostWithInferenceProvider("minimax", "asr-1.0", audio.Usage{
 		Type:    "duration",
 		Seconds: 3600,
 	})
 	if !ok || math.Abs(cost.Total-0.38) > 1e-9 || math.Abs(cost.Input-0.38) > 1e-9 {
-		t.Fatalf("asr-1.0 1h cost = %+v, ok=%v, want 0.38", cost, ok)
+		t.Fatalf("asr-1.0 1h USD cost = %+v, ok=%v, want 0.38", cost, ok)
+	}
+	cnyASR, ok := catalog.EstimateAudioCostWithInferenceProvider("minimax_cn", "asr-1.0", audio.Usage{
+		Type:    "duration",
+		Seconds: 3600,
+	})
+	if !ok || cnyASR.Currency != "CNY" || math.Abs(cnyASR.Total-2.50) > 1e-9 || math.Abs(cnyASR.Input-2.50) > 1e-9 {
+		t.Fatalf("asr-1.0 1h CNY cost = %+v, ok=%v, want 2.50 CNY", cnyASR, ok)
 	}
 
 	// Does not guess mismatched usage types or zero characters.
@@ -247,5 +267,30 @@ func TestDefaultPricingCatalogMiniMaxAudioRates(t *testing.T) {
 	*cloned.Audio[0].USDPerMillionCharacters = 999
 	if *parsed.Audio[0].USDPerMillionCharacters == 999 {
 		t.Fatal("Clone shares USDPerMillionCharacters pointer")
+	}
+}
+
+func TestDefaultPricingCatalogDoubaoSpeechCNYRates(t *testing.T) {
+	catalog := DefaultPricingCatalog()
+	for _, tt := range []struct {
+		model   string
+		perHour float64
+	}{
+		{"volc.seedasr.auc", 0.80},
+		{"volc.bigasr.auc", 2.30},
+		{"volc.bigasr.auc_turbo", 4.50},
+	} {
+		t.Run(tt.model, func(t *testing.T) {
+			cost, ok := catalog.EstimateAudioCostWithInferenceProvider("doubao_speech", tt.model, audio.Usage{Type: "duration", Seconds: 3600})
+			if !ok || cost == nil {
+				t.Fatalf("no price for %s", tt.model)
+			}
+			if cost.Currency != "CNY" || !cost.Estimated {
+				t.Fatalf("unexpected cost metadata: %+v", cost)
+			}
+			if math.Abs(cost.Input-tt.perHour) > 1e-9 || math.Abs(cost.Total-tt.perHour) > 1e-9 {
+				t.Errorf("cost = %+v, want %v CNY", cost, tt.perHour)
+			}
+		})
 	}
 }

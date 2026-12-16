@@ -50,7 +50,7 @@ func (c *Client) ListModels(ctx context.Context, provider string) ([]ModelInfo, 
 		if c.cfg.CodexSubscription != nil {
 			return nil, fmt.Errorf("ListModels is not supported for openai_codex subscription credentials")
 		}
-	case "deepseek":
+	case "deepseek", "deepseek_cn":
 		base = deepseekAPIBase
 	case "xai":
 		base = xaiAPIBase

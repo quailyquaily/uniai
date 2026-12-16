@@ -106,7 +106,7 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 		modelEnv = "TYPESAFE_MODEL"
 	case "jina":
 		modelEnv = "JINA_MODEL"
-	case "openai", "openai_resp", "deepseek", "xai", "groq", "meta", "sakana", "ark", "doubao":
+	case "openai", "openai_resp", "deepseek", "deepseek_cn", "xai", "groq", "meta", "sakana", "ark", "doubao":
 	case "gemini":
 		modelEnv = "GEMINI_MODEL"
 	case "anthropic":
@@ -248,6 +248,8 @@ func clientConfig(o cliOptions, getenv func(string) string) (uniai.Config, error
 			return cfg, fmt.Errorf("bedrock does not support an API base override")
 		}
 		return cfg, nil
+	case "deepseek_cn":
+		keyEnv = "DEEPSEEK_CN_API_KEY"
 	case "deepseek", "xai", "groq", "meta", "sakana":
 		keyEnv = strings.ToUpper(provider) + "_API_KEY"
 	case "ark", "doubao":
@@ -258,7 +260,10 @@ func clientConfig(o cliOptions, getenv func(string) string) (uniai.Config, error
 		keyEnv, baseEnv = "ARK_API_KEY", "ARK_API_BASE"
 	}
 	key := strings.TrimSpace(getenv(keyEnv))
-	if key == "" && (provider == "deepseek" || provider == "xai" || provider == "groq" || provider == "meta" || provider == "sakana") {
+	if key == "" && provider == "deepseek_cn" {
+		key = strings.TrimSpace(getenv("DEEPSEEK_API_KEY"))
+	}
+	if key == "" && (provider == "deepseek" || provider == "deepseek_cn" || provider == "xai" || provider == "groq" || provider == "meta" || provider == "sakana") {
 		key = getenv("OPENAI_API_KEY")
 	}
 	if key == "" {
@@ -299,7 +304,7 @@ func clientConfig(o cliOptions, getenv func(string) string) (uniai.Config, error
 			return cfg, fmt.Errorf("CLOUDFLARE_ACCOUNT_ID is required")
 		}
 	default:
-		if base != "" && (provider == "deepseek" || provider == "xai" || provider == "groq") {
+		if base != "" && (provider == "deepseek" || provider == "deepseek_cn" || provider == "xai" || provider == "groq") {
 			return cfg, fmt.Errorf("%s uses a fixed endpoint; use provider openai for a custom API base", provider)
 		}
 		cfg.OpenAIAPIKey = key

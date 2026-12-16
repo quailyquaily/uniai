@@ -94,7 +94,7 @@ after earlier pages succeeded. An empty catalog returns an empty slice.
 | Provider | Endpoint | Configuration |
 | --- | --- | --- |
 | `openai`, `openai_resp` | `GET {OpenAIAPIBase}/models` | `OpenAIAPIKey`, `OpenAIAPIBase` |
-| `deepseek`, `xai`, `groq`, `meta`, `sakana` | OpenAI-compatible `/models` at the same base used for Chat | `OpenAIAPIKey`; custom bases follow Chat routing |
+| `deepseek`, `deepseek_cn`, `xai`, `groq`, `meta`, `sakana` | OpenAI-compatible `/models` at the same base used for Chat | `OpenAIAPIKey`; custom bases follow Chat routing |
 | `ark` (alias `doubao`) | `GET {Ark base}/models`, Ark Beijing by default | `OpenAIAPIKey`; `OpenAIAPIBase` selects another region as for Chat |
 | `anthropic` | `GET {AnthropicAPIBase}/models` | `AnthropicAPIKey`, `AnthropicAPIBase` |
 | `minimax` | `GET {base}/anthropic/v1/models` (normalizes bare host, and official `/anthropic`, `/anthropic/v1`, `/v1` in any case; custom `/v1` proxies stay as-is) | `MiniMaxAPIKey`, `MiniMaxAPIBase` (one base serves Chat, `ListModels`, TTS, and ASR; official hosts: `api.minimax.io`, `api.minimax.cn`, `api.minimaxi.com`, checked 2026-12-15) |
@@ -179,7 +179,8 @@ Supported provider names:
 - `openai` (default)
 - `openai_resp` (native OpenAI Responses API)
 - `openai_codex` (Responses API with Codex request compatibility)
-- `deepseek` (OpenAI-compatible)
+- `deepseek` (OpenAI-compatible, `USD` pricing by default)
+- `deepseek_cn` (OpenAI-compatible DeepSeek route using `CNY` pricing by default)
 - `xai` (OpenAI-compatible)
 - `groq` (OpenAI-compatible)
 - `meta` (Meta Model API, OpenAI-compatible)
@@ -280,7 +281,7 @@ sessions and independent subtasks. Subscription requests still use `store: false
 and both TTL options remain filtered. Ordinary `openai_resp` requests retain their
 existing cache behavior and do not derive session headers from the cache key.
 
-Current model compatibility (MiniMax checked 2026-12-15; OpenAI GPT-6.3 Astra checked 2026-12-12; OpenAI GPT-6.2 checked 2026-11-18; OpenAI Terra, Claude 5.5, DeepSeek, and Kimi checked 2026-10-27):
+Current model compatibility (DeepSeek V4.1 Flash-1214, Volcengine Doubao-Seed-2.2-Turbo, and MiniMax M3/M4 checked 2026-12-16; OpenAI GPT-6.3 Astra checked 2026-12-12; OpenAI GPT-6.2 checked 2026-11-18; OpenAI Terra, Claude 5.5, and Kimi checked 2026-10-27):
 
 - `gpt-6.3-astra`: accepts `low`, `medium`, `high`, `xhigh`, and `max`
   reasoning effort; `none` and `minimal` return a local error on `openai` and
@@ -384,13 +385,31 @@ Current model compatibility (MiniMax checked 2026-12-15; OpenAI GPT-6.3 Astra ch
   assistant reasoning when replaying tool conversations. Cache options accept
   `mode: "implicit"` with `ttl: "5m"` or `"1h"`.
   See [Kimi K3.1 Pro](https://platform.kimi.ai/docs/guide/kimi-k3-1-pro-quickstart).
-- `deepseek-flash`: selects V4.1 Flash-1017 on the `deepseek` provider, including
-  image inputs and tools. `WithReasoningEffort(ReasoningEffortNone)` sends
-  `thinking.type="disabled"` for this model and V4 models. Preserve assistant
-  `ReasoningContent` when replaying tool conversations. See
-  [DeepSeek's thinking guide](https://api-docs.deepseek.com/guides/thinking_mode).
-  The October 17 update keeps the same API ID, prices, and legacy Flash aliases.
-  See [DeepSeek's change log](https://api-docs.deepseek.com/updates/).
+- `deepseek-flash` and `deepseek-v4-pro`: `deepseek-flash` selects V4.1
+  Flash-1214 (updated 2026-12-14; includes image inputs and tools; legacy
+  `deepseek-v4-flash` and `deepseek-v4-flash-vision-exp` and versioned
+  `deepseek-v4.1-flash` / `deepseek-v4.1-flash-1214` / `deepseek-v4.1-flash-1017`
+  share its rates), and `deepseek-v4-pro` selects V4-Pro-0813 (text and tools,
+  no image understanding). Supported across `deepseek` / `deepseek_cn` / `openai`
+  (Chat Completions), `openai_resp` (Responses at `https://api.deepseek.com/v1`),
+  and `anthropic` (Messages at `https://api.deepseek.com/anthropic/v1`).
+  `WithReasoningEffort(ReasoningEffortNone)` sends `thinking.type="disabled"` on
+  Chat Completions and Anthropic and `reasoning.effort="none"` on Responses;
+  other effort levels send `reasoning_effort` / `output_config.effort` /
+  `reasoning.effort` (DeepSeek maps `minimal->low` and `medium/xhigh->high`
+  upstream). On Anthropic, manual reasoning budgets are rejected and
+  `thinking_type` accepts `enabled`, `disabled`, or `adaptive`. Forced
+  `tool_choice` (`required` / `any` / named function) is rejected upstream by
+  DeepSeek on Chat Completions and Anthropic while thinking is enabled unless
+  server-side web tools are declared. Preserve assistant `ReasoningContent` (or
+  `AssistantReplayMessages` on Anthropic) when replaying tool conversations. Use
+  `Provider: "deepseek_cn"` or `WithInferenceProvider("deepseek_cn")` for CNY
+  account pricing (`deepseek` defaults to USD). Checked on 2026-12-16 against
+  DeepSeek's [thinking guide](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode),
+  [Anthropic API guide](https://api-docs.deepseek.com/zh-cn/guides/anthropic_api),
+  [Responses API guide](https://api-docs.deepseek.com/zh-cn/guides/responses_api),
+  [pricing](https://api-docs.deepseek.com/zh-cn/quick_start/pricing), and
+  [change log](https://api-docs.deepseek.com/zh-cn/updates).
 - `gemini-3.8-flash`: supports `low`, `medium`, and `high` effort; `minimal`
   returns a local error. See [model details](https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash).
 - `gemini-4-carbon`, `gemini-4-argon`, and `gemini-4-hydrogen`: Carbon and
@@ -419,27 +438,31 @@ Current model compatibility (MiniMax checked 2026-12-15; OpenAI GPT-6.3 Astra ch
   proxies) and official `/anthropic`, `/anthropic/v1`, or `/v1` (any case) all
   resolve to `POST /anthropic/v1/messages` over the Anthropic Messages protocol,
   while custom proxies ending in `/v1` are kept as-is and other custom paths
-  append `/v1`). Model IDs are capitalised as published (`MiniMax-M4`, etc.).
-  `MiniMax-M4`, `MiniMax-M4-Highspeed`, and `MiniMax-M3.1-Flash` require
-  adaptive thinking: upstream returns HTTP 400 if `output_config.effort="none"`
-  or `thinking.type="disabled"` is sent, so `uniai` drops reasoning-disable
-  flags (`WithReasoningEffort(ReasoningEffortNone)` or raw
-  `thinking_type: "disabled"`) for those models rather than serializing a
-  rejected value. They accept `low`, `medium`, `high`, `xhigh`, and `max`
-  effort (omitted effort leaves the model's `max` default), reject `minimal`
-  and manual `WithReasoningBudgetTokens(...)` locally, preserve sampling
-  parameters, and support `WithReasoningDetails()` and
-  `AssistantReplayMessages(result)` for multi-turn thinking and tool loops.
-  `CountTokens` is not enabled for `minimax` (see
-  [MiniMax speech](#minimax-minimax-speech) and
-  [MiniMax transcription](#minimax-minimax-transcription) for TTS and ASR).
-  M2.x models (`MiniMax-M2.7`, `MiniMax-M2.5`, `MiniMax-M2.1`,
-  `MiniMax-M2`, `M2-her`, and `-highspeed` variants) were retired on
-  2026-11-18 and remain in the pricing catalog as historical records only.
-  Checked on 2026-12-15 against MiniMax's
+  append `/v1`), or call MiniMax's OpenAI-compatible Chat Completions /
+  Responses endpoints via `openai` / `openai_resp`. Model IDs are capitalised as
+  published (`MiniMax-M4`, etc.). `MiniMax-M4`, `MiniMax-M4-Highspeed`, and
+  `MiniMax-M3.1-Flash` require adaptive thinking (`low`, `medium`, `high`,
+  `xhigh`, `max`, default `max`): on `minimax` / `anthropic`, `uniai` drops
+  reasoning-disable flags (`WithReasoningEffort(ReasoningEffortNone)` or raw
+  `thinking_type: "disabled"`) rather than serializing a rejected value, while
+  on `openai` / `openai_resp`, `none` returns a local error; all three routes
+  reject `minimal`, manual `WithReasoningBudgetTokens(...)`, and non-`auto`
+  `tool_choice`, and omit `thinking.display` / `reasoning.summary`. On `openai`
+  and `openai_resp`, fixed `temperature` (1.0) and `top_p` (0.95) are dropped
+  and `openai` sends output limits as `max_completion_tokens`. Automatic cost
+  estimation selects `minimax_cn` (`CNY`) across Chat, TTS, and ASR when the
+  configured base points at `minimaxi.com`, `minimax.cn`, or `minimax.chat`, and
+  `minimax` (`USD`) elsewhere; pass `WithInferenceProvider("minimax_cn")` or
+  `WithInferenceProvider("minimax")` on Chat to override. `CountTokens` is not
+  enabled for `minimax` (see [MiniMax speech](#minimax-minimax-speech) and
+  [MiniMax transcription](#minimax-minimax-transcription) for TTS and ASR). M2.x
+  models were retired on 2026-11-18 and remain under `minimax` (`USD`) as
+  historical records only. Checked on 2026-12-16 against MiniMax's
+  [model matrix](https://platform.minimaxi.com/docs/guides/text-models-matrix),
   [text generation guide](https://platform.minimax.io/docs/guides/text-generation.md),
-  [pricing](https://platform.minimax.io/docs/guides/pricing-paygo.md), and
-  [model FAQ](https://platform.minimax.io/docs/faq/models.md). Passing local
+  [China pricing](https://platform.minimaxi.com/docs/guides/pricing-paygo),
+  [International pricing](https://platform.minimax.io/docs/guides/pricing-paygo),
+  and [model FAQ](https://platform.minimax.io/docs/faq/models.md). Passing local
   offline tests does not confirm live upstream API acceptance.
 
 The native Anthropic and Gemini providers use HTTP/JSON directly, without their
@@ -483,16 +506,17 @@ client := uniai.New(uniai.Config{
 ```
 
 This first pass covers Doubao / Seed text models on Chat Completions. Model
-capabilities were checked on 2026-12-08 against the
+capabilities were checked on 2026-12-16 against the
 [Volcengine model list](https://docs.volcengine.com/docs/82379/1330310), the
 [Volcengine deep thinking guide](https://docs.volcengine.com/docs/82379/1449737)
-(last updated 2026-12-07), and the
+(last updated 2026-12-16), and the
 [BytePlus ModelArk deep thinking guide](https://docs.byteplus.com/en/docs/modelark/deep-thinking)
 (last updated 2026-12-07). Volcengine models:
 
 | Model | Deep thinking (thinking toggle sent) | Default / max output | Note |
 | --- | --- | --- | --- |
-| `doubao-seed-evolving` | yes | 4K / 256K | |
+| `doubao-seed-evolving` | yes | 4K / 256K | 1024K context |
+| `doubao-seed-2-2-turbo-261215` | yes | 4K / 256K | 1024K context |
 | `doubao-seed-2-1-pro-260915` | yes | 4K / 256K | |
 | `doubao-seed-2-1-lite-260915` | yes | 4K / 256K | |
 | `doubao-seed-2-1-turbo-260628` | yes | 4K / 256K | |
@@ -592,8 +616,8 @@ public and raw options are merged, so neither kind of option can send them. Volc
 2026-12-08) says:
 
 - `frequency_penalty` and `presence_penalty` are not supported by the
-  Doubao-Seed-2.0 and later series. They are dropped for the Seed 2.0 / 2.1
-  IDs in the table above and the BytePlus regional IDs, not for
+  Doubao-Seed-2.0 and later series. They are dropped for the Seed 2.0 / 2.1 /
+  2.2 IDs in the table above and the BytePlus regional IDs, not for
   `doubao-seed-evolving` or the character and translation models.
 - `logprobs`, `top_logprobs`, and `logit_bias` are not supported by
   deep-thinking models. They are dropped for every model with deep thinking
@@ -602,8 +626,9 @@ public and raw options are merged, so neither kind of option can send them. Volc
 The page does not say whether Ark rejects or ignores these fields; dropping
 them follows the library's handling of other fixed-sampling models. BytePlus's
 own Chat API page could not be read, so the regional IDs follow the Volcengine
-series rule. `doubao-seed-2-0-pro-260215` also fixes `temperature` (1.0) and
-`top_p` (0.95) and ignores sent values; they are still forwarded.
+series rule. `doubao-seed-2-2-turbo-261215` and `doubao-seed-2-0-pro-260215`
+also fix `temperature` (1.0) and `top_p` (0.95) and ignore sent values; they
+are still forwarded.
 
 `ListModels("ark")` calls `GET {base}/models` with the same Bearer key
 ([Volcengine](https://docs.volcengine.com/docs/ark/models-api),
@@ -614,15 +639,15 @@ and `token_limits.max_output_token_length` are mapped to `InputTokenLimit` and
 `context_window`, `max_reasoning_token_length`, `features`, and `effort`, stays
 in `ModelInfo.Raw`.
 
-Pricing: the default catalog prices the BytePlus `seed-*` IDs above from
+Pricing: the default catalog prices Volcengine `doubao-*` IDs above in `CNY`
+from Volcengine's pricing page and BytePlus `seed-*` IDs in `USD` from
 BytePlus's USD page, using input-length tiers, at standard rates only: an `ark`
 request with raw `service_tier` other than `default` or `auto` (for example
 `fast`, `flex`), or a response reporting one (blocking, or in any stream
 frame), gets no `Usage.Cost`, on the result or the stream's done event. Tool
-emulation checks each internal request the same way. Volcengine
-`doubao-*` IDs have only CNY prices and remain unpriced. See
+emulation checks each internal request the same way. See
 [`docs/pricing.md`](docs/pricing.md#volcengine-ark-doubao-and-byteplus-modelark)
-for the 128K boundary and other limits.
+for the 32K / 128K tier boundaries and other limits.
 
 Not supported yet:
 
@@ -950,7 +975,7 @@ go run ./cmd/evalbench --limit 18
 
 `uniai` ships an embedded default pricing catalog for common chat, image generation, audio (transcription and Realtime speech), and native Evaluate models. Evaluate emulation uses the actual Chat model's pricing.
 
-By default, `uniai` fills `Usage.Cost` on blocking chat results, final chat streaming events, image generation results, transcription results, and speech usage when the current model matches the embedded catalog. Under tool emulation, `Usage` and `Usage.Cost` are aggregated across the internal chat requests used to satisfy the single `Client.Chat()` call.
+By default, `uniai` fills `Usage.Cost` (in `USD` or `CNY`, according to the matched catalog rule's `currency`) on blocking chat results, final chat streaming events, image generation results, transcription results, and speech usage when the current model matches the embedded catalog. No exchange-rate conversion is performed. Under tool emulation, `Usage` and `Usage.Cost` are aggregated across the internal chat requests used to satisfy the single `Client.Chat()` call (leaving `Usage.Cost` `nil` if internal requests report different currencies).
 
 For models with long-context pricing tiers, `uniai` selects the tier from each upstream request's raw `input_tokens` count before any tool-emulation aggregation happens.
 
@@ -958,7 +983,7 @@ The embedded default catalog is sourced from `pricing.example.yaml`.
 
 Set `Config.Pricing` to override the default catalog. Pass `&uniai.PricingCatalog{}` if you want to disable automatic cost estimation.
 
-If the same model name appears under multiple `inference_provider` values in your catalog, pass `uniai.WithInferenceProvider(...)` on the request to select the intended rule. If you do not pass it, pricing falls back to model-only matching.
+If the same model name appears under multiple `inference_provider` values in your catalog, pass `uniai.WithInferenceProvider(...)` on the request to select the intended rule. `Provider: "deepseek_cn"` automatically selects `deepseek_cn` (`CNY`, whereas `Provider: "deepseek"` defaults to `USD`), and on `openai`, `openai_resp`, and `anthropic`, MiniMax China hostnames (`minimaxi.com`, `minimax.cn`, `minimax.chat` and subdomains) automatically select `minimax_cn` (`CNY`) when `WithInferenceProvider(...)` is omitted; otherwise pricing falls back to model-only matching.
 
 Detailed usage notes live in [`docs/pricing.md`](docs/pricing.md).
 
@@ -1170,10 +1195,10 @@ resp, err := client.AudioTask(ctx,
   has it; the current query docs show no language field and do not document
   `enable_lid`, so it is usually empty. `Usage` is
   `{Type: "duration", Seconds: ...}`.
-- Doubao Speech is billed in CNY per audio duration and has no USD price
-  page, so it is unpriced: `Usage.Cost` stays `nil` unless you add your own
-  `audio` pricing rule (`inference_provider: doubao_speech`, the resource ID as
-  the model, and `usd_per_minute`).
+- Doubao Speech file recognition is priced in `CNY` using pay-as-you-go
+  `per_hour` rates (`volc.seedasr.auc` ¥0.80/hour, `volc.bigasr.auc`
+  ¥2.30/hour, `volc.bigasr.auc_turbo` ¥4.50/hour; checked 2026-12-16). Supply a
+  `Config.Pricing` override if you use prepaid resource packs.
 - Failures are returned as `*uniai.DoubaoStatusError` with the
   `X-Api-Status-Code`, `X-Api-Message`, request ID, and `X-Tt-Logid`, e.g.
   `45000006` (audio download failed), `45000151` (bad audio format),
@@ -1387,8 +1412,8 @@ resp, err := client.Speech(ctx,
   is also an error from `Speech`, never an empty clip.
 - The TTS 3.0 events report no usage and no transcript, so `resp.Usage()` stays
   nil and `resp.Transcript()` is empty. `resp.InputCharacters` is always set.
-  Doubao Speech is unpriced in the catalog; see
-  [docs/pricing.md](docs/pricing.md).
+  Doubao Speech TTS remains unpriced in the catalog (file recognition is priced
+  in `CNY`); see [docs/pricing.md](docs/pricing.md).
 - Not supported: TTS 2.0 (`openspeech.bytedance.com/api/v3/tts/unidirectional`,
   2.0 voices, a different request body), the TTS 3.0 WebSocket variant
   (incremental text input), `alignment` subtitles (`enable_subtitle` can be

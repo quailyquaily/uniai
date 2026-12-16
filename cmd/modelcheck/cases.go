@@ -52,9 +52,12 @@ type caseResult struct {
 	ColdUsage *uniai.Usage `json:"cold_usage,omitempty"`
 	Requests  int          `json:"requests"`
 	// CostUSD sums the estimated cost of every request in the case; Priced is
-	// false when the pricing catalog has no rate for the model.
-	CostUSD float64 `json:"cost_usd"`
-	Priced  bool    `json:"priced"`
+	// false when the pricing catalog has no rate for the model or when
+	// requests in the case reported mixed currencies. Currency is empty or
+	// "USD" for USD costs and "CNY" for CNY costs.
+	CostUSD  float64 `json:"cost_usd"`
+	Currency string  `json:"currency,omitempty"`
+	Priced   bool    `json:"priced"`
 	// CacheHitRate is cached / input tokens of the last repeat (cache case).
 	CacheHitRate *float64 `json:"cache_hit_rate,omitempty"`
 }
@@ -73,9 +76,11 @@ type runner struct {
 	nonce         string
 	catalog       *uniai.PricingCatalog
 
-	current string
-	cost    float64
-	priced  bool
+	current      string
+	cost         float64
+	costCurrency string
+	costMixed    bool
+	priced       bool
 
 	// observed records every successful response for the pricing case.
 	observed []observation
@@ -90,6 +95,9 @@ type observation struct {
 
 func (r *runner) baseOptions() []uniai.ChatOption {
 	opts := []uniai.ChatOption{uniai.WithProvider(r.model.Provider), uniai.WithModel(r.model.Model)}
+	if hint := strings.TrimSpace(r.model.InferenceProvider); hint != "" {
+		opts = append(opts, uniai.WithInferenceProvider(hint))
+	}
 	if r.maxTokens > 0 {
 		opts = append(opts, uniai.WithMaxTokens(r.maxTokens))
 	}
@@ -111,15 +119,23 @@ func (r *runner) call(ctx context.Context, opts ...uniai.ChatOption) (*uniai.Cha
 	if err == nil {
 		r.observed = append(r.observed, observation{caseName: r.current, model: resp.Model, priced: resp.Usage.Cost != nil, cachedTokens: resp.Usage.Cache.CachedInputTokens})
 		if resp.Usage.Cost != nil {
-			r.cost += resp.Usage.Cost.Total
-			r.priced = true
+			cur := normalizeDisplayCurrency(resp.Usage.Cost.Currency)
+			if r.priced && r.costCurrency != "" && cur != "" && r.costCurrency != cur {
+				r.costMixed = true
+			} else if !r.costMixed {
+				r.cost += resp.Usage.Cost.Total
+				if r.costCurrency == "" {
+					r.costCurrency = cur
+				}
+				r.priced = true
+			}
 		}
 	}
 	return resp, elapsed, err
 }
 
 func (r *runner) run(ctx context.Context, name string) caseResult {
-	r.cost, r.priced, r.current = 0, false, name
+	r.cost, r.costCurrency, r.costMixed, r.priced, r.current = 0, "", false, false, name
 	var res caseResult
 	switch name {
 	case caseText:
@@ -135,7 +151,9 @@ func (r *runner) run(ctx context.Context, name string) caseResult {
 	default:
 		res = caseResult{Case: name, Status: statusFail, Detail: "unknown case"}
 	}
-	res.CostUSD, res.Priced = r.cost, r.priced
+	if !r.costMixed {
+		res.CostUSD, res.Currency, res.Priced = r.cost, r.costCurrency, r.priced
+	}
 	return res
 }
 
@@ -295,9 +313,11 @@ func (r *runner) cacheOptions() (*uniai.CacheControl, uniai.ChatOption) {
 	officialOpenAI := (provider == "openai" || provider == "openai_resp") && modelcompat.IsOfficialOpenAIBase(r.apiBase)
 
 	var extra uniai.ChatOption
-	// Meta routes a request toward a backend that already holds its prefix
-	// when prompt_cache_key is set (https://dev.meta.ai/docs/prompt-caching.md).
-	if officialOpenAI || provider == "meta" {
+	// Meta and Volcengine Ark / BytePlus ModelArk route a request toward a
+	// backend that already holds its prefix when prompt_cache_key is set
+	// (https://dev.meta.ai/docs/prompt-caching.md,
+	// https://docs.volcengine.com/docs/82379/1494384).
+	if officialOpenAI || provider == "meta" || provider == "ark" || provider == "doubao" {
 		extra = uniai.WithOpenAIOptions(uniai.JSONMap{"prompt_cache_key": "uniai-modelcheck-" + r.nonce})
 	}
 
@@ -430,7 +450,7 @@ func sleep(ctx context.Context, d time.Duration) error {
 func (r *runner) runPricing(ctx context.Context) caseResult {
 	res := caseResult{Case: casePricing}
 	start := time.Now()
-	price, staticOK := catalogPrice(r.catalog, r.model.Model)
+	price, staticOK := catalogPriceWithProvider(r.catalog, effectivePricingProvider(r.model, r.apiBase), r.model.Model)
 
 	if len(r.observed) == 0 {
 		// Pricing ran alone: make one small request to observe a response.
@@ -481,35 +501,83 @@ func (r *runner) runPricing(ctx context.Context) caseResult {
 	return res
 }
 
-// catalogPrice holds a model's small-prompt rates, in USD per 1M tokens.
+// catalogPrice holds a model's small-prompt rates per 1M tokens.
 type catalogPriceInfo struct {
-	in, out float64
-	cached  *float64 // nil when the catalog has no cached-input rate
+	currency string
+	in, out  float64
+	cached   *float64 // nil when the catalog has no cached-input rate
 }
 
 func (p catalogPriceInfo) String() string {
+	sym := currencyPrefix(p.currency)
 	cached := "no cached rate"
 	if p.cached != nil {
-		cached = fmt.Sprintf("$%.4g cached", *p.cached)
+		cached = fmt.Sprintf("%s%.4g cached", sym, *p.cached)
 	}
-	return fmt.Sprintf("$%.4g in / %s / $%.4g out per 1M", p.in, cached, p.out)
+	return fmt.Sprintf("%s%.4g in / %s / %s%.4g out per 1M", sym, p.in, cached, sym, p.out)
 }
 
 func catalogPrice(catalog *uniai.PricingCatalog, model string) (catalogPriceInfo, bool) {
+	return catalogPriceWithProvider(catalog, "", model)
+}
+
+func catalogPriceWithProvider(catalog *uniai.PricingCatalog, provider, model string) (catalogPriceInfo, bool) {
 	var p catalogPriceInfo
 	if catalog == nil {
 		return p, false
 	}
-	cost, ok := catalog.EstimateChatCost(model, uniai.Usage{InputTokens: 1000, OutputTokens: 1000, TotalTokens: 2000})
+	cost, ok := catalog.EstimateChatCostWithInferenceProvider(provider, model, uniai.Usage{InputTokens: 1000, OutputTokens: 1000, TotalTokens: 2000})
 	if !ok || cost == nil {
 		return p, false
 	}
+	p.currency = normalizeDisplayCurrency(cost.Currency)
 	p.in, p.out = cost.Input*1000, cost.Output*1000
-	cachedCost, ok := catalog.EstimateChatCost(model, uniai.Usage{InputTokens: 1000, TotalTokens: 1000,
+	cachedCost, ok := catalog.EstimateChatCostWithInferenceProvider(provider, model, uniai.Usage{InputTokens: 1000, TotalTokens: 1000,
 		Cache: uniai.UsageCache{CachedInputTokens: 1000}})
 	if ok && cachedCost != nil {
 		rate := cachedCost.CachedInput * 1000
 		p.cached = &rate
 	}
 	return p, true
+}
+
+func effectivePricingProvider(m modelConfig, apiBase string) string {
+	if hint := strings.TrimSpace(m.InferenceProvider); hint != "" {
+		return hint
+	}
+	return inferRunnerPricingProvider(m.Provider, apiBase)
+}
+
+func inferRunnerPricingProvider(provider, apiBase string) string {
+	switch provider {
+	case "minimax":
+		if modelcompat.IsMiniMaxChinaBase(apiBase) {
+			return "minimax_cn"
+		}
+		return "minimax"
+	case "openai", "openai_resp", "anthropic":
+		if modelcompat.IsMiniMaxChinaBase(apiBase) {
+			return "minimax_cn"
+		}
+	case "ark", "doubao":
+		return "ark"
+	case "deepseek_cn":
+		return "deepseek_cn"
+	}
+	return ""
+}
+
+func normalizeDisplayCurrency(currency string) string {
+	return strings.ToUpper(strings.TrimSpace(currency))
+}
+
+func currencyPrefix(currency string) string {
+	switch normalizeDisplayCurrency(currency) {
+	case "", "USD":
+		return "$"
+	case "CNY":
+		return "¥"
+	default:
+		return normalizeDisplayCurrency(currency) + " "
+	}
 }

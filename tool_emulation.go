@@ -126,7 +126,13 @@ func accumulateChatUsageCost(dst **chat.UsageCost, complete *bool, usage chat.Us
 		*complete = false
 		return
 	}
-	*dst = mergeChatUsageCost(*dst, cost)
+	merged, mergedOK := tryMergeChatUsageCost(*dst, cost)
+	if !mergedOK {
+		*dst = nil
+		*complete = false
+		return
+	}
+	*dst = merged
 }
 
 func withAggregatedChatCost(usage chat.Usage, cost *chat.UsageCost, complete bool) chat.Usage {

@@ -31,6 +31,14 @@ func addChatUsage(dst *chat.Usage, src chat.Usage) {
 }
 
 func mergeChatUsageCost(costs ...*chat.UsageCost) *chat.UsageCost {
+	out, ok := tryMergeChatUsageCost(costs...)
+	if !ok {
+		return nil
+	}
+	return out
+}
+
+func tryMergeChatUsageCost(costs ...*chat.UsageCost) (*chat.UsageCost, bool) {
 	var out *chat.UsageCost
 	for _, cost := range costs {
 		if cost == nil {
@@ -39,6 +47,9 @@ func mergeChatUsageCost(costs ...*chat.UsageCost) *chat.UsageCost {
 		if out == nil {
 			out = cloneChatUsageCost(cost)
 			continue
+		}
+		if !sameCostCurrency(out.Currency, cost.Currency) {
+			return nil, false
 		}
 		out.Input = roundUSD(out.Input + cost.Input)
 		out.CachedInput = roundUSD(out.CachedInput + cost.CachedInput)
@@ -50,7 +61,14 @@ func mergeChatUsageCost(costs ...*chat.UsageCost) *chat.UsageCost {
 		}
 		out.Estimated = out.Estimated || cost.Estimated
 	}
-	return out
+	return out, true
+}
+
+func sameCostCurrency(a, b string) bool {
+	if a == "" || b == "" {
+		return true
+	}
+	return a == b
 }
 
 func cloneChatUsageCost(in *chat.UsageCost) *chat.UsageCost {

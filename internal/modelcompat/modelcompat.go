@@ -135,7 +135,7 @@ func DeepSeekUsesThinkingMode(model string) bool {
 // They think by default. The set is explicit, not inferred from the family
 // name, because some Seed models cannot think (doubao-seed-character-251128,
 // doubao-seed-translation-250915). Ark-hosted GLM and DeepSeek models are out
-// of scope and deliberately absent. Sources, checked 2026-12-08:
+// of scope and deliberately absent. Sources, checked 2026-12-16:
 //   - Volcengine model list, https://docs.volcengine.com/docs/82379/1330310
 //     (深度思考 label per model)
 //   - Volcengine deep thinking, https://docs.volcengine.com/docs/82379/1449737
@@ -145,6 +145,7 @@ func DeepSeekUsesThinkingMode(model string) bool {
 var arkSeedThinkingModels = map[string]bool{
 	// Volcengine Ark (cn-beijing).
 	"doubao-seed-evolving":         true,
+	"doubao-seed-2-2-turbo-261215": true,
 	"doubao-seed-2-1-pro-260915":   true,
 	"doubao-seed-2-1-lite-260915":  true,
 	"doubao-seed-2-1-turbo-260628": true,
@@ -192,6 +193,7 @@ func ArkSeedThinkingDisabled(effort string) bool {
 // models are not named and are left out. The BytePlus regional IDs are the
 // same series; BytePlus's own Chat API page could not be read to confirm.
 var arkSeedNoPenaltyModels = map[string]bool{
+	"doubao-seed-2-2-turbo-261215": true,
 	"doubao-seed-2-1-pro-260915":   true,
 	"doubao-seed-2-1-lite-260915":  true,
 	"doubao-seed-2-1-turbo-260628": true,
@@ -204,6 +206,66 @@ var arkSeedNoPenaltyModels = map[string]bool{
 	"seed-2-0-lite-260428":         true,
 	"seed-2-0-mini-260428":         true,
 	"seed-2-0-code-preview-260328": true,
+}
+
+// MiniMax M3 / M3.1-Flash / M4 compatibility rules, checked 2026-12-16 against
+// https://platform.minimaxi.com/docs/guides/text-models-matrix,
+// https://platform.minimaxi.com/docs/api-reference/text-chat-openai,
+// https://platform.minimaxi.com/docs/api-reference/text-anthropic-api, and
+// https://platform.minimaxi.com/docs/api-reference/responses-create:
+//   - MiniMax-M4, MiniMax-M4-Highspeed, and MiniMax-M3.1-Flash always use
+//     adaptive thinking (default effort max), accept efforts
+//     low/medium/high/xhigh/max, and reject disabled/none.
+//   - MiniMax-M3 supports adaptive or disabled thinking without depth tuning
+//     (none disables thinking on OpenAI Chat/Responses; effort is not accepted
+//     on Anthropic Messages).
+//   - All four fix temperature (1) and top_p (0.95), accept only tool_choice
+//     auto, and return raw reasoning text rather than reasoning.summary /
+//     thinking.display.
+var miniMaxAdaptiveModels = map[string]bool{
+	"minimax-m4":           true,
+	"minimax-m4-highspeed": true,
+	"minimax-m3-1-flash":   true,
+}
+
+// IsMiniMaxM3OrLater reports whether model is a current MiniMax M3, M3.1-Flash,
+// or M4 entry with confirmed API parameter rules.
+func IsMiniMaxM3OrLater(model string) bool {
+	m := Normalize(model)
+	return miniMaxAdaptiveModels[m] || m == "minimax-m3"
+}
+
+// IsMiniMaxAdaptive reports whether model is a MiniMax model that requires
+// adaptive thinking and supports effort low..max.
+func IsMiniMaxAdaptive(model string) bool {
+	return miniMaxAdaptiveModels[Normalize(model)]
+}
+
+// ResponsesOmitsReasoningSummary reports whether model returns raw reasoning
+// text on the Responses API and does not accept reasoning.summary
+// (MiniMax M3 / M3.1-Flash / M4).
+func ResponsesOmitsReasoningSummary(model string) bool {
+	return IsMiniMaxM3OrLater(model)
+}
+
+// IsMiniMaxChinaBase reports whether base points at an official MiniMax China
+// API host (minimaxi.com, minimax.cn, or minimax.chat, including subdomains).
+func IsMiniMaxChinaBase(base string) bool {
+	base = strings.TrimSpace(base)
+	if base == "" {
+		return false
+	}
+	u, err := url.Parse(base)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	for _, domain := range []string{"minimaxi.com", "minimax.cn", "minimax.chat"} {
+		if host == domain || strings.HasSuffix(host, "."+domain) {
+			return true
+		}
+	}
+	return false
 }
 
 // ArkSeedDropsPenalties reports whether model rejects frequency_penalty and
@@ -245,11 +307,17 @@ func AnthropicDropsSamplingParameters(model string) bool {
 }
 
 func AnthropicSupportsReasoningEffort(model string) bool {
+	if IsMiniMaxM3OrLater(model) || DeepSeekUsesThinkingMode(model) {
+		return true
+	}
 	model = strings.ToLower(model)
 	return strings.Contains(model, "opus-4-5") || AnthropicPrefersReasoningEffort(model)
 }
 
 func AnthropicPrefersReasoningEffort(model string) bool {
+	if IsMiniMaxAdaptive(model) || DeepSeekUsesThinkingMode(model) {
+		return true
+	}
 	model = Normalize(model)
 	return strings.Contains(model, "fable-5") ||
 		strings.Contains(model, "haiku-5-5") ||
@@ -286,8 +354,31 @@ func AnthropicRejectsForcedToolChoice(model string) bool {
 		modelHasPrefix(model, "claude-opus-5-5") || AnthropicSupportsBetweenTools(model)
 }
 
+func AnthropicSupportsOnlyAutoToolChoice(model string) bool {
+	return IsMiniMaxM3OrLater(model)
+}
+
 func AnthropicReasoningEffortSupported(model, effort string) bool {
-	if !strings.Contains(Normalize(model), "claude-haiku-5-5") && !modelHasPrefix(Normalize(model), "claude-opus-5-5") && !AnthropicSupportsBetweenTools(model) && !MiniMaxRequiresAdaptiveThinking(model) {
+	if IsMiniMaxAdaptive(model) {
+		switch effort {
+		case "", "low", "medium", "high", "xhigh", "max":
+			return true
+		default:
+			return false
+		}
+	}
+	if Normalize(model) == "minimax-m3" {
+		return effort == "" || effort == "none"
+	}
+	if DeepSeekUsesThinkingMode(model) {
+		switch effort {
+		case "", "none", "minimal", "low", "medium", "high", "xhigh", "max":
+			return true
+		default:
+			return false
+		}
+	}
+	if !strings.Contains(Normalize(model), "claude-haiku-5-5") && !modelHasPrefix(Normalize(model), "claude-opus-5-5") && !AnthropicSupportsBetweenTools(model) {
 		return true
 	}
 	switch effort {
@@ -301,6 +392,15 @@ func AnthropicReasoningEffortSupported(model, effort string) bool {
 // AnthropicThinkingTypeSupported validates explicit thinking modes across
 // the native API and Bedrock inference profile IDs.
 func AnthropicThinkingTypeSupported(model, mode string) bool {
+	if DeepSeekUsesThinkingMode(model) {
+		return mode == "enabled" || mode == "disabled" || mode == "adaptive"
+	}
+	if IsMiniMaxAdaptive(model) {
+		return mode == "adaptive"
+	}
+	if Normalize(model) == "minimax-m3" {
+		return mode == "adaptive" || mode == "disabled"
+	}
 	if strings.Contains(Normalize(model), "claude-haiku-5-5") {
 		return mode == "adaptive" || mode == "disabled"
 	}
@@ -438,6 +538,17 @@ func IsGPT6Astra(model string) bool {
 func OpenAIReasoningEffortSupported(model, effort string) bool {
 	if IsGemini4(model) {
 		return Gemini4OpenAIReasoningEffortSupported(model, effort)
+	}
+	if IsMiniMaxAdaptive(model) {
+		switch effort {
+		case "", "low", "medium", "high", "xhigh", "max":
+			return true
+		default:
+			return false
+		}
+	}
+	if Normalize(model) == "minimax-m3" {
+		return effort == "" || effort == "none"
 	}
 	if IsGPT62(model) {
 		return effort != "none"

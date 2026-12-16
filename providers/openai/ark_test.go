@@ -32,7 +32,7 @@ func buildArkParams(t *testing.T, req *chat.Request) string {
 func TestArkSeedThinkingModelsDisableThinking(t *testing.T) {
 	for _, model := range []string{
 		// Volcengine Ark.
-		"doubao-seed-evolving", "doubao-seed-2-1-pro-260915", "doubao-seed-2-1-lite-260915",
+		"doubao-seed-evolving", "doubao-seed-2-2-turbo-261215", "doubao-seed-2-1-pro-260915", "doubao-seed-2-1-lite-260915",
 		"doubao-seed-2-1-turbo-260628", "doubao-seed-2-1-pro-260628", "doubao-seed-2-0-pro-260215",
 		"doubao-seed-2-0-lite-260428", "doubao-seed-2-0-mini-260428", "doubao-seed-character-260628",
 		"Doubao-Seed-2.1-Pro-260915",
@@ -352,6 +352,7 @@ func TestArkSeedDropsUnsupportedSamplingFields(t *testing.T) {
 		{"seed-2-0-lite-260428", true, true},
 		{"seed-2-0-code-preview-260328", true, true},
 		{"dola-seed-2-1-turbo-260628", true, true},
+		{"doubao-seed-2-2-turbo-261215", true, true},
 		{"doubao-seed-2-1-pro-260915", true, true},
 		{"Doubao-Seed-2.0-Lite-260428", true, true},
 		// Deep thinking, but not named in the Seed 2.0+ penalty rule.
@@ -452,6 +453,7 @@ func TestArkSeedStopRequiresThinkingDisabled(t *testing.T) {
 		{"raw high over public none", "seed-2-0-lite-260428", &none, "high", true},
 		// Ark turns thinking off for minimal on these models.
 		{"minimal effort", "seed-2-0-lite-260428", &minimal, "", false},
+		{"minimal effort on seed 2.2", "doubao-seed-2-2-turbo-261215", &minimal, "", false},
 		{"minimal effort on seed 2.1", "doubao-seed-2-1-pro-260915", &minimal, "", false},
 		{"raw minimal effort", "seed-2-0-lite-260428", nil, "minimal", false},
 		{"raw minimal over public high", "seed-2-0-lite-260428", &high, "minimal", false},

@@ -286,11 +286,19 @@ func printUsage(label string, result *uniai.ImageResult) {
 		usage.TotalTokens,
 	)
 	if usage.Cost != nil {
-		fmt.Printf("%s cost: total=$%.8f input=$%.8f output=$%.8f\n",
+		sym := "$"
+		switch strings.ToUpper(strings.TrimSpace(usage.Cost.Currency)) {
+		case "", "USD":
+		case "CNY":
+			sym = "¥"
+		default:
+			sym = strings.ToUpper(strings.TrimSpace(usage.Cost.Currency)) + " "
+		}
+		fmt.Printf("%s cost: total=%s%.8f input=%s%.8f output=%s%.8f\n",
 			label,
-			usage.Cost.Total,
-			usage.Cost.Input,
-			usage.Cost.Output,
+			sym, usage.Cost.Total,
+			sym, usage.Cost.Input,
+			sym, usage.Cost.Output,
 		)
 	}
 }

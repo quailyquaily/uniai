@@ -135,7 +135,7 @@ func printList(out io.Writer, p painter, models []modelConfig, getenv func(strin
 			base = cell{"(provider default)", ansiDim}
 		}
 		price := cell{"unpriced", ansiRed}
-		if info, ok := catalogPrice(catalog, m.Model); ok {
+		if info, ok := catalogPriceWithProvider(catalog, effectivePricingProvider(m, r.apiBase), m.Model); ok {
 			price = cell{info.String(), ""}
 			if info.cached == nil {
 				price.color = ansiYellow
@@ -162,11 +162,23 @@ func printTable(out io.Writer, p painter, results []modelResult, cases []string)
 		row := []cell{{r.Name, nameColor}, {r.Provider, ""}}
 		byCase := map[string]caseResult{}
 		var cost float64
+		var currency string
+		var mixedCurrency bool
 		var priced bool
 		for _, c := range r.Cases {
 			byCase[c.Case] = c
-			cost += c.CostUSD
-			priced = priced || c.Priced
+			if c.Priced {
+				cur := normalizeDisplayCurrency(c.Currency)
+				if priced && currency != "" && cur != "" && currency != cur {
+					mixedCurrency = true
+				} else if !mixedCurrency {
+					cost += c.CostUSD
+					if currency == "" {
+						currency = cur
+					}
+					priced = true
+				}
+			}
 		}
 		for _, name := range cases {
 			c, ok := byCase[name]
@@ -179,8 +191,8 @@ func printTable(out io.Writer, p painter, results []modelResult, cases []string)
 				row = append(row, cell{string(c.Status) + hitRateLabel(c), statusColor(c.Status)})
 			}
 		}
-		if priced {
-			row = append(row, cell{fmt.Sprintf("$%.4f", cost), ""})
+		if priced && !mixedCurrency {
+			row = append(row, cell{fmt.Sprintf("%s%.4f", currencyPrefix(currency), cost), ""})
 		} else {
 			row = append(row, cell{"-", ansiDim})
 		}

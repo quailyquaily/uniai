@@ -39,18 +39,46 @@ func TestEmbeddedConfigParses(t *testing.T) {
 	}
 }
 
-// TestLocalConfigsParse validates gitignored local configs when present.
+// TestLocalConfigsParse validates bundled config.*.yaml files and gitignored
+// local configs when present.
 func TestLocalConfigsParse(t *testing.T) {
-	paths, _ := filepath.Glob("*.local.yaml")
-	if _, err := os.Stat("config.quick.yaml"); err == nil {
-		paths = append(paths, "config.quick.yaml")
-	}
+	bundled, _ := filepath.Glob("config.*.yaml")
+	locals, _ := filepath.Glob("*.local.yaml")
+	paths := append(bundled, locals...)
 	if len(paths) == 0 {
-		t.Skip("no local configs")
+		t.Skip("no configs found")
 	}
 	for _, p := range paths {
 		if _, err := loadConfig(p); err != nil {
 			t.Errorf("%s: %v", p, err)
+		}
+	}
+
+	// Verify every model in the dedicated international + China configs has a
+	// catalog price in the expected currency (USD vs CNY).
+	catalog := uniai.DefaultPricingCatalog()
+	wantGroupCurrency := map[string]string{
+		"deepseek":    "USD",
+		"deepseek_cn": "CNY",
+		"minimax":     "USD",
+		"minimax_cn":  "CNY",
+		"byteplus":    "USD",
+		"ark":         "CNY",
+	}
+	for _, file := range []string{"config.deepseek.yaml", "config.minimax.yaml", "config.ark.yaml"} {
+		cfg, err := loadConfig(file)
+		if err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		for _, m := range cfg.Models {
+			wantCur, ok := wantGroupCurrency[m.Group]
+			if !ok {
+				t.Fatalf("%s: unexpected group %q", file, m.Group)
+			}
+			info, priced := catalogPriceWithProvider(catalog, effectivePricingProvider(m, m.APIBase), m.Model)
+			if !priced || info.currency != wantCur {
+				t.Errorf("%s %s: priced=%v info=%#v, want currency %s", file, m.Name, priced, info, wantCur)
+			}
 		}
 	}
 }
@@ -266,6 +294,8 @@ func TestCacheOptions(t *testing.T) {
 		{"gpt-6 via gateway", modelConfig{Provider: "openai", Model: "gpt-6-sol"}, "https://openrouter.ai/api/v1", false, "", false},
 		{"kimi", modelConfig{Provider: "openai", Model: "kimi-k3"}, "https://api.moonshot.ai/v1", false, "", false},
 		{"deepseek", modelConfig{Provider: "deepseek", Model: "deepseek-flash"}, "", false, "", false},
+		{"ark", modelConfig{Provider: "ark", Model: "doubao-seed-2-1-lite-260915"}, "", false, "", true},
+		{"doubao", modelConfig{Provider: "doubao", Model: "doubao-seed-2-0-mini-260428"}, "", false, "", true},
 		{"gemini", modelConfig{Provider: "gemini", Model: "gemini-4-argon"}, "", false, "", false},
 		{"forced off", modelConfig{Provider: "anthropic", Model: "claude-haiku-5-5", modelSettings: modelSettings{CacheBreakpoint: "off"}}, "", false, "", false},
 		{"forced on gateway", modelConfig{Provider: "openai", Model: "x", modelSettings: modelSettings{CacheBreakpoint: "on"}}, "https://gw/v1", true, "", false},
@@ -458,6 +488,34 @@ func TestPricingCase(t *testing.T) {
 
 	if got := strings.Join(modelCases(modelConfig{}, []string{"pricing", "text", "tool"}), ","); got != "text,tool,pricing" {
 		t.Fatalf("pricing should run last: %s", got)
+	}
+
+	// CNY models format rates and totals with ¥.
+	cnyPriced := &uniai.ChatResult{Text: "modelcheck-ok", Model: "doubao-seed-2-1-lite-260915", Usage: uniai.Usage{Cost: &uniai.UsageCost{Currency: "CNY", Total: 0.0025}}}
+	f = &fakeChat{results: []*uniai.ChatResult{cnyPriced}}
+	r = &runner{chat: f.chat, model: modelConfig{Provider: "ark", Model: "doubao-seed-2-1-lite-260915"}, timeout: 1e9, catalog: catalog}
+	tRes := r.run(context.Background(), caseText)
+	pRes := r.run(context.Background(), casePricing)
+	if pRes.Status != statusPass || !strings.Contains(pRes.Detail, "¥0.8 in / ¥0.16 cached / ¥2.7 out per 1M; 1 responses costed") {
+		t.Fatalf("cny pricing detail: %#v", pRes)
+	}
+	var cnyTable bytes.Buffer
+	printTable(&cnyTable, painter{}, []modelResult{{Name: "ark/lite", Provider: "ark", Cases: []caseResult{tRes, pRes}}}, []string{caseText, casePricing})
+	if !strings.Contains(cnyTable.String(), "¥0.0025") {
+		t.Fatalf("table should format CNY cost with ¥:\n%s", cnyTable.String())
+	}
+
+	// deepseek_cn resolves DEEPSEEK_CN_API_KEY and CNY catalog rates; explicit
+	// inference_provider overrides route inference on custom gateways.
+	dsCfg, err := parseConfig([]byte("providers:\n  - name: deepseek_cn\n    models: [deepseek-flash]\n  - name: custom_gw\n    api_base: https://gw.example.com/v1\n    inference_provider: minimax_cn\n    models: [MiniMax-M4]\n"))
+	if err != nil || len(dsCfg.Models) != 2 || dsCfg.Models[0].Provider != "deepseek_cn" || strings.Join(dsCfg.Models[0].KeyEnvs, ",") != "DEEPSEEK_CN_API_KEY" {
+		t.Fatalf("parse deepseek_cn config: cfg=%#v err=%v", dsCfg, err)
+	}
+	if p, ok := catalogPriceWithProvider(catalog, effectivePricingProvider(dsCfg.Models[0], ""), "deepseek-flash"); !ok || p.currency != "CNY" || p.in != 1.0 || p.out != 4.0 {
+		t.Fatalf("unexpected deepseek_cn catalog price: %#v ok=%v", p, ok)
+	}
+	if p, ok := catalogPriceWithProvider(catalog, effectivePricingProvider(dsCfg.Models[1], dsCfg.Models[1].APIBase), "MiniMax-M4"); !ok || p.currency != "CNY" || p.in != 5.0 || p.out != 20.0 {
+		t.Fatalf("unexpected custom_gw minimax_cn catalog price: %#v ok=%v", p, ok)
 	}
 }
 

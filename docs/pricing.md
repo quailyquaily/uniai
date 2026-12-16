@@ -29,7 +29,7 @@ When a rule matches:
 
 When no rule matches, `Usage.Cost` stays `nil`.
 
-When tool emulation triggers, `Usage` and `Usage.Cost` are aggregated across the internal chat requests used to satisfy that single `Client.Chat()` call.
+When tool emulation triggers, `Usage` and `Usage.Cost` are aggregated across the internal chat requests used to satisfy that single `Client.Chat()` call. If internal requests match rules with different currencies (for example `USD` and `CNY`), `Usage.Cost` stays `nil` rather than summing across currencies.
 
 ## Scope
 
@@ -37,8 +37,8 @@ Current scope is intentionally narrow:
 
 - supported: chat, image generation, audio transcription, Realtime speech, and Evaluate cost estimation
 - not supported: embeddings, rerank, classify, audio tokens of chat models
-- currency: USD only
-- price unit: USD per 1 million tokens; audio rules may also price per minute of input audio or per 1 million characters
+- currencies: `USD` (default when `currency` is omitted) and `CNY` (China-site rules such as Volcengine Ark `doubao-*`, Doubao Speech ASR, MiniMax China `minimax_cn`, and DeepSeek China `deepseek_cn`); no automatic exchange-rate conversion is performed
+- price unit: currency units (`USD` or `CNY`) per 1 million tokens; audio rules may also price per minute (`per_minute` / `usd_per_minute`), per hour (`per_hour`), or per 1 million characters (`per_million_characters` / `usd_per_million_characters`)
 
 `Usage.Cost` is a local derived value. It is not an upstream billing record.
 
@@ -51,7 +51,7 @@ cost or selecting an input-length tier. `CountTokens` estimates do not populate
 
 ## Current Catalog Rates
 
-The latest catalog refresh is dated 2026-12-15. Model rates and official sources
+The latest catalog refresh is dated 2026-12-16. Model rates and official sources
 are recorded in [`pricing.example.yaml`](../pricing.example.yaml).
 
 The 2026-12-15 refresh covers MiniMax (`inference_provider: minimax`), checked
@@ -147,29 +147,36 @@ Limits of the audio entries:
   latency and cost guide.
 - `tts-1`, `tts-1-hd`, and `gpt-4o-mini-tts` have no entries. `uniai` does not
   call `/v1/audio/speech`, and these models shut down on 2027-01-06.
-- Doubao Speech (`doubao_speech`) is unpriced. Volcengine bills
+- Doubao Speech TTS (`doubao_speech`, `Client.Speech`) is unpriced. Volcengine bills
   `doubao-seed-tts-3.0` at 1.5 CNY per 10,000 characters pay-as-you-go
   (cheaper prepaid packs), counting each Chinese character as 2 characters
   ([billing](https://docs.volcengine.com/docs/doubao-voice/billing-instructions),
-  checked 2026-12-08). The catalog prices in USD per token or minute, and the
-  TTS 3.0 events report no usage, so `resp.Usage()` stays nil and no cost is
-  estimated. `resp.InputCharacters` counts code points, not billed characters.
+  updated 2026-11-23, checked 2026-12-16). The catalog prices in tokens or audio
+  duration, and the TTS 3.0 stream events report no usage, so `resp.Usage()`
+  stays nil and no cost is estimated. `resp.InputCharacters` counts code points,
+  not billed characters.
 - Doubao Speech file recognition (`Client.Audio` and `Client.AudioTask`,
-  provider `doubao_speech`) has no entries. It reports duration usage, but Volcengine
-  bills it in CNY per audio duration and publishes no USD price page, and the
-  catalog does not convert currencies (checked 2026-12-08). Add your own
-  `audio` rule with `inference_provider: doubao_speech`, the resource ID
-  (`volc.seedasr.auc`, `volc.bigasr.auc`, or `volc.bigasr.auc_turbo`) as the
-  model, and `usd_per_minute` to price it.
-- MiniMax speech and ASR (`inference_provider: minimax`, checked 2026-12-15
-  against [MiniMax PAYG pricing](https://platform.minimax.io/docs/guides/pricing-paygo)):
-  - `speech-2.8-hd` and `speech-2.6-hd`: $100 per 1 million characters (`usd_per_million_characters: 100`)
-  - `speech-2.8-turbo` and `speech-2.6-turbo`: $60 per 1 million characters (`usd_per_million_characters: 60`)
-  - `asr-1.0`: $0.38 per audio hour (`usd_per_minute: 0.006333333333333333`)
+  provider `doubao_speech`) is priced in `CNY` using pay-as-you-go `per_hour`
+  rates from Volcengine's
+  [billing page](https://docs.volcengine.com/docs/doubao-voice/billing-instructions)
+  (updated 2026-11-23, checked 2026-12-16): `volc.seedasr.auc` (ASR 2.0 standard)
+  at ¥0.80/hour, `volc.bigasr.auc` (ASR 1.0 standard) at ¥2.30/hour, and
+  `volc.bigasr.auc_turbo` (flash/turbo) at ¥4.50/hour. Prepaid resource packs
+  are cheaper and require a `Config.Pricing` override.
+- MiniMax speech and ASR (`inference_provider: minimax` in `USD`, checked
+  2026-12-15 against [MiniMax International pricing](https://platform.minimax.io/docs/guides/pricing-paygo),
+  and `inference_provider: minimax_cn` in `CNY`, checked 2026-12-16 against
+  [MiniMax China pricing](https://platform.minimaxi.com/docs/guides/pricing-paygo);
+  `Client.Speech` / `Client.Audio` / `Client.AudioTask` automatically select
+  `minimax_cn` when `MiniMaxAPIBase` points at `minimaxi.com`, `minimax.cn`, or
+  `minimax.chat`):
+  - `speech-2.8-hd` and `speech-2.6-hd`: $100 / ¥350 per 1 million characters
+  - `speech-2.8-turbo` and `speech-2.6-turbo`: $60 / ¥200 per 1 million characters
+  - `asr-1.0`: $0.38 / ¥2.50 per audio hour
   - MiniMax TTS bills by the server's reported `extra_info.usage_characters`
     (`Usage.Type: "characters"`), not local rune counting. Older
-    `speech-02-hd` and `speech-02-turbo` models are not listed in the embedded
-    catalog; supply an override if you use them.
+    `speech-02-hd` and `speech-02-turbo` models and prepaid voice packs are not
+    modelled; supply an override if you use them.
 
 GPT-6 Sol and Luna include standard input, output, cache-read, and cache-write
 rates, with higher rates for requests above 272,000 input tokens. Claude Opus
@@ -265,20 +272,122 @@ cancelled the previously announced September price increase.
 
 GLM-5.3-Flash now uses standard rates after its September 9 promotion ended.
 GLM-5.3-FlashX and GPT Image 2.5 Sunburst/Flare are also included.
-DeepSeek V4.1 Flash-1017 uses `deepseek-flash`; the legacy `deepseek-v4-flash` and
-`deepseek-v4-flash-vision-exp` names share its current rates, and so does the
-versioned `deepseek-v4.1-flash` name other hosts use (for example
-`deepseek-ai/DeepSeek-V4.1-Flash`). Cloudflare model
-IDs retain their separate hosted rates.
+DeepSeek V4.1 Flash-1214 (updated 2026-12-14) uses `deepseek-flash`; the legacy
+`deepseek-v4-flash` and `deepseek-v4-flash-vision-exp` names share its current
+rates, and so do `deepseek-v4.1-flash`, `deepseek-v4.1-flash-1214`, and
+`deepseek-v4.1-flash-1017` (including `deepseek-ai/DeepSeek-V4.1-Flash`).
+Cloudflare model IDs retain their separate hosted rates.
+
+### DeepSeek (`deepseek` USD and `deepseek_cn` CNY)
+
+DeepSeek serves both USD-balance and CNY-balance accounts from the same API
+endpoints (`https://api.deepseek.com` and `https://api.deepseek.com/anthropic`)
+with the same model IDs (`deepseek-flash` and `deepseek-v4-pro`). Rates were
+checked on 2026-12-16 against DeepSeek's
+[USD pricing page](https://api-docs.deepseek.com/quick_start/pricing) and
+[CNY pricing page](https://api-docs.deepseek.com/zh-cn/quick_start/pricing):
+
+| Provider (`currency`) | Model | Period | Input (cache miss) | Cached input (cache hit) | Output |
+| --- | --- | --- | --- | --- | --- |
+| `deepseek` (`USD`) | `deepseek-flash` | Off-peak (`flat`) | $0.15 | $0.003 | $0.60 |
+| | | Peak (`peak_rates`) | $0.30 | $0.006 | $1.20 |
+| `deepseek` (`USD`) | `deepseek-v4-pro` | Off-peak (`flat`) | $0.66 | $0.022 | $1.98 |
+| | | Peak (`peak_rates`) | $1.32 | $0.044 | $3.96 |
+| `deepseek_cn` (`CNY`) | `deepseek-flash` | Off-peak (`flat`) | ¥1.00 | ¥0.02 | ¥4.00 |
+| | | Peak (`peak_rates`) | ¥2.00 | ¥0.04 | ¥8.00 |
+| `deepseek_cn` (`CNY`) | `deepseek-v4-pro` | Off-peak (`flat`) | ¥4.50 | ¥0.15 | ¥13.50 |
+| | | Peak (`peak_rates`) | ¥9.00 | ¥0.30 | ¥27.00 |
+
+Routing and limits:
+
+- **Selecting CNY vs. USD.** Because `api.deepseek.com` is shared by CNY and USD
+  accounts, `Provider: "deepseek"` and unhinted `EstimateChatCost(...)` keep
+  `USD` (`inference_provider: deepseek`) for backward compatibility. Use
+  `Provider: "deepseek_cn"` (which sends Chat Completions / `ListModels`
+  requests to `https://api.deepseek.com` and selects `deepseek_cn` pricing
+  automatically) or pass `uniai.WithInferenceProvider("deepseek_cn")` on
+  `"deepseek"`, `"openai"`, `"openai_resp"`, or `"anthropic"` requests to price
+  in `CNY`.
+- **Peak vs. off-peak.** Peak hours are Monday–Friday 09:00–12:00 and
+  14:00–18:00 Beijing Time (01:00–04:00 and 06:00–10:00 UTC), excluding Chinese
+  public holidays; all other times are off-peak (50% of peak). Automatic cost
+  estimation uses the flat off-peak fields and stores peak prices in
+  `peak_rates`, because holiday and billing-clock evaluation belongs to the
+  caller.
+- **Aliases and retired IDs.** `deepseek-flash` includes aliases
+  `deepseek-v4.1-flash`, `deepseek-v4.1-flash-1214`, `deepseek-v4.1-flash-1017`,
+  `deepseek-v4-flash`, and `deepseek-v4-flash-vision-exp` under both `deepseek`
+  and `deepseek_cn`. Retired `deepseek-chat` and `deepseek-reasoner` remain
+  unpriced. On DeepSeek's Anthropic endpoint, `claude-*` request aliases are
+  priced only if the response echoes the mapped `deepseek-flash` /
+  `deepseek-v4-pro` model ID or if you add an alias in `Config.Pricing`.
+- **Server-side search and standalone APIs.** Since 2026-11-18 12:00 UTC+8,
+  server-side web search/fetch triggered inside model calls (`deepseek_web_search`,
+  `deepseek_read_url`, or `web_search` on Responses/Anthropic) has no per-call
+  tool charge and is billed only via context tokens. Standalone Search/Fetch
+  APIs (¥5 / $0.75 per 1,000 requests), File Parsing/OCR (¥1.5 per 1,000 pages),
+  and DeepSeek TTS/ASR are separate endpoints that `uniai` does not call.
+
+### MiniMax International (`minimax`) and MiniMax China (`minimax_cn`)
+
+MiniMax operates two separate billing sites with non-convertible rates:
+[MiniMax International](https://platform.minimax.io/docs/guides/pricing-paygo)
+(`inference_provider: minimax`, `USD`) and
+[MiniMax China](https://platform.minimaxi.com/docs/guides/pricing-paygo)
+(`inference_provider: minimax_cn`, `CNY`), both checked on 2026-12-16.
+
+| Provider (`currency`) | Model | Prompt length | Input | Cached input | Output |
+| --- | --- | --- | --- | --- | --- |
+| `minimax` (`USD`) | `MiniMax-M4` | Full context | $0.80 | $0.05 | $3.10 |
+| `minimax` (`USD`) | `MiniMax-M4-Highspeed` | Full context | $1.60 | $0.10 | $6.20 |
+| `minimax` (`USD`) | `MiniMax-M3.1-Flash` | Full context | $0.15 | $0.015 | $0.60 |
+| `minimax` (`USD`) | `MiniMax-M3` | ≤ 512K | $0.30 | $0.06 | $1.20 |
+| | | > 512K | $0.60 | $0.12 | $2.40 |
+| `minimax_cn` (`CNY`) | `MiniMax-M4` | Full context | ¥5.00 | ¥0.30 | ¥20.00 |
+| `minimax_cn` (`CNY`) | `MiniMax-M4-Highspeed` | Full context | ¥10.00 | ¥0.60 | ¥40.00 |
+| `minimax_cn` (`CNY`) | `MiniMax-M3.1-Flash` | Full context | ¥1.00 | ¥0.10 | ¥4.00 |
+| `minimax_cn` (`CNY`) | `MiniMax-M3` | ≤ 512K | ¥2.10 | ¥0.42 | ¥8.40 |
+| | | > 512K | ¥4.20 | ¥0.84 | ¥16.80 |
+| `minimax_cn` (`CNY`) | `DeepSeek-Flash` | Off-peak (`peak_rates` 2×) | ¥1.00 | ¥0.02 | ¥4.00 |
+
+Routing and limits:
+
+- **Automatic China-host selection.** When `WithInferenceProvider(...)` is not set on a `Client.Chat()` request using `"openai"`, `"openai_resp"`, or `"anthropic"`, `uniai` inspects the effective API base hostname: `minimaxi.com`, `minimax.cn`, and `minimax.chat` (and their subdomains, such as `api.minimax.cn` or `api.minimaxi.com`) automatically select `minimax_cn` (`CNY`). Other hosts (`api.minimax.io`, custom proxies) and unhinted `EstimateChatCost(...)` calls fall back to catalog order, matching `minimax` (`USD`) or first-party `deepseek` (`USD` for `DeepSeek-Flash`).
+- **Explicit override.** Pass `uniai.WithInferenceProvider("minimax_cn")` to force `CNY` pricing on a custom proxy, or `uniai.WithInferenceProvider("minimax")` to force `USD` pricing regardless of hostname.
+- **Retired M2.x models.** MiniMax retired the `MiniMax-M2.7*`, `MiniMax-M2.5*`, `MiniMax-M2.1*`, `MiniMax-M2`, and `M2-her` models on 2026-11-18 and removed them from both pay-as-you-go pages ([models FAQ](https://platform.minimaxi.com/docs/faq/models)). Legacy `minimax` (`USD`) entries remain for backward compatibility; `minimax_cn` intentionally omits retired M2.x IDs so requests against China hosts return `nil` rather than falling back to `USD`.
+- **Unmodelled modifiers.** `MiniMax-M3` `service_tier: "priority"` (1.5× standard rates), `web_search` tool calls (¥0.03 per call on China), and M Plan subscriptions are not modelled locally; supply a `Config.Pricing` override when needed.
 
 ### Volcengine Ark (Doubao) and BytePlus ModelArk
 
-The catalog is USD only. Ark entries come only from BytePlus ModelArk's
-official USD page,
-[Model pricing](https://docs.byteplus.com/en/docs/modelark/model-pricing)
-(last updated 2026-12-05, checked 2026-12-08). They use
-`inference_provider: ark`, standard (online) rates, and `tiers` for the
-prompt-length bands:
+`inference_provider: ark` contains two distinct sets of model IDs without overlapping names:
+
+1. **Volcengine Ark (`doubao-*`, `currency: CNY`)** — standard online inference rates from Volcengine's
+   [model pricing page](https://docs.volcengine.com/docs/82379/1544106) and
+   [model list](https://docs.volcengine.com/docs/82379/1330310) (updated 2026-12-15, checked 2026-12-16):
+
+| Model | Prompt length | Input | Cached input | Output |
+| --- | --- | --- | --- | --- |
+| `doubao-seed-evolving` | [0, 1024K] | ¥3.00 | ¥0.15 | ¥15.00 |
+| `doubao-seed-2-2-turbo-261215` | [0, 1024K] | ¥3.00 | ¥0.15 | ¥15.00 |
+| `doubao-seed-2-1-pro-260915`, `doubao-seed-2-1-pro-260628` | [0, 256K] | ¥6.00 | ¥1.20 | ¥30.00 |
+| `doubao-seed-2-1-lite-260915` | [0, 256K] | ¥0.80 | ¥0.16 | ¥2.70 |
+| `doubao-seed-2-1-turbo-260628` | [0, 256K] | ¥3.00 | ¥0.60 | ¥15.00 |
+| `doubao-seed-2-0-pro-260215` | [0, 32K] | ¥3.20 | ¥0.64 | ¥16.00 |
+| | (32K, 128K] | ¥4.80 | ¥0.96 | ¥24.00 |
+| | (128K, 256K] | ¥9.60 | ¥1.92 | ¥48.00 |
+| `doubao-seed-2-0-lite-260428` | [0, 32K] | ¥0.60 | ¥0.12 | ¥3.60 |
+| | (32K, 128K] | ¥0.90 | ¥0.18 | ¥5.40 |
+| | (128K, 256K] | ¥1.80 | ¥0.36 | ¥10.80 |
+| `doubao-seed-2-0-mini-260428` | [0, 32K] | ¥0.20 | ¥0.04 | ¥2.00 |
+| | (32K, 128K] | ¥0.40 | ¥0.08 | ¥4.00 |
+| | (128K, 256K] | ¥0.80 | ¥0.16 | ¥8.00 |
+| `doubao-seed-character-260628`, `doubao-seed-character-251128` | [0, 32K] | ¥0.80 | ¥0.16 | ¥2.00 |
+| | (32K, 256K] | ¥1.20 | ¥0.16 | ¥6.00 |
+| `doubao-seed-translation-250915` | [0, 1K] | ¥1.20 | — | ¥3.60 |
+
+2. **BytePlus ModelArk (`seed-*` / `dola-seed-*`, `currency: USD`)** — standard online rates from BytePlus ModelArk's
+   [Model pricing](https://docs.byteplus.com/en/docs/modelark/model-pricing)
+   (last updated 2026-12-05, checked 2026-12-08):
 
 | Model | Prompt length | Input | Cached input | Output |
 | --- | --- | --- | --- | --- |
@@ -292,23 +401,26 @@ prompt-length bands:
 | | (128K, 256K] | $1.00 | $0.20 | $6.00 |
 | `dola-seed-2-1-turbo-260628` | [0, 256K] | $0.50 | $0.10 | $2.50 |
 
-Prices are USD per million tokens. Limits of the local estimate:
+Prices are `CNY` or `USD` per million tokens according to the rule. Limits of the local estimate:
 
-- **Tier boundary.** The page labels bands in "K tokens" and says the band is
-  chosen by "the prompt length of each request". It does not say whether K is
-  1,000 or 1,024. The catalog uses 131,072 (128 × 1,024), inclusive, because
-  Ark's own Models API reports "1024K" context windows as 1,048,576 tokens. If
-  BytePlus counts K as 1,000, requests with 128,001 to 131,072 input tokens are
-  underestimated at the lower band. The band is chosen from
-  `Usage.InputTokens`, cached tokens included; the page does not say whether
-  cached tokens count toward prompt length.
-- **Bands above 256K** are not listed. The last band is open-ended here.
-- **Cache storage** ($0.0083 per million tokens per hour for all five models)
-  cannot be expressed in this schema and is not modelled. Cache hits are priced
-  at the cached-input rate when the response reports
-  `prompt_tokens_details.cached_tokens`.
-- **Audio input** rates (`seed-2-0-lite-260428`, `seed-2-0-mini-260428`) are
-  not modelled.
+- **Tier boundary.** Both pages label bands in "K tokens" and select the band
+  by the request's prompt length. Neither page states whether K is 1,000 or
+  1,024 in billing formulas, while Ark's Models API reports "1024K" context
+  windows as 1,048,576 tokens (`1024 × 1024`). The catalog therefore uses
+  `32,768` (`32 × 1,024`) and `131,072` (`128 × 1,024`), inclusive. If upstream
+  billing counts K as 1,000, requests in `32,001..32,768` or `128,001..131,072`
+  input tokens are underestimated at the lower band. The band is chosen from
+  `Usage.InputTokens`, cached tokens included.
+- **Open-ended top band.** The last band in each rule is open-ended.
+- **Cache storage** (¥0.017 per million tokens per hour on Volcengine Ark;
+  $0.0083 per million tokens per hour on BytePlus ModelArk) cannot be expressed
+  in this schema and is not modelled. Cache hits are priced at the cached-input
+  rate when the response reports `prompt_tokens_details.cached_tokens`.
+  `doubao-seed-translation-250915` publishes no online cached-input rate, so a
+  response with `cached_tokens > 0` stays `nil`.
+- **Audio / video modality rates** (for example higher audio input rates on
+  `doubao-seed-2-0-lite-260428`, `doubao-seed-2-0-mini-260428`, and their
+  BytePlus counterparts) are not broken out in Chat usage and are not modelled.
 - **Service tiers.** The rules hold standard (online) rates only. **Fast**
   (billed above standard), **Flex** (about 50% of standard input and output),
   and **Batch** have their own rates, and the schema has no per-tier rule. On
@@ -320,47 +432,39 @@ Prices are USD per million tokens. Limits of the local estimate:
   internal request of tool emulation is checked the same way, so an emulated
   call on a non-standard tier also has no `Usage.Cost`. Compute tier costs
   from `Usage` yourself. `PricingCatalog.EstimateChatCost` does not see the tier
-  and always applies the standard rule.
+  and always applies the standard rule. Coding Plan / Agent Plan subscriptions
+  and free trial quotas are also outside local cost estimation.
 
-Still unpriced:
+Still unpriced on `ark`:
 
-- Volcengine Ark `doubao-*` IDs (`doubao-seed-evolving`,
-  `doubao-seed-2-1-pro-260915`, `doubao-seed-2-1-lite-260915`,
-  `doubao-seed-2-1-turbo-260628`, `doubao-seed-2-1-pro-260628`,
-  `doubao-seed-2-0-pro-260215`, `doubao-seed-2-0-lite-260428`,
-  `doubao-seed-2-0-mini-260428`, `doubao-seed-character-260628`,
-  `doubao-seed-character-251128`, `doubao-seed-translation-250915`). Volcengine
-  publishes only CNY prices
-  ([pricing](https://www.volcengine.com/docs/82379/1544106)), and CNY is not
-  converted. A `doubao-seed-2-0-lite-260428` request is not priced at the
-  BytePlus `seed-2-0-lite-260428` rate, since they are different offerings.
-- Ark-hosted GLM, DeepSeek, and Kimi models, which are outside the `ark` scope.
+- Older Doubao 1.5 / 1.6 / legacy models not in the Seed table above.
+- Ark-hosted third-party models (GLM, DeepSeek, Kimi, etc.), which have
+  different Ark model IDs and CNY rates and are outside the current `ark` scope.
 
-To price other Ark models, supply a `Config.Pricing` catalog (for example, a
-copy of the default catalog with rules added) that uses
-`inference_provider: ark`. Each tier's `max_input_tokens` is inclusive:
+To price custom Ark endpoints (`ep-...`) or additional Ark models in `CNY`,
+supply a `Config.Pricing` catalog using `currency: CNY` and generic
+`*_per_million` fields. Each tier's `max_input_tokens` is inclusive:
 
 ```yaml
 chat:
   - inference_provider: ark
-    model: doubao-seed-2-1-pro-260915
+    currency: CNY
+    model: ep-20261216-custom
     tiers:
-      - max_input_tokens: <first band upper bound, inclusive>
-        input_usd_per_million: <USD>
-        cached_input_usd_per_million: <USD>
-        output_usd_per_million: <USD>
-      - input_usd_per_million: <USD>   # open-ended last band
-        cached_input_usd_per_million: <USD>
-        output_usd_per_million: <USD>
+      - max_input_tokens: 32768
+        input_per_million: 3.20
+        cached_input_per_million: 0.64
+        output_per_million: 16.00
+      - input_per_million: 4.80   # open-ended last band
+        cached_input_per_million: 0.96
+        output_per_million: 24.00
 ```
 
-Replace every `<...>` placeholder before parsing.
-
-`Client.Chat` on `ark` matches by model name, so these rules apply without an
-inference-provider hint. `EstimateChatCostWithInferenceProvider("ark", ...)`
-keeps matching within `ark` rules. Requests that use an Ark endpoint ID
-(`ep-...`) are priced only if the response's `model` field, or an alias you add,
-matches a rule.
+`Client.Chat` on `ark` passes `"ark"` as the pricing provider hint, and
+`EstimateChatCostWithInferenceProvider("ark", ...)` keeps matching within `ark`
+rules. Requests that use an Ark endpoint ID (`ep-...`) are priced automatically
+if the response echoes one of the priced model IDs in `model`, or if you add an
+alias / rule for the `ep-...` ID.
 
 ## Main API
 
@@ -561,16 +665,26 @@ See [`pricing.example.yaml`](../pricing.example.yaml) for the embedded default c
 
 ## Rule Fields
 
+Every rule section (`chat`, `image`, `audio`, `evaluate`) supports an optional
+`currency` field (`"USD"` or `"CNY"`, case-insensitive; defaults to `"USD"` when
+omitted) and currency-neutral rate fields (`*_per_million`, `per_minute`,
+`per_hour`). Existing `*_usd_per_million` and `usd_per_minute` fields remain
+supported for `USD` rules; setting both the generic and `*_usd_*` forms of the
+same rate on one rule, or using `*_usd_*` fields when `currency` is not `"USD"`,
+is rejected during `Validate()` / `ParsePricingYAML()`. The matched rule's
+normalized currency is written to `Usage.Cost.Currency`.
+
 Each `chat` entry supports these fields:
 
-- `inference_provider`: optional metadata for the underlying model vendor, such as `openai`, `anthropic`, `gemini`
+- `inference_provider`: optional metadata for the underlying model vendor, such as `openai`, `anthropic`, `gemini`, `ark`, `minimax`, `minimax_cn`
+- `currency`: optional currency code (`USD` by default, or `CNY`)
 - `model`: required model name
 - `aliases`: optional extra model names that should reuse the same price
-- `input_usd_per_million`: base input token price for flat rules
-- `output_usd_per_million`: output token price for flat rules
-- `cached_input_usd_per_million`: optional cached-input token price
-- `cache_creation_input_usd_per_million`: optional cache-write token price
-- `cache_creation_input_detail_usd_per_million`: optional per-counter override map for provider-specific cache-write counters
+- `input_per_million` (or `input_usd_per_million` for `USD`): base input token price for flat rules
+- `output_per_million` (or `output_usd_per_million` for `USD`): output token price for flat rules
+- `cached_input_per_million` (or `cached_input_usd_per_million` for `USD`): optional cached-input token price
+- `cache_creation_input_per_million` (or `cache_creation_input_usd_per_million` for `USD`): optional cache-write token price
+- `cache_creation_input_detail_per_million` (or `cache_creation_input_detail_usd_per_million` for `USD`): optional per-counter override map for provider-specific cache-write counters
 - `tiers`: optional request-level price tiers for models whose rates depend on the raw `input_tokens` count of one upstream request
 - `peak_rates`: optional alternate peak-period rates; callers decide when these rates apply
 
@@ -583,28 +697,29 @@ context.
 Each `image` entry supports these fields:
 
 - `inference_provider`: optional metadata for the underlying model vendor, such as `openai` or `gemini`
+- `currency`: optional currency code (`USD` by default, or `CNY`)
 - `model`: required model name
 - `aliases`: optional extra model names that should reuse the same price
-- `text_input_usd_per_million`: prompt text input token price
-- `image_input_usd_per_million`: input image token price, used by edit/reference-image workflows when the provider reports image input tokens
-- `output_usd_per_million`: generated image output token price
-- `text_output_usd_per_million`: optional text and thinking output token price; when absent, `output_usd_per_million` is used
-- `cached_text_input_usd_per_million`: optional cached text input token price
-- `cached_image_input_usd_per_million`: optional cached image input token price
+- `text_input_per_million` (or `text_input_usd_per_million`): prompt text input token price
+- `image_input_per_million` (or `image_input_usd_per_million`): input image token price, used by edit/reference-image workflows when the provider reports image input tokens
+- `output_per_million` (or `output_usd_per_million`): generated image output token price
+- `text_output_per_million` (or `text_output_usd_per_million`): optional text and thinking output token price; when absent, `output_per_million` is used
+- `cached_text_input_per_million` (or `cached_text_input_usd_per_million`): optional cached text input token price
+- `cached_image_input_per_million` (or `cached_image_input_usd_per_million`): optional cached image input token price
 
 All prices must be non-negative.
 
 Each `audio` entry prices transcription (`Client.Audio`, `Client.AudioTask`) and speech
 (`Client.Speech`) and supports these fields:
 
-- `inference_provider`, `model`, `aliases`: as for chat rules; the provider hint is the audio request's provider (`openai`, `minimax`, or `doubao_speech` for Doubao Speech, whose model is the `X-Api-Resource-Id`: `volc.bigasr.auc_turbo` for `Client.Audio` unless set)
-- `text_input_usd_per_million`: text input token price (Realtime instructions and input text, transcription prompts)
-- `audio_input_usd_per_million`: audio input token price
-- `cached_text_input_usd_per_million`, `cached_audio_input_usd_per_million`: optional cached input prices
-- `text_output_usd_per_million`: text output token price (transcripts, Realtime text tokens)
-- `audio_output_usd_per_million`: audio output token price (Realtime speech)
-- `usd_per_minute`: optional price for usage reported as audio duration (`usage.type: duration`)
-- `usd_per_million_characters`: optional price for usage reported in characters (`usage.type: characters`, e.g. MiniMax TTS)
+- `inference_provider`, `currency`, `model`, `aliases`: as for chat rules; the provider hint is the audio request's provider (`openai`, `minimax` / `minimax_cn`, or `doubao_speech` for Doubao Speech, whose model is the `X-Api-Resource-Id`: `volc.bigasr.auc_turbo` for `Client.Audio` unless set)
+- `text_input_per_million` (or `text_input_usd_per_million`): text input token price (Realtime instructions and input text, transcription prompts)
+- `audio_input_per_million` (or `audio_input_usd_per_million`): audio input token price
+- `cached_text_input_per_million`, `cached_audio_input_per_million` (or `*_usd_per_million`): optional cached input prices
+- `text_output_per_million` (or `text_output_usd_per_million`): text output token price (transcripts, Realtime text tokens)
+- `audio_output_per_million` (or `audio_output_usd_per_million`): audio output token price (Realtime speech)
+- `per_minute` (or `usd_per_minute`) / `per_hour`: optional duration price for usage reported as audio duration (`usage.type: duration`); `per_hour` and `per_minute` / `usd_per_minute` are mutually exclusive on the same rule
+- `per_million_characters` (or `usd_per_million_characters`): optional price for usage reported in characters (`usage.type: characters`, e.g. MiniMax TTS)
 
 All prices must be non-negative.
 
@@ -771,7 +886,7 @@ split are priced only when the text and audio input rates are equal. Output
 tokens without a split are priced as text only when the rule has no separate
 audio output rate. Otherwise the cost stays `nil`.
 
-For duration usage, cost = `seconds / 60 * usd_per_minute`, reported as input.
+For duration usage, cost = `seconds / 60 * per_minute` (or `seconds / 3600 * per_hour` when `per_hour` is set), reported as input in the rule's currency.
 
 For character usage (`usage.type: characters`), cost = `characters * usd_per_million_characters / 1_000_000`, reported as input.
 
@@ -871,12 +986,13 @@ chat:
 `Usage.Cost` stays `nil` when:
 
 - no rule matches the current model
-- usage contains cached-input tokens but the matched rule has no `cached_input_usd_per_million`
+- usage contains cached-input tokens but the matched rule has no `cached_input_per_million` / `cached_input_usd_per_million`
 - usage contains cache-creation tokens but the matched rule has no suitable cache-creation price
 - image usage contains cached text or image input tokens but the matched image rule lacks the corresponding cached-input rate
 - image usage has no input or output token counts
-- audio usage reports a duration but the matched rule has no `usd_per_minute`, or reports tokens but the rule has only `usd_per_minute`
+- audio usage reports a duration but the matched rule has no `per_minute` / `usd_per_minute` or `per_hour`, or reports tokens but the rule has only a duration rate
 - audio usage has cached tokens without the matching cached rate, or tokens without a modality split that the rule prices differently
+- tool emulation aggregates internal chat calls whose matched rules use different currencies (for example `USD` and `CNY`)
 - a `Speech()` result is asked for `Usage()` before `resp.Audio` was read to the end
 - the speech provider is `doubao_speech`, which reports no usage
 - you explicitly pass an empty `Config.Pricing`, such as `&uniai.PricingCatalog{}`

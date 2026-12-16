@@ -1,0 +1,50 @@
+# modelcheck config for MiniMax International (USD) and China (CNY) chat models.
+#
+#   go run ./cmd/modelcheck --config cmd/modelcheck/config.minimax.yaml --list
+#   go run ./cmd/modelcheck --config cmd/modelcheck/config.minimax.yaml
+#
+# Env vars read (an unset key skips that site, it does not fail the run):
+#   MINIMAX_API_KEY    — International site (https://api.minimax.io/v1, priced in $)
+#   MINIMAX_CN_API_KEY — China site (https://api.minimax.cn/v1, priced in ¥)
+#
+# MiniMax rules that matter here (see README.md, checked 2026-12-16):
+# - M4, M4-Highspeed, and M3.1-Flash require adaptive thinking (default `max`;
+#   `none` is rejected). `MiniMax-M3` accepts only default adaptive thinking or
+#   `none` on Chat Completions, so its effort is left unset below.
+# - MiniMax's Chat Completions schema omits `response_format`, so `json_mode` is
+#   set to `prompt`. Only `tool_choice: "auto"` is accepted, matching `tool`.
+# - Prompt caching is automatic; `api.minimax.cn` auto-selects `minimax_cn` (¥).
+# See config.example.yaml for every field.
+
+timeout_seconds: 180
+max_tokens: 4096 # sent as max_completion_tokens on Chat Completions
+cache_attempts: 4
+
+providers:
+  # International site (USD, reads MINIMAX_API_KEY).
+  - name: minimax
+    api_base: https://api.minimax.io/v1
+    json_mode: prompt
+    models:
+      - model: MiniMax-M3.1-Flash   # $0.15 / $0.015 cached / $0.60
+        reasoning_effort: low
+      - model: MiniMax-M4           # $0.80 / $0.05 cached / $3.10
+        reasoning_effort: low
+      - model: MiniMax-M4-Highspeed # $1.60 / $0.10 cached / $6.20
+        reasoning_effort: low
+      - MiniMax-M3                  # $0.30 / $0.06 cached / $1.20 up to 512K
+
+  # China site on Chat Completions (CNY, reads MINIMAX_CN_API_KEY).
+  - name: minimax_cn
+    api_base: https://api.minimax.cn/v1
+    json_mode: prompt
+    models:
+      - model: MiniMax-M3.1-Flash   # ¥1.00 / ¥0.10 cached / ¥4.00
+        reasoning_effort: low
+      - model: MiniMax-M4           # ¥5.00 / ¥0.30 cached / ¥20.00
+        reasoning_effort: low
+      - model: MiniMax-M4-Highspeed # ¥10.00 / ¥0.60 cached / ¥40.00
+        reasoning_effort: low
+      - MiniMax-M3                  # ¥2.10 / ¥0.42 cached / ¥8.40 up to 512K
+      - model: DeepSeek-Flash       # ¥1.00 / ¥0.02 cached / ¥4.00 (off-peak)
+        reasoning_effort: low

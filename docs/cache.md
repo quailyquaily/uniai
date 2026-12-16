@@ -531,18 +531,24 @@ Current support is:
   [Gemini caching](https://aistudio.google.com/docs/caching), checked on
   2026-11-13.
 - `cloudflare`: no current cache feature mapping in `uniai`
-- `ark` (alias `doubao`): cache stats only. `prompt_tokens_details.cached_tokens`
-  is reported in `Usage.Cache.CachedInputTokens`. Explicit cache control is
+- `ark` (alias `doubao`): cache stats + optional `prompt_cache_key` routing hint
+  via `WithOpenAIOptions(uniai.JSONMap{"prompt_cache_key": sessionID})`.
+  `prompt_tokens_details.cached_tokens` is reported in
+  `Usage.Cache.CachedInputTokens`. Explicit cache control is
   rejected locally, as for other non-GPT-6 Chat Completions models (also with
   forced tool emulation, which checks the original request before rewriting
   it), and raw
   `prompt_cache_options` (any mode) is refused before a request is sent. Ark's
   explicit context-cache (session and prefix cache) APIs are not supported.
-  BytePlus ModelArk cached-input rates are in the default pricing catalog for
-  the priced `seed-*` models; the cache storage fee ($0.0083 per million tokens
-  per hour) is not modelled. See
-  [BytePlus model pricing](https://docs.byteplus.com/en/docs/modelark/model-pricing),
-  checked on 2026-12-08, and [`pricing.md`](pricing.md).
+  Volcengine Ark `doubao-*` (`CNY`) and BytePlus ModelArk `seed-*` (`USD`)
+  cached-input rates are in the default pricing catalog (`doubao-seed-translation-250915`
+  publishes no cached-input rate); the hourly cache storage fee (¥0.017 per million
+  tokens per hour on Volcengine Ark, $0.0083 per million tokens per hour on
+  BytePlus ModelArk) is not modelled. See
+  [Volcengine Ark pricing](https://docs.volcengine.com/docs/82379/1544106)
+  (checked 2026-12-16),
+  [BytePlus model pricing](https://docs.byteplus.com/en/docs/modelark/model-pricing)
+  (checked 2026-12-08), and [`pricing.md`](pricing.md).
 
 ## Failure Behavior
 

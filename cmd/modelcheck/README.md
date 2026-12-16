@@ -31,8 +31,12 @@ go run ./cmd/modelcheck --json ./out/modelcheck.json -v
 Without `--config`, the built-in [config.example.yaml](config.example.yaml)
 is used. It lists current GPT-6 / GPT-6.1 / GPT-6.2 / GPT-6.3 (Astra, checked
 2026-12-12), Claude 5.5, Gemini 4 and 3.8 Flash,
-Kimi K3 / K3.1 Pro, `deepseek-flash`, and `deepseek-v4-pro`. Models whose key
-variable is empty are skipped, not failed.
+Kimi K3 / K3.1 Pro, `deepseek-flash`, and `deepseek-v4-pro`. Dedicated configs
+are also included for [Meta Muse](config.meta.yaml),
+[DeepSeek (USD + CNY)](config.deepseek.yaml),
+[MiniMax (International USD + China CNY)](config.minimax.yaml), and
+[BytePlus ModelArk / Volcengine Ark (USD + CNY)](config.ark.yaml). Models whose
+key variable is empty are skipped, not failed.
 For your own models or gateways, copy it to `cmd/modelcheck/<name>.local.yaml`.
 That pattern is gitignored, so private gateway names stay out of the repo.
 
@@ -93,9 +97,10 @@ Credentials never go in the config file. The env var names come from the
 provider `name`:
 
 - A route name (`openai`, `openai_resp`, `anthropic`, `gemini`, `deepseek`,
-  `xai`, `groq`, `meta`, `sakana`, `ark`) selects that route and its usual variables:
-  `OPENAI_API_KEY`; `CLAUDE_API_KEY` then `ANTHROPIC_API_KEY`;
-  `GEMINI_API_KEY`; `DEEPSEEK_API_KEY`; and so on. A base URL variable such as
+  `deepseek_cn`, `xai`, `groq`, `meta`, `sakana`, `ark`) selects that route and
+  its usual variables: `OPENAI_API_KEY`; `CLAUDE_API_KEY` then
+  `ANTHROPIC_API_KEY`; `GEMINI_API_KEY`; `DEEPSEEK_API_KEY`;
+  `DEEPSEEK_CN_API_KEY`; and so on. A base URL variable such as
   `OPENAI_API_BASE` is optional. `ark` (alias `doubao`) reads `ARK_API_KEY` and
   the optional `ARK_API_BASE`; without it requests go to Ark's Beijing region.
 - Any other name is a gateway. It reads `<NAME>_API_KEY` and `<NAME>_API_BASE`,
@@ -110,7 +115,7 @@ A model whose key or required base variable is empty is skipped.
 | Field | Default | Notes |
 | --- | --- | --- |
 | `name` | required | unique; also picks the default env vars |
-| `provider` | the name if it is a route, else `openai` | uniai route: `openai`, `openai_resp`, `anthropic`, `gemini`, `deepseek`, `xai`, `groq`, `meta`, `sakana`, `ark` (alias `doubao`) |
+| `provider` | the name if it is a route, else `openai` | uniai route: `openai`, `openai_resp`, `anthropic`, `gemini`, `deepseek`, `deepseek_cn`, `xai`, `groq`, `meta`, `sakana`, `ark` (alias `doubao`) |
 | `api_key_env` | from `name` | overrides the key variable |
 | `api_base_env` | from `name` | overrides the base variable; an empty value skips the group |
 | `api_base` | none | literal URL; wins over `api_base_env` |
@@ -123,6 +128,7 @@ them.
 
 | Field | Default | Notes |
 | --- | --- | --- |
+| `inference_provider` | auto-detected from route / base URL | pricing catalog vendor hint (e.g. `deepseek_cn`, `minimax_cn`, `ark`) |
 | `reasoning_effort` | unset | sent as-is; `uniai` rejects values it knows a model does not support |
 | `max_tokens` | top-level value | |
 | `json_mode` | `auto` | `native` sends `response_format: json_object` (OpenAI-compatible) or `response_mime_type` (Gemini); `prompt` relies on the prompt only. `auto` is native except on `anthropic` |
@@ -141,12 +147,13 @@ Bedrock, Azure, and Cloudflare are not supported yet.
 - GPT-6 entries use `openai_resp`, because the `openai` provider rejects GPT-6
   tool calls with reasoning on api.openai.com.
 - Every run uses a new prompt prefix, so the first cache request is always a
-  cold write. On api.openai.com and the `meta` route the cache case also sends
-  a per-run `prompt_cache_key`.
+  cold write. On api.openai.com, `meta`, and `ark` (alias `doubao`), the cache
+  case also sends a per-run `prompt_cache_key` for cache-aware replica routing.
 - Implicit caches can lag. The cache case waits 2 seconds before each repeat.
 - Some gateways do not report cached tokens. The cache case fails there even if
   caching works upstream.
-- `COST` uses `uniai`'s pricing catalog and shows `-` for unpriced models.
+- `COST` and `PRICE` use `uniai`'s pricing catalog (`$` for `USD`, `¥` for `CNY`)
+  and show `-` for unpriced models.
 - The `pricing` case catches two gaps: a new model with no catalog entry, and
   an API that reports a different model name than requested, such as a dated
   snapshot. Non-streaming costs use the reported name, so such responses get

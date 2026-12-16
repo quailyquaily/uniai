@@ -288,7 +288,7 @@ func annotateAPIErrorMessage(msg, provider, apiBase string) string {
 				return msg + "; hint: got HTML instead of JSON, check provider endpoint or proxy settings"
 			}
 			return msg + "; hint: Ark api_base usually ends with /api/v3 (example: https://ark.cn-beijing.volces.com/api/v3)"
-		case "openai", "deepseek", "xai", "groq", "meta":
+		case "openai", "deepseek", "deepseek_cn", "xai", "groq", "meta":
 			if base == "" {
 				return msg + "; hint: got HTML instead of JSON, check provider endpoint or proxy settings"
 			}

@@ -83,7 +83,7 @@ func (c *Client) Evaluate(ctx context.Context, req evaluate.Request) (*evaluate.
 		return nil, fmt.Errorf("%w: provider %q has no native Evaluate path", evaluate.ErrUnsupported, req.Provider)
 	}
 	switch req.Provider {
-	case "openai", "deepseek", "xai", "groq", "meta", "ark", "openai_resp", "openai_codex", "xai_oauth", "sakana", "gemini", "azure", "anthropic", "claude_oauth", "minimax", "bedrock", "cloudflare":
+	case "openai", "deepseek", "deepseek_cn", "xai", "groq", "meta", "ark", "openai_resp", "openai_codex", "xai_oauth", "sakana", "gemini", "azure", "anthropic", "claude_oauth", "minimax", "bedrock", "cloudflare":
 	default:
 		return nil, fmt.Errorf("%w: provider %q has no Chat emulation path", evaluate.ErrUnsupported, req.Provider)
 	}

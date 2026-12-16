@@ -26,12 +26,13 @@ type fileConfig struct {
 // modelSettings can be set on a provider group (as defaults for its models)
 // or on a single model entry (as overrides).
 type modelSettings struct {
-	ReasoningEffort string   `yaml:"reasoning_effort"`
-	MaxTokens       int      `yaml:"max_tokens"`
-	JSONMode        string   `yaml:"json_mode"`        // auto | native | prompt
-	CacheBreakpoint string   `yaml:"cache_breakpoint"` // auto | on | off
-	Cases           []string `yaml:"cases"`
-	TimeoutSeconds  int      `yaml:"timeout_seconds"`
+	InferenceProvider string   `yaml:"inference_provider"`
+	ReasoningEffort   string   `yaml:"reasoning_effort"`
+	MaxTokens         int      `yaml:"max_tokens"`
+	JSONMode          string   `yaml:"json_mode"`        // auto | native | prompt
+	CacheBreakpoint   string   `yaml:"cache_breakpoint"` // auto | on | off
+	Cases             []string `yaml:"cases"`
+	TimeoutSeconds    int      `yaml:"timeout_seconds"`
 }
 
 // providerGroup is one endpoint and the models to test on it. Credentials are
@@ -84,6 +85,7 @@ var providerEnv = map[string]struct {
 	"openai":      {[]string{"OPENAI_API_KEY"}, "OPENAI_API_BASE"},
 	"openai_resp": {[]string{"OPENAI_API_KEY"}, "OPENAI_API_BASE"},
 	"deepseek":    {[]string{"DEEPSEEK_API_KEY"}, ""},
+	"deepseek_cn": {[]string{"DEEPSEEK_CN_API_KEY"}, ""},
 	"xai":         {[]string{"XAI_API_KEY"}, ""},
 	"groq":        {[]string{"GROQ_API_KEY"}, ""},
 	"meta":        {[]string{"META_API_KEY"}, "META_API_BASE"},
@@ -201,6 +203,9 @@ func parseConfig(data []byte) (*fileConfig, error) {
 // mergeSettings applies model overrides on top of group defaults.
 func mergeSettings(group, model modelSettings) modelSettings {
 	out := group
+	if model.InferenceProvider != "" {
+		out.InferenceProvider = model.InferenceProvider
+	}
 	if model.ReasoningEffort != "" {
 		out.ReasoningEffort = model.ReasoningEffort
 	}

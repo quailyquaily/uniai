@@ -1,0 +1,47 @@
+# modelcheck config for DeepSeek International (USD) and China (CNY) accounts.
+#
+#   go run ./cmd/modelcheck --config cmd/modelcheck/config.deepseek.yaml --list
+#   go run ./cmd/modelcheck --config cmd/modelcheck/config.deepseek.yaml
+#
+# Env vars read (an unset key skips that group, it does not fail the run):
+#   DEEPSEEK_API_KEY    — USD-billed account (`deepseek` route, priced in $)
+#   DEEPSEEK_CN_API_KEY — CNY-billed account (`deepseek_cn` route, priced in ¥)
+#
+# DeepSeek rules that matter here (see README.md, checked 2026-12-16):
+# - Both USD and CNY accounts share https://api.deepseek.com; the currency comes
+#   from the account balance, so separate env vars keep one key from running twice.
+# - Thinking is on by default (default effort `high`); `low` keeps runs fast.
+# - Context caching is automatic and reported in prompt_tokens_details.cached_tokens.
+# - Catalog rates below are off-peak (input / cached / output per 1M tokens);
+#   weekday peak hours are 2x. `deepseek-flash` serves DeepSeek-V4.1-Flash-1214.
+# See config.example.yaml for every field.
+
+timeout_seconds: 180
+max_tokens: 4096
+cache_attempts: 3
+
+providers:
+  # International / USD-billed account (reads DEEPSEEK_API_KEY).
+  - name: deepseek
+    reasoning_effort: low
+    models:
+      - deepseek-flash  # $0.15 / $0.003 cached / $0.60
+      - deepseek-v4-pro # $0.66 / $0.022 cached / $1.98
+
+  # China / CNY-billed account (reads DEEPSEEK_CN_API_KEY).
+  - name: deepseek_cn
+    reasoning_effort: low
+    models:
+      - deepseek-flash  # ¥1.00 / ¥0.02 cached / ¥4.00
+      - deepseek-v4-pro # ¥4.50 / ¥0.15 cached / ¥13.50
+
+  # Optional: test DeepSeek's Anthropic or Responses endpoints with CNY pricing.
+  # - name: deepseek_cn_anthropic
+  #   provider: anthropic
+  #   api_key_env: DEEPSEEK_CN_API_KEY
+  #   api_base: https://api.deepseek.com/anthropic/v1
+  #   inference_provider: deepseek_cn
+  #   cache_breakpoint: off
+  #   reasoning_effort: low
+  #   models:
+  #     - deepseek-flash

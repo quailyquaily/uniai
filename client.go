@@ -10,6 +10,7 @@ import (
 	"github.com/quailyquaily/uniai/classify"
 	"github.com/quailyquaily/uniai/embedding"
 	"github.com/quailyquaily/uniai/image"
+	"github.com/quailyquaily/uniai/internal/modelcompat"
 	"github.com/quailyquaily/uniai/providers/anthropic"
 	"github.com/quailyquaily/uniai/providers/azure"
 	"github.com/quailyquaily/uniai/providers/bedrock"
@@ -36,7 +37,12 @@ func New(cfg Config) *Client {
 	cfg = cfg.withDefaults()
 	var estimateAudioCost func(provider, model string, usage audio.Usage) (*chat.UsageCost, bool)
 	if pricing := cfg.Pricing; pricing != nil {
-		estimateAudioCost = pricing.EstimateAudioCostWithInferenceProvider
+		estimateAudioCost = func(provider, model string, usage audio.Usage) (*chat.UsageCost, bool) {
+			if provider == "minimax" && modelcompat.IsMiniMaxChinaBase(cfg.MiniMaxAPIBase) {
+				provider = "minimax_cn"
+			}
+			return pricing.EstimateAudioCostWithInferenceProvider(provider, model, usage)
+		}
 	}
 	return &Client{
 		cfg: cfg,
@@ -118,7 +124,6 @@ func (c *Client) Chat(ctx context.Context, opts ...chat.Option) (*chat.Result, e
 			return nil, err
 		}
 		resp, err := c.chatWithToolEmulation(ctx, providerName, req, nil, userOnStream)
-		c.annotateChatResultCost(providerName, req, resp)
 		chat.EnsureResultParts(resp)
 		return resp, err
 	}
@@ -142,7 +147,6 @@ func (c *Client) Chat(ctx context.Context, opts ...chat.Option) (*chat.Result, e
 		return resp, nil
 	}
 	resp, err = c.chatWithToolEmulation(ctx, providerName, req, resp, userOnStream)
-	c.annotateChatResultCost(providerName, req, resp)
 	chat.EnsureResultParts(resp)
 	return resp, err
 }
@@ -159,7 +163,7 @@ func (c *Client) validateEmulatedCacheControl(providerName string, req *chat.Req
 		}
 	}
 	switch providerName {
-	case "openai", "deepseek", "xai", "groq", "meta", "ark":
+	case "openai", "deepseek", "deepseek_cn", "xai", "groq", "meta", "ark":
 		return openai.ValidateCacheControl(req, c.cfg.OpenAIModel)
 	}
 	return nil
@@ -212,7 +216,31 @@ func (c *Client) estimateChatUsageCost(providerName string, req *chat.Request, m
 	if req != nil {
 		inferenceProvider = req.InferenceProvider
 	}
+	if inferenceProvider == "" {
+		inferenceProvider = c.inferChatPricingProvider(providerName)
+	}
 	return c.cfg.Pricing.EstimateChatCostWithInferenceProvider(inferenceProvider, model, usage)
+}
+
+func (c *Client) inferChatPricingProvider(providerName string) string {
+	switch providerName {
+	case "deepseek_cn":
+		return "deepseek_cn"
+	case "minimax":
+		if modelcompat.IsMiniMaxChinaBase(c.cfg.MiniMaxAPIBase) {
+			return "minimax_cn"
+		}
+		return "minimax"
+	case "openai", "openai_resp":
+		if modelcompat.IsMiniMaxChinaBase(c.cfg.OpenAIAPIBase) {
+			return "minimax_cn"
+		}
+	case "anthropic":
+		if modelcompat.IsMiniMaxChinaBase(c.cfg.AnthropicAPIBase) {
+			return "minimax_cn"
+		}
+	}
+	return ""
 }
 
 func (c *Client) resolveChatCostModel(providerName string, req *chat.Request, resp *chat.Result) string {
@@ -247,10 +275,10 @@ func (c *Client) resolveChatRequestedModel(providerName string, req *chat.Reques
 
 func (c *Client) chatOnce(ctx context.Context, providerName string, req *chat.Request) (*chat.Result, error) {
 	switch providerName {
-	case "openai", "deepseek", "xai", "groq", "meta", "ark":
+	case "openai", "deepseek", "deepseek_cn", "xai", "groq", "meta", "ark":
 		base := c.cfg.OpenAIAPIBase
 		switch providerName {
-		case "deepseek":
+		case "deepseek", "deepseek_cn":
 			base = deepseekAPIBase
 		case "xai":
 			base = xaiAPIBase
