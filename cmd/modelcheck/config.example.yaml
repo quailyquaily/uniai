@@ -56,7 +56,9 @@ providers:
   - name: gemini
     models:
       - gemini-4-carbon
-      - gemini-4-argon
+      - gemini-4-neon
+      - gemini-helium
+      - gemini-4-argon # deprecated 2026-12-15; routes to gemini-4-carbon
       - gemini-4-hydrogen
       - gemini-3.8-flash
 

@@ -44,12 +44,14 @@ export JINA_API_BASE=https://api.jina.ai
 # gpt-6-luna  -> openai / force / max_tokens=256 / reasoning_effort=none
 # gpt-6-luna-decisions -> openai / gpt-6-luna / off / 不发送生成参数
 # gemini-decision-1 -> gemini / gemini-decision-1 / off / 不发送生成参数（读取 GEMINI_API_KEY）
+# gemini-decision-2 -> gemini / gemini-decision-2 / off / 不发送生成参数（读取 GEMINI_API_KEY）
 # 示例（各模型使用同一份完整测试集）：
 #   go run ./cmd/evalbench --preset gpt-4o-mini --output out/eval-gpt-4o-mini.json
 #   go run ./cmd/evalbench --preset jev --output out/eval-jev.json
 #   go run ./cmd/evalbench --preset gpt-6-luna --output out/eval-gpt-6-luna.json
 #   go run ./cmd/evalbench --preset gpt-6-luna-decisions --output out/eval-gpt-6-luna-decisions.json
 #   go run ./cmd/evalbench --preset gemini-decision-1 --output out/eval-gemini-decision-1.json
+#   go run ./cmd/evalbench --preset gemini-decision-2 --output out/eval-gemini-decision-2.json
 # 256 是当前单题案例的生成上限；自定义多题案例可用 --max-tokens 覆盖。
 
 # 自定义 Jina 使用 --preset "" --provider jina；可用 --model jina-embeddings-v5-text-nano 切换模型。

@@ -51,8 +51,67 @@ cost or selecting an input-length tier. `CountTokens` estimates do not populate
 
 ## Current Catalog Rates
 
-The latest catalog refresh is dated 2026-12-16. Model rates and official sources
-are recorded in [`pricing.example.yaml`](../pricing.example.yaml).
+The latest catalog refresh is dated 2026-12-21. Model rates and official sources
+are recorded in [`pricing.example.yaml`](../pricing.example.yaml). All new and
+refreshed entries use published standard (list) rates rather than temporary
+promotional discounts.
+
+The 2026-12-21 refresh covers:
+
+- **Google Gemini (`gemini`):**
+  - `gemini-4-carbon` and deprecated `gemini-4-argon` (routes to
+    `gemini-4-carbon` since 2026-12-15): $4.00 input / $0.20 cached input /
+    $20.00 output per million tokens (standard rates after the 2026-11-30
+    introductory promo ended).
+  - `gemini-4-neon`: $3.00 input / $0.15 cached input / $15.00 output per
+    million tokens (paid tier only; implicit caching only).
+  - `gemini-helium` (GA 2026-12-18): $1.50 input / $0.075 cached input / $7.50
+    output per million tokens (paid tier; free tier is not modelled; implicit
+    caching only).
+  - `gemini-decision-2` (`evaluate`): $0.10 input / $0 output per million tokens
+    across all modalities on the paid tier (free tier is not modelled).
+  - `gemini-nano-banana-2.1` (`image`, alias `nano-banana-2.1`): $1.50
+    text/image input, $7.50 text/thinking output, $30.00 image output per
+    million tokens.
+  - Google's announced 2027-01-12 Gemini 4 cache-write billing change (1.25x
+    base input rate for cache writes with minimum 5-minute TTL) is not yet
+    active and is not modelled.
+  - Sources: [Gemini pricing](https://aistudio.google.com/docs/pricing),
+    [Helium](https://aistudio.google.com/docs/models/gemini-helium),
+    [Neon](https://aistudio.google.com/docs/models/gemini-4-neon),
+    [Decision 2](https://aistudio.google.com/docs/models/gemini-decision-2), and
+    [Nano Banana 2.1](https://aistudio.google.com/docs/models/gemini-nano-banana-2.1).
+- **TypeSafe / Jev (`typesafe`, `evaluate`):** `jev-1.16.0` (LTSafe, alias
+  `jev-preview`) and `jev-1.14.0` (alias `jev-latest`) added alongside
+  `jev-1.13.0` at the standard $0.042 input / $0 output per million tokens. The
+  temporary 50%-off introductory promo on `jev-1.16.0` ($0.021 through
+  2026-12-31 UTC) and US-only `api.us.typesafe.ai` 1.1x multiplier are not
+  applied. Source: [TypeSafe models](https://docs.typesafe.ai/models).
+- **Mistral (`mistral`):** `mistral-5-flash` (alias `mistral-5-0-flash`, $0.21
+  in / $0.025 cached / $0.60 out), `mistral-5-nano` (alias `mistral-5-0-nano`,
+  $0.105 / $0.0125 / $0.30), `mistral-large-4` (aliases `mistral-large-4-0`,
+  `mistral-large`, `mistral-large-latest`, $0.70 / $0.07 / $2.10), `zai-glm-5-4`
+  ($1.40 / $0.18 / $4.40), and `mistral-small-4-0-26-03` /
+  `mistral-small-latest` aliases on `mistral-small-2603`. Source:
+  [Mistral pricing](https://docs.mistral.ai/inference/pricing).
+- **Z.AI (`zai`):** `GLM-5.4` ($1.40 in / $0.26 cached / $4.40 out) and
+  `GLM-5.3-FlashX-Legal` ($0.37 / $0.075 / $1.25). Source:
+  [Z.AI pricing](https://docs.z.ai/guides/overview/pricing).
+- **Sakana AI (`sakana`):** `fugu-max-v2.0` (alias `fugu-max`, $1.00 in / $0.10
+  cached / $4.50 out), `fugu-max-v1.0` ($2.00 / $0.25 / $6.00),
+  `fugu-ultra-v2.0` alias on `fugu-ultra-20260615`, and `sakana-namazu` alias on
+  `sakana-namazu-v1.0`. Built-in `web_search` / `web_fetch` tool charges
+  ($0.007/call) are not modelled. Sources:
+  [Sakana pricing](https://console.sakana.ai/pricing) and
+  [Sakana Code & Fugu Max v2](https://sakana.ai/sakana-code-release/).
+- **Alibaba Qwen (`qwen`) and Groq (`groq`):** `qwen4-max` (alias
+  `qwen4-max-preview`) at Model Studio Singapore (International) standard rates
+  ($1.50 input / $4.50 output; public English pages defer `qwen4-max` USD cache
+  rates to the Model Studio console, so cache hits require a `Config.Pricing`
+  override; Global/Beijing $1.413 / $4.24 and Batch rates are not modelled), and
+  Groq `qwen/qwen3.8-27b` ($0.80 input / $4.00 output). Sources:
+  [Qwen4-Max](https://www.alibabacloud.com/help/en/model-studio/qwen4-max) and
+  [Groq models](https://console.groq.com/docs/models).
 
 The 2026-12-15 refresh covers MiniMax (`inference_provider: minimax`), checked
 against [MiniMax PAYG pricing](https://platform.minimax.io/docs/guides/pricing-paygo.md)
@@ -249,20 +308,23 @@ the write TTL, so supply a pricing override when using one-hour caching.
 See [Kimi pricing](https://platform.kimi.ai/docs/pricing/chat) and
 [cache billing](https://platform.kimi.ai/docs/guide/context-caching).
 
-Gemini 4 Carbon and Argon use $2 input / $10 output and $0.10 cached input per
-million tokens through 2026-11-30. From 2026-12-01 these rates double to $4 /
-$20 / $0.20. Gemini 4 Hydrogen uses $1.50 input / $7.50 output and $0.075
-cached input. Thinking tokens count as output. None of the three publishes a
-long-context tier, and all three use implicit caching only, so there is no
-cache-storage price. The catalog prices the standard paid tier; Batch, Flex,
-Priority, and Contributor rates differ and need an override.
-See [Gemini pricing](https://aistudio.google.com/docs/pricing), checked on
-2026-11-13.
+Gemini 4 Carbon and Argon use their standard $4.00 input / $20.00 output and
+$0.20 cached input per million tokens (their $2 / $10 / $0.10 introductory promo
+ended 2026-11-30; `gemini-4-argon` was deprecated 2026-12-15 and routes to
+`gemini-4-carbon`). Gemini 4 Neon uses $3.00 input / $15.00 output and $0.15
+cached input. Gemini Helium and Gemini 4 Hydrogen use $1.50 input / $7.50 output
+and $0.075 cached input. Thinking tokens count as output. None publishes a
+long-context tier, and all use implicit caching only, so there is currently no
+cache-storage or cache-write price (Google announced a 1.25x cache-write rate
+starting 2027-01-12, which is not yet active). The catalog prices the standard
+paid tier; free-tier (on Helium), Batch, Flex, Priority, and Contributor rates
+differ and need an override. See
+[Gemini pricing](https://aistudio.google.com/docs/pricing), checked on
+2026-12-21.
 
 Some embedded rates have time limits:
 
 - GPT-5.6 Sol promotional rates apply at least through 2026-11-21.
-- Gemini 4 Carbon and Argon introductory rates apply through 2026-11-30.
 - Gemini 3.8, 3.7, and 3.6 Flash introductory rates apply through 2026-12-31.
 
 These are static prices; the catalog does not switch rates by date. Update the
@@ -536,18 +598,34 @@ evaluate:
     input_usd_per_million: 0.10
     output_usd_per_million: 0
   - inference_provider: gemini
+    model: gemini-decision-2
+    input_usd_per_million: 0.10
+    output_usd_per_million: 0
+  - inference_provider: gemini
     model: gemini-decision-1
     input_usd_per_million: 0.10
     output_usd_per_million: 0
   - inference_provider: typesafe
+    model: jev-1.16.0
+    aliases: [jev-preview]
+    input_usd_per_million: 0.042
+    output_usd_per_million: 0
+  - inference_provider: typesafe
+    model: jev-1.14.0
+    aliases: [jev-latest]
+    input_usd_per_million: 0.042
+    output_usd_per_million: 0
+  - inference_provider: typesafe
     model: jev-1.13.0
-    aliases: [jev-latest, jev-preview]
     input_usd_per_million: 0.042
     output_usd_per_million: 0
 ```
 
-These TypeSafe rates and aliases were checked on 2026-09-21 against the
-[official model list](https://docs.typesafe.ai/models). An empty catalog disables
+These TypeSafe rates and aliases were checked on 2026-12-21 against the
+[official model list](https://docs.typesafe.ai/models). All three Jev entries
+use the standard $0.042 per million input token rate (`jev-1.16.0`'s temporary
+50%-off $0.021 introductory promo through 2026-12-31 UTC and the US-only
+`api.us.typesafe.ai` 1.1x multiplier are excluded). An empty catalog disables
 estimation. Existing YAML with only `chat` and `image` remains valid.
 
 The OpenAI Decisions standard rates were checked on 2026-10-13 against the
@@ -556,18 +634,19 @@ This estimate excludes regional processing and long-context multipliers. Set a
 custom Evaluate rule when those rates apply; the Chat rate for the same model
 does not affect Decisions pricing.
 
-The Gemini Decision 1 rate was checked on 2026-12-10 against the
-[pricing page](https://aistudio.google.com/docs/pricing#gemini-decision) and the
-[model page](https://aistudio.google.com/docs/models/gemini-decision-1#pricing).
+The Gemini Decision 2 and Decision 1 rates were checked on 2026-12-21 against the
+[pricing page](https://aistudio.google.com/docs/pricing#gemini-decision-2), the
+[Decision 2 model page](https://aistudio.google.com/docs/models/gemini-decision-2#pricing),
+and the [Decision 1 model page](https://aistudio.google.com/docs/models/gemini-decision-1#pricing).
 The paid tier charges $0.10 per million input tokens for text, image, video,
 audio, and PDF input alike. The API generates no output tokens, so the output
 rate is 0. Shared input is billed once per request; each question adds its own
 instructions and criteria. There is no context caching, Batch, Flex, Priority,
-or long-context rate for this model, and Google lists no alias or dated ID, so
-the rule matches `gemini-decision-1` on provider `gemini` only. The estimate
-does not model the free tier, where the same call is free of charge; override
-or clear the Evaluate rule when a key is on the free tier. The model is not in
-the `chat` group, because it does not serve Chat.
+or long-context rate for these models, and Google lists no alias or dated ID, so
+the rules match `gemini-decision-2` and `gemini-decision-1` on provider `gemini`
+only. The estimate does not model the free tier, where the same call is free of
+charge; override or clear the Evaluate rule when a key is on the free tier. The
+models are not in the `chat` group, because they do not serve Chat.
 
 Chat-emulated Evaluate uses the `chat` group and the existing Chat cache rates.
 Its `Request.InferenceProvider` is a Chat pricing hint; it does not change the

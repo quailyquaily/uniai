@@ -524,12 +524,14 @@ Current support is:
 - `azure`: cache stats + backend-dependent provider options, no shared explicit
   cache control
 - `gemini`: no current shared cache API in `uniai`. Gemini 4 Carbon, Argon,
-  and Hydrogen support only implicit caching, which applies automatically to
-  prompts of at least 4,096 tokens. In multi-turn use, Google caches the prior
-  request only when the new request adds at least 2,050 tokens. Cached tokens
-  are reported in `Usage.Cache.CachedInputTokens`. See
+  Neon, Hydrogen, and Gemini Helium support only implicit caching, which applies
+  automatically to prompts of at least 4,096 tokens. In multi-turn use, Google
+  caches the prior request only when the new request adds at least 2,050 tokens.
+  Cached tokens are reported in `Usage.Cache.CachedInputTokens` (0.05x input on
+  Gemini 4 / Helium; Google announced a 1.25x cache-write rate starting
+  2027-01-12, not yet active). See
   [Gemini caching](https://aistudio.google.com/docs/caching), checked on
-  2026-11-13.
+  2026-12-21.
 - `cloudflare`: no current cache feature mapping in `uniai`
 - `ark` (alias `doubao`): cache stats + optional `prompt_cache_key` routing hint
   via `WithOpenAIOptions(uniai.JSONMap{"prompt_cache_key": sessionID})`.

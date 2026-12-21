@@ -78,7 +78,7 @@ func (c *Client) Evaluate(ctx context.Context, req evaluate.Request) (*evaluate.
 	}
 	if req.EmulationMode == evaluate.EmulationOff {
 		if req.Provider == "gemini" {
-			return nil, fmt.Errorf("%w: provider %q has a native Evaluate path only for model %q", evaluate.ErrUnsupported, req.Provider, geminidecisions.ModelGeminiDecision1)
+			return nil, fmt.Errorf("%w: provider %q has a native Evaluate path only for models %q and %q", evaluate.ErrUnsupported, req.Provider, geminidecisions.ModelGeminiDecision1, geminidecisions.ModelGeminiDecision2)
 		}
 		return nil, fmt.Errorf("%w: provider %q has no native Evaluate path", evaluate.ErrUnsupported, req.Provider)
 	}

@@ -1,6 +1,58 @@
 # Example pricing catalog for uniai.
 #
-# Latest refresh on 2026-12-16:
+# Latest refresh on 2026-12-21:
+# - Google Gemini (https://aistudio.google.com/docs/pricing, checked 2026-12-21):
+#   - `gemini-helium` (GA 2026-12-18) standard paid-tier rates: $1.50 input,
+#     $0.075 cached input, $7.50 output per million tokens (implicit caching
+#     only; free tier is not modelled).
+#   - `gemini-4-neon` standard paid-tier rates: $3.00 input, $0.15 cached input,
+#     $15.00 output per million tokens (implicit caching only; paid tier only).
+#   - `gemini-4-carbon` and deprecated `gemini-4-argon` (routes to
+#     `gemini-4-carbon` since 2026-12-15) updated from their expired 2026-11-30
+#     introductory promo to standard rates: $4.00 input, $0.20 cached input,
+#     $20.00 output per million tokens.
+#   - Upcoming 2027-01-12 Gemini 4 cache-write billing (1.25x base input) is not
+#     yet active and is not modelled.
+#   - `gemini-decision-2` (released 2026-12-15, Decisions API v1beta) added to
+#     `evaluate` at the paid-tier $0.10 input / $0 output per million tokens
+#     (free tier is not modelled).
+#   - `gemini-nano-banana-2.1` (alias `nano-banana-2.1`) added to `image` at
+#     standard paid-tier rates: $1.50 text/image input, $7.50 text/thinking
+#     output, $30.00 image output per million tokens.
+# - TypeSafe / Jev (`evaluate`, https://docs.typesafe.ai/models, checked
+#   2026-12-21): added `jev-1.16.0` (LTSafe, released 2026-12-16, alias
+#   `jev-preview`) and `jev-1.14.0` (alias `jev-latest`) alongside `jev-1.13.0`,
+#   all at the standard $0.042 input / $0 output per million tokens. The
+#   temporary 50%-off introductory promo on `jev-1.16.0` ($0.021 through
+#   2026-12-31 UTC) and US-only `api.us.typesafe.ai` 1.1x multiplier are not
+#   applied.
+# - Mistral (https://docs.mistral.ai/inference/pricing, checked 2026-12-21):
+#   added `mistral-5-flash` (alias `mistral-5-0-flash`, $0.21 / $0.025 / $0.60),
+#   `mistral-5-nano` (alias `mistral-5-0-nano`, $0.105 / $0.0125 / $0.30),
+#   `mistral-large-4` (aliases `mistral-large-4-0`, `mistral-large`,
+#   `mistral-large-latest`, $0.70 / $0.07 / $2.10), `zai-glm-5-4` ($1.40 /
+#   $0.18 / $4.40), and `mistral-small-4-0-26-03` / `mistral-small-latest`
+#   aliases on `mistral-small-2603`.
+# - Z.AI (https://docs.z.ai/guides/overview/pricing, checked 2026-12-21): added
+#   `GLM-5.4` ($1.40 input, $0.26 cached input, $4.40 output) and
+#   `GLM-5.3-FlashX-Legal` ($0.37 / $0.075 / $1.25).
+# - Sakana AI (https://console.sakana.ai/pricing and
+#   https://sakana.ai/sakana-code-release/, checked 2026-12-21): added
+#   `fugu-max-v2.0` (alias `fugu-max`, $1.00 / $0.10 / $4.50), `fugu-max-v1.0`
+#   ($2.00 / $0.25 / $6.00), `fugu-ultra-v2.0` alias on `fugu-ultra-20260615`,
+#   and `sakana-namazu` alias on `sakana-namazu-v1.0`. Built-in web_search /
+#   web_fetch fees ($0.007/call) are not modelled.
+# - Alibaba Qwen (https://www.alibabacloud.com/help/en/model-studio/qwen4-max,
+#   checked 2026-12-21): added `qwen4-max` (alias `qwen4-max-preview`) at
+#   Singapore (International) standard rates ($1.50 input / $4.50 output).
+#   Public English pages defer `qwen4-max` cache-hit and explicit cache-write
+#   USD rates to the Model Studio console, so cache usage on `qwen4-max` needs a
+#   `Config.Pricing` override; Global/Beijing ($1.413 / $4.24) and Batch rates
+#   are not modelled.
+# - Groq (https://console.groq.com/docs/models, checked 2026-12-21): added
+#   `qwen/qwen3.8-27b` ($0.80 input / $4.00 output).
+#
+# Previous refresh on 2026-12-16:
 # - Native CNY pricing (`currency: CNY`, generic `*_per_million`, `per_minute`,
 #   `per_hour`, and `per_million_characters` fields) for Volcengine Ark (`ark`),
 #   Doubao Speech ASR (`doubao_speech`), MiniMax China (`minimax_cn` Chat, TTS,
@@ -341,20 +393,38 @@ evaluate:
     model: gpt-6-luna
     input_usd_per_million: 0.10
     output_usd_per_million: 0
-  # Gemini Decision 1 on the Gemini Developer API (Decisions API, v1beta),
-  # verified 2026-12-10: https://aistudio.google.com/docs/pricing#gemini-decision
-  # and https://aistudio.google.com/docs/models/gemini-decision-1#pricing.
+  # Gemini Decision 2 and Decision 1 on the Gemini Developer API (Decisions API,
+  # v1beta), verified 2026-12-21:
+  # https://aistudio.google.com/docs/pricing#gemini-decision-2,
+  # https://aistudio.google.com/docs/models/gemini-decision-2#pricing, and
+  # https://aistudio.google.com/docs/models/gemini-decision-1#pricing.
   # Paid tier: one input rate for text, image, video, audio and PDF tokens; no
   # output tokens are generated. The free tier is not modelled. Context
-  # caching, Batch, Flex and Priority are not available for this model.
+  # caching, Batch, Flex and Priority are not available for these models.
+  - inference_provider: gemini
+    model: gemini-decision-2
+    input_usd_per_million: 0.10
+    output_usd_per_million: 0
   - inference_provider: gemini
     model: gemini-decision-1
     input_usd_per_million: 0.10
     output_usd_per_million: 0
-  # TypeSafe models and aliases verified 2026-09-21: https://docs.typesafe.ai/models
+  # TypeSafe models and aliases verified 2026-12-21: https://docs.typesafe.ai/models
+  # Standard list rates are used ($0.042/M input); the temporary 50%-off
+  # introductory promo on jev-1.16.0 ($0.021/M through 2026-12-31 UTC) and the
+  # US-only api.us.typesafe.ai 1.1x multiplier are not applied.
+  - inference_provider: typesafe
+    model: jev-1.16.0
+    aliases: [jev-preview]
+    input_usd_per_million: 0.042
+    output_usd_per_million: 0
+  - inference_provider: typesafe
+    model: jev-1.14.0
+    aliases: [jev-latest]
+    input_usd_per_million: 0.042
+    output_usd_per_million: 0
   - inference_provider: typesafe
     model: jev-1.13.0
-    aliases: [jev-latest, jev-preview]
     input_usd_per_million: 0.042
     output_usd_per_million: 0
 
@@ -429,6 +499,14 @@ image:
     model: gemini-nano-banana-3
     aliases:
       - nano-banana-3
+    text_input_usd_per_million: 1.50
+    image_input_usd_per_million: 1.50
+    text_output_usd_per_million: 7.50
+    output_usd_per_million: 30.00
+  - inference_provider: gemini
+    model: gemini-nano-banana-2.1
+    aliases:
+      - nano-banana-2.1
     text_input_usd_per_million: 1.50
     image_input_usd_per_million: 1.50
     text_output_usd_per_million: 7.50
@@ -788,9 +866,22 @@ chat:
 
   # Sakana AI
   - inference_provider: sakana
+    model: fugu-max-v2.0
+    aliases:
+      - fugu-max
+    input_usd_per_million: 1.00
+    cached_input_usd_per_million: 0.10
+    output_usd_per_million: 4.50
+  - inference_provider: sakana
+    model: fugu-max-v1.0
+    input_usd_per_million: 2.00
+    cached_input_usd_per_million: 0.25
+    output_usd_per_million: 6.00
+  - inference_provider: sakana
     model: fugu-ultra-20260615
     aliases:
       - fugu-ultra
+      - fugu-ultra-v2.0
       - fugu-ultra-v1.0
       - fugu-ultra-v1.1
     tiers:
@@ -803,6 +894,8 @@ chat:
         output_usd_per_million: 45.00
   - inference_provider: sakana
     model: sakana-namazu-v1.0
+    aliases:
+      - sakana-namazu
     input_usd_per_million: 0.95
     cached_input_usd_per_million: 0.15
     output_usd_per_million: 4.00
@@ -1000,17 +1093,28 @@ chat:
     output_usd_per_million: 5.00
 
   # Gemini
-  # Gemini 4 models use implicit caching only and publish no long-context tier.
+  # Gemini 4 models (and Gemini Helium) use implicit caching only and publish no
+  # long-context tier. Checked 2026-12-21 against https://aistudio.google.com/docs/pricing.
   - inference_provider: gemini
     model: gemini-4-carbon
-    input_usd_per_million: 2.00
-    cached_input_usd_per_million: 0.10
-    output_usd_per_million: 10.00
+    input_usd_per_million: 4.00
+    cached_input_usd_per_million: 0.20
+    output_usd_per_million: 20.00
   - inference_provider: gemini
     model: gemini-4-argon
-    input_usd_per_million: 2.00
-    cached_input_usd_per_million: 0.10
-    output_usd_per_million: 10.00
+    input_usd_per_million: 4.00
+    cached_input_usd_per_million: 0.20
+    output_usd_per_million: 20.00
+  - inference_provider: gemini
+    model: gemini-4-neon
+    input_usd_per_million: 3.00
+    cached_input_usd_per_million: 0.15
+    output_usd_per_million: 15.00
+  - inference_provider: gemini
+    model: gemini-helium
+    input_usd_per_million: 1.50
+    cached_input_usd_per_million: 0.075
+    output_usd_per_million: 7.50
   - inference_provider: gemini
     model: gemini-4-hydrogen
     input_usd_per_million: 1.50
@@ -1094,9 +1198,30 @@ chat:
 
   # Mistral
   - inference_provider: mistral
-    model: mistral-large-2512
+    model: mistral-5-flash
     aliases:
+      - mistral-5-0-flash
+    input_usd_per_million: 0.21
+    cached_input_usd_per_million: 0.025
+    output_usd_per_million: 0.60
+  - inference_provider: mistral
+    model: mistral-5-nano
+    aliases:
+      - mistral-5-0-nano
+    input_usd_per_million: 0.105
+    cached_input_usd_per_million: 0.0125
+    output_usd_per_million: 0.30
+  - inference_provider: mistral
+    model: mistral-large-4
+    aliases:
+      - mistral-large-4-0
+      - mistral-large
       - mistral-large-latest
+    input_usd_per_million: 0.70
+    cached_input_usd_per_million: 0.07
+    output_usd_per_million: 2.10
+  - inference_provider: mistral
+    model: mistral-large-2512
     input_usd_per_million: 0.50
     cached_input_usd_per_million: 0.05
     output_usd_per_million: 1.50
@@ -1114,9 +1239,17 @@ chat:
     output_usd_per_million: 2.00
   - inference_provider: mistral
     model: mistral-small-2603
+    aliases:
+      - mistral-small-4-0-26-03
+      - mistral-small-latest
     input_usd_per_million: 0.15
     cached_input_usd_per_million: 0.015
     output_usd_per_million: 0.60
+  - inference_provider: mistral
+    model: zai-glm-5-4
+    input_usd_per_million: 1.40
+    cached_input_usd_per_million: 0.18
+    output_usd_per_million: 4.40
   - inference_provider: mistral
     model: devstral-2512
     aliases:
@@ -1144,12 +1277,22 @@ chat:
 
   # Z.AI
   - inference_provider: zai
+    model: GLM-5.4
+    input_usd_per_million: 1.40
+    cached_input_usd_per_million: 0.26
+    output_usd_per_million: 4.40
+  - inference_provider: zai
     model: GLM-5.3-Flash
     input_usd_per_million: 0.15
     cached_input_usd_per_million: 0.03
     output_usd_per_million: 0.50
   - inference_provider: zai
     model: GLM-5.3-FlashX
+    input_usd_per_million: 0.37
+    cached_input_usd_per_million: 0.075
+    output_usd_per_million: 1.25
+  - inference_provider: zai
+    model: GLM-5.3-FlashX-Legal
     input_usd_per_million: 0.37
     cached_input_usd_per_million: 0.075
     output_usd_per_million: 1.25
@@ -1215,6 +1358,15 @@ chat:
     output_usd_per_million: 4.50
 
   # Alibaba Qwen (Model Studio, Singapore / International USD rates)
+  # Note: Public English docs defer qwen4-max cache-hit and explicit cache-write
+  # USD rates to the authenticated Model Studio console; supply a Config.Pricing
+  # override to price cached responses on qwen4-max.
+  - inference_provider: qwen
+    model: qwen4-max
+    aliases:
+      - qwen4-max-preview
+    input_usd_per_million: 1.50
+    output_usd_per_million: 4.50
   - inference_provider: qwen
     model: qwen4-35b-a3b
     input_usd_per_million: 0.06
@@ -1482,6 +1634,10 @@ chat:
     model: openai/gpt-oss-20b
     input_usd_per_million: 0.075
     output_usd_per_million: 0.30
+  - inference_provider: groq
+    model: qwen/qwen3.8-27b
+    input_usd_per_million: 0.80
+    output_usd_per_million: 4.00
   - inference_provider: groq
     model: llama-3.3-70b-versatile
     input_usd_per_million: 0.59

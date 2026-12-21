@@ -165,10 +165,10 @@ func TestNewValidation(t *testing.T) {
 			t.Fatalf("%q: official=%v", base, p.official)
 		}
 	}
-	if !IsDecisionsModel("gemini-decision-1") {
+	if !IsDecisionsModel("gemini-decision-1") || !IsDecisionsModel("gemini-decision-2") {
 		t.Fatal("documented model rejected")
 	}
-	for _, model := range []string{"", "models/gemini-decision-1", "gemini-decision-1-latest", "gemini-decision-2", "Gemini-Decision-1", " gemini-decision-1", "gemini-4-flash"} {
+	for _, model := range []string{"", "models/gemini-decision-1", "models/gemini-decision-2", "gemini-decision-1-latest", "gemini-decision-2-latest", "gemini-decision-3", "Gemini-Decision-1", "Gemini-Decision-2", " gemini-decision-1", "gemini-4-flash", "gemini-helium"} {
 		if IsDecisionsModel(model) {
 			t.Fatalf("%q accepted", model)
 		}
@@ -776,5 +776,43 @@ func TestContextCanceledBeforeRequest(t *testing.T) {
 	})}})
 	if _, err := p.Evaluate(ctx, request()); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+}
+
+func TestGeminiDecision2FullRangeNoulAndSpreadAwareScore(t *testing.T) {
+	const usage = `"usage":{"total_input_tokens":10,"total_output_tokens":0,"total_tokens":10}`
+	boolean := evaluate.Question{Kind: evaluate.Boolean, Instructions: "Q?"}
+	score := evaluate.Question{Kind: evaluate.Score, Instructions: "Q?", Levels: []any{"cosmetic", "workaround", "blocked"}}
+
+	for _, tc := range []struct {
+		name     string
+		question evaluate.Question
+		answer   string
+		valid    bool
+	}{
+		{"noul zero", boolean, `{"type":"noul","noul":0,"confidence":1}`, true},
+		{"noul one", boolean, `{"type":"noul","noul":1,"confidence":1}`, true},
+		{"noul sub-0.01", boolean, `{"type":"noul","noul":0.004,"confidence":0.996}`, true},
+		{"noul above-0.99", boolean, `{"type":"noul","noul":0.997,"confidence":0.997}`, true},
+		{"noul bad confidence", boolean, `{"type":"noul","noul":0.004,"confidence":0.5}`, false},
+		// Official Gemini Decision 2 score example with spread-aware confidence 0.73 != max prob 0.83.
+		{"spread-aware score", score, `{"type":"score","score":1.12,"legend":{"0":"cosmetic","1":"workaround","2":"blocked"},"probabilities":{"0":0.03,"1":0.83,"2":0.15},"confidence":0.73}`, true},
+		{"score bad expectation", score, `{"type":"score","score":1.8,"probabilities":{"0":0.03,"1":0.83,"2":0.15},"confidence":0.73}`, false},
+		{"score confidence above 1", score, `{"type":"score","score":1.12,"probabilities":{"0":0.03,"1":0.83,"2":0.15},"confidence":1.1}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"answers":{"q":` + tc.answer + `},` + usage + `}`
+			out, err := respond(t, 200, body).Evaluate(context.Background(), &evaluate.Request{
+				Model:     ModelGeminiDecision2,
+				State:     "s",
+				Questions: map[string]evaluate.Question{"q": tc.question},
+			})
+			if tc.valid && (err != nil || len(out.Answers) != 1 || out.Model != ModelGeminiDecision2) {
+				t.Fatalf("out=%+v err=%v", out, err)
+			}
+			if !tc.valid && (!errors.Is(err, evaluate.ErrInvalidResponse) || out == nil || out.Answers != nil) {
+				t.Fatalf("out=%+v err=%v", out, err)
+			}
+		})
 	}
 }

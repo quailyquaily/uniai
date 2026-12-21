@@ -17,7 +17,9 @@ func TestGemini4ReasoningEffort(t *testing.T) {
 	}{
 		{"gemini-4-carbon", []chat.ReasoningEffort{"low", "medium", "high"}},
 		{"models/gemini-4-argon", []chat.ReasoningEffort{"low", "medium", "high"}},
+		{"gemini-4-neon", []chat.ReasoningEffort{"low", "medium", "high", "xhigh"}},
 		{"gemini-4-hydrogen", []chat.ReasoningEffort{"low", "medium", "high", "xhigh"}},
+		{"gemini-helium", []chat.ReasoningEffort{"minimal", "low", "medium", "high", "xhigh"}},
 	} {
 		for _, effort := range allEfforts {
 			effort := effort
@@ -63,7 +65,7 @@ func TestGemini4DropsSampling(t *testing.T) {
 	temperature, topP, maxTokens := 0.2, 0.9, 32768
 	raw := jsonmap.JSONMap{"top_k": 40}
 	opts := chat.Options{Temperature: &temperature, TopP: &topP, MaxTokens: &maxTokens, Stop: []string{"END"}, OpenAI: raw}
-	for _, model := range []string{"gemini-4-carbon", "gemini-4-argon", "gemini-4-hydrogen"} {
+	for _, model := range []string{"gemini-4-carbon", "gemini-4-argon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-helium"} {
 		body, err := buildRequest(&chat.Request{Messages: []chat.Message{chat.User("hi")}, Options: opts}, model)
 		if err != nil {
 			t.Fatal(err)

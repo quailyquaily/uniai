@@ -17,6 +17,7 @@
 | `gpt-6-luna` | `openai` / `gpt-6-luna` | force | 256 | `none` |
 | `gpt-6-luna-decisions` | `openai` / `gpt-6-luna` | off | 不发送 | 不发送 |
 | `gemini-decision-1` | `gemini` / `gemini-decision-1` | off | 不发送 | 不发送 |
+| `gemini-decision-2` | `gemini` / `gemini-decision-2` | off | 不发送 | 不发送 |
 
 ```bash
 go run ./cmd/evalbench --preset gpt-4o-mini --output out/eval-gpt-4o-mini.json
@@ -24,13 +25,14 @@ go run ./cmd/evalbench --preset jev --output out/eval-jev.json
 go run ./cmd/evalbench --preset gpt-6-luna --output out/eval-gpt-6-luna.json
 go run ./cmd/evalbench --preset gpt-6-luna-decisions --output out/eval-gpt-6-luna-decisions.json
 go run ./cmd/evalbench --preset gemini-decision-1 --output out/eval-gemini-decision-1.json
+go run ./cmd/evalbench --preset gemini-decision-2 --output out/eval-gemini-decision-2.json
 ```
 
 OpenAI 预设读取 `OPENAI_API_KEY` / `OPENAI_API_BASE`，Gemini 预设读取 `GEMINI_API_KEY` / `GEMINI_API_BASE`，Jev 读取 `TYPESAFE_API_KEY` / `TYPESAFE_API_BASE`，Jina 读取 `JINA_API_KEY` / `JINA_API_BASE`。各组都默认运行相同的 614 条案例，串行、repeat=1、warmup=0、timeout=90s；Boolean 阈值 0.5，Score 容差 0.5。报告保存预设名称及实际生效参数。
 
 `gpt-6-luna-decisions` 调用 `/v1/decisions`，拒绝 Chat 的生成参数和计价提示。自定义配置也可使用 `--provider openai --model gpt-6-luna --mode off`；CLI 对未指定模式的 OpenAI 自定义配置仍默认 `force`，保留原有 Chat 行为。显式 `fallback` 现在选择 Decisions，失败后不转入 Chat。
 
-`gemini-decision-1` 调用 Gemini Developer API 的 `/v1beta/decisions`，同样拒绝 Chat 的生成参数和计价提示。自定义配置可使用 `--provider gemini --model gemini-decision-1`：该模型未指定模式时默认 `off`，`fallback` 也走 Decisions，`force` 会报错，因为它不是 Chat 模型。其他 Gemini 模型仍只有 Chat 模拟，默认 `force`，`off` 会报错。内置案例的问题 ID、选项和等级数量都在官方限制之内。`compare.sh` 的预设列表包含该预设，未设置 `GEMINI_API_KEY` 时跳过。
+`gemini-decision-1` 与 `gemini-decision-2` 调用 Gemini Developer API 的 `/v1beta/decisions`，同样拒绝 Chat 的生成参数和计价提示。自定义配置可使用 `--provider gemini --model gemini-decision-2`（或 `gemini-decision-1`）：这两个模型未指定模式时默认 `off`，`fallback` 也走 Decisions，`force` 会报错，因为它们不是 Chat 模型。其他 Gemini 模型仍只有 Chat 模拟，默认 `force`，`off` 会报错。内置案例的问题 ID、选项和等级数量都在官方限制之内。`compare.sh` 的预设列表包含预设，未设置 `GEMINI_API_KEY` 时跳过。
 
 生成上限 256 针对内置的单题短答案；自定义多题案例可用 `--max-tokens` 调整。GPT-4o mini 不发送 reasoning effort，Luna 显式发送 `none`。达到上限的截断结果仍计为错误。
 
@@ -144,7 +146,7 @@ go run ./cmd/evalbench --limit 18
 | --- | --- | --- | --- |
 | `typesafe` | `TYPESAFE_API_KEY` | `TYPESAFE_API_BASE` | `TYPESAFE_MODEL`，再默认 `jev-1.13.0` |
 | `openai`、`openai_resp` | `OPENAI_API_KEY` | `OPENAI_API_BASE` | `OPENAI_MODEL` |
-| `gemini` | `GEMINI_API_KEY` | `GEMINI_API_BASE` | `GEMINI_MODEL`；模型为 `gemini-decision-1` 时走原生 Decisions |
+| `gemini` | `GEMINI_API_KEY` | `GEMINI_API_BASE` | `GEMINI_MODEL`；模型为 `gemini-decision-1` 或 `gemini-decision-2` 时走原生 Decisions |
 | `anthropic` | `ANTHROPIC_API_KEY` | `ANTHROPIC_API_BASE` | `ANTHROPIC_MODEL` |
 | `azure` | `AZURE_OPENAI_API_KEY` | `AZURE_OPENAI_ENDPOINT`，必填 | `AZURE_OPENAI_DEPLOYMENT` |
 | `cloudflare` | `CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID` | `CLOUDFLARE_API_BASE` | `CLOUDFLARE_MODEL` |
@@ -162,7 +164,7 @@ unset EVALUATE_REASONING_EFFORT EVALUATE_MAX_TOKENS EVALUATE_INFERENCE_PROVIDER 
 
 | 参数 | 默认值及行为 |
 | --- | --- |
-| `--preset` | `gpt-4o-mini` / `jev` / `gpt-6-luna` / `gpt-6-luna-decisions` / `gemini-decision-1`；空字符串恢复自定义配置 |
+| `--preset` | `gpt-4o-mini` / `jev` / `gpt-6-luna` / `gpt-6-luna-decisions` / `gemini-decision-1` / `gemini-decision-2`；空字符串恢复自定义配置 |
 | `--provider`、`--model`、`--api-base`、`--mode` | 覆盖模型连接和执行方式 |
 | `--reasoning-effort`、`--max-tokens`、`--inference-provider` | 模拟参数；空字符串可清除对应环境值 |
 | `--timeout` | `90s`，每次请求独立计时 |

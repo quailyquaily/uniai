@@ -8,16 +8,18 @@ import (
 	"github.com/quailyquaily/uniai/jsonmap"
 )
 
-// Gemini's OpenAI-compatible endpoint maps minimal to low for Gemini 4,
-// accepts xhigh only on Hydrogen, and cannot disable reasoning.
+// Gemini's OpenAI-compatible endpoint accepts minimal only on Gemini Helium,
+// accepts xhigh on Neon, Hydrogen, and Helium, and cannot disable reasoning.
 func TestGemini4OpenAICompatParameters(t *testing.T) {
 	for _, tt := range []struct {
 		model   string
 		allowed []string
 	}{
-		{"gemini-4-carbon", []string{"", "minimal", "low", "medium", "high"}},
-		{"gemini-4-argon", []string{"", "minimal", "low", "medium", "high"}},
-		{"google/gemini-4-hydrogen", []string{"", "minimal", "low", "medium", "high", "xhigh"}},
+		{"gemini-4-carbon", []string{"", "low", "medium", "high"}},
+		{"gemini-4-argon", []string{"", "low", "medium", "high"}},
+		{"gemini-4-neon", []string{"", "low", "medium", "high", "xhigh"}},
+		{"google/gemini-4-hydrogen", []string{"", "low", "medium", "high", "xhigh"}},
+		{"gemini-helium", []string{"", "minimal", "low", "medium", "high", "xhigh"}},
 	} {
 		for _, effort := range []chat.ReasoningEffort{"", "none", "minimal", "low", "medium", "high", "xhigh", "max"} {
 			temperature, topP := 0.4, 0.7
@@ -49,10 +51,25 @@ func TestGemini4OpenAICompatParameters(t *testing.T) {
 	}
 
 	// Raw options must not bypass the effort restriction.
-	req := &chat.Request{Model: "gemini-4-carbon", Messages: []chat.Message{chat.User("hi")},
-		Options: chat.Options{OpenAI: jsonmap.JSONMap{"reasoning_effort": "xhigh"}}}
-	if _, err := buildParams(req, ""); err == nil {
-		t.Fatal("expected raw xhigh reasoning_effort to be rejected for gemini-4-carbon")
+	for _, tc := range []struct {
+		model, effort string
+		wantErr       bool
+	}{
+		{"gemini-4-carbon", "xhigh", true},
+		{"gemini-4-neon", "minimal", true},
+		{"gemini-4-hydrogen", "minimal", true},
+		{"gemini-helium", "minimal", false},
+		{"gemini-helium", "none", true},
+	} {
+		req := &chat.Request{Model: tc.model, Messages: []chat.Message{chat.User("hi")},
+			Options: chat.Options{OpenAI: jsonmap.JSONMap{"reasoning_effort": tc.effort}}}
+		_, err := buildParams(req, "")
+		if tc.wantErr && err == nil {
+			t.Fatalf("expected raw %s reasoning_effort to be rejected for %s", tc.effort, tc.model)
+		}
+		if !tc.wantErr && err != nil {
+			t.Fatalf("expected raw %s reasoning_effort to be accepted for %s: %v", tc.effort, tc.model, err)
+		}
 	}
 }
 

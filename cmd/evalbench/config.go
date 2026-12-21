@@ -29,7 +29,7 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 	o := cliOptions{}
 	fs := flag.NewFlagSet("evalbench", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.StringVar(&o.preset, "preset", getenv("EVALUATE_PRESET"), "comparison preset: gpt-4o-mini|jev|gpt-6-luna|gpt-6-luna-decisions|gemini-decision-1; empty uses custom configuration")
+	fs.StringVar(&o.preset, "preset", getenv("EVALUATE_PRESET"), "comparison preset: gpt-4o-mini|jev|gpt-6-luna|gpt-6-luna-decisions|gemini-decision-1|gemini-decision-2; empty uses custom configuration")
 	provider := fs.String("provider", getenv("EVALUATE_PROVIDER"), "Evaluate provider (default typesafe)")
 	model := fs.String("model", getenv("EVALUATE_MODEL"), "model; required for Chat emulation")
 	mode := fs.String("mode", getenv("EVALUATE_EMULATION_MODE"), "off|fallback|force (default off for typesafe and Gemini Decisions models, force for Chat)")
@@ -80,6 +80,11 @@ func parseOptions(args []string, getenv func(string) string, stderr io.Writer) (
 		case "gemini-decision-1":
 			values["provider"] = "gemini"
 			values["model"] = geminidecisions.ModelGeminiDecision1
+			values["mode"] = "off"
+			values["max-tokens"] = ""
+		case "gemini-decision-2":
+			values["provider"] = "gemini"
+			values["model"] = geminidecisions.ModelGeminiDecision2
 			values["mode"] = "off"
 			values["max-tokens"] = ""
 		default:

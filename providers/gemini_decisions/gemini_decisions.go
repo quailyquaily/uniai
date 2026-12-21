@@ -1,9 +1,10 @@
 // Package geminidecisions implements Google's native Gemini Decisions API for
 // Evaluate.
 //
-// Wire contract checked on 2026-12-10 against:
+// Wire contract checked on 2026-12-21 against:
 //   - https://aistudio.google.com/docs/decisions-api
 //   - https://aistudio.google.com/api-reference/decisions
+//   - https://aistudio.google.com/docs/models/gemini-decision-2
 //   - https://aistudio.google.com/docs/models/gemini-decision-1
 package geminidecisions
 
@@ -32,8 +33,10 @@ const (
 	// DefaultBaseURL is the Gemini Developer API origin. The adapter appends
 	// /v1beta/decisions.
 	DefaultBaseURL = "https://generativelanguage.googleapis.com"
-	// ModelGeminiDecision1 is the only model ID Google lists for the API.
+	// ModelGeminiDecision1 and ModelGeminiDecision2 are the model IDs Google
+	// lists for the Decisions API.
 	ModelGeminiDecision1 = "gemini-decision-1"
+	ModelGeminiDecision2 = "gemini-decision-2"
 
 	officialHost = "generativelanguage.googleapis.com"
 
@@ -51,7 +54,9 @@ const (
 // IsDecisionsModel reports whether model is a documented Decisions model ID.
 // The match is exact: Google lists no alias, dated ID or `models/` form, and
 // nothing is inferred from the name.
-func IsDecisionsModel(model string) bool { return model == ModelGeminiDecision1 }
+func IsDecisionsModel(model string) bool {
+	return model == ModelGeminiDecision1 || model == ModelGeminiDecision2
+}
 
 type Config struct {
 	APIKey     string
@@ -365,7 +370,7 @@ func buildRequest(req *evaluate.Request) (*wireRequest, error) {
 // checked locally and are left to the API.
 func checkOfficialLimits(req *evaluate.Request, wire *wireRequest) error {
 	if !IsDecisionsModel(wire.Model) {
-		return fmt.Errorf("model %q is not a documented Decisions model (%s)", wire.Model, ModelGeminiDecision1)
+		return fmt.Errorf("model %q is not a documented Decisions model (%s, %s)", wire.Model, ModelGeminiDecision1, ModelGeminiDecision2)
 	}
 	if wire.Input == "" {
 		return errors.New("state must not be empty")
@@ -538,8 +543,12 @@ func decodeResponse(req *evaluate.Request, body []byte) (*evaluate.Result, error
 			if a.Noul == nil || math.IsNaN(*a.Noul) || a.Choice != nil || a.Score != nil || a.Probabilities != nil {
 				return out, fmt.Errorf("answers[%q]: invalid noul fields", id)
 			}
-			if *a.Noul < minNoul || *a.Noul > maxNoul {
-				return out, fmt.Errorf("answers[%q]: noul must be in [%v,%v]", id, minNoul, maxNoul)
+			minBound, maxBound := 0.0, 1.0
+			if req.Model == ModelGeminiDecision1 {
+				minBound, maxBound = minNoulV1, maxNoulV1
+			}
+			if *a.Noul < minBound || *a.Noul > maxBound {
+				return out, fmt.Errorf("answers[%q]: noul must be in [%v,%v]", id, minBound, maxBound)
 			}
 			answer.ProbabilityTrue = a.Noul
 		case "choice":
@@ -583,7 +592,7 @@ func decodeResponse(req *evaluate.Request, body []byte) (*evaluate.Result, error
 	// ValidateResult has established that every answer has the question's
 	// kind and exactly its option or level keys.
 	for id, answer := range answers {
-		if err := checkConsistency(answer, *wireAnswers[id].Confidence); err != nil {
+		if err := checkConsistency(req.Model, answer, *wireAnswers[id].Confidence); err != nil {
 			out.Answers = nil
 			return out, fmt.Errorf("answers[%q]: %v", id, err)
 		}
@@ -597,13 +606,14 @@ func decodeResponse(req *evaluate.Request, body []byte) (*evaluate.Result, error
 	return out, nil
 }
 
-// Google documents noul as a probability from 0.01 to 0.99, and its examples
-// round every number to two or three decimals (one distribution sums to
-// 1.01). The values of one answer are therefore compared as intervals: each
+// Google documents Gemini Decision 1 noul probabilities as 0.01 to 0.99 and
+// Gemini Decision 2 noul probabilities across the full 0 to 1 range. Its
+// examples round every number to two or three decimals (one distribution sums
+// to 1.01). The values of one answer are therefore compared as intervals: each
 // reported number stands for any value that rounds to it.
 const (
-	minNoul = 0.01
-	maxNoul = 0.99
+	minNoulV1 = 0.01
+	maxNoulV1 = 0.99
 	// slack absorbs float64 arithmetic only; it is not a rounding allowance.
 	slack = 1e-9
 )
@@ -624,10 +634,11 @@ func probabilityInterval(v float64) (lo, hi float64) {
 }
 
 // checkConsistency verifies that the headline value and the confidence of an
-// answer agree with its probabilities. In Google's examples confidence is the
-// probability of the reported outcome: max(noul, 1-noul) for noul, and the
-// highest probability for choice and score.
-func checkConsistency(answer evaluate.Answer, confidence float64) error {
+// answer agree with its probabilities. Confidence is max(noul, 1-noul) for
+// noul and the selected option's probability for choice. For score, Gemini
+// Decision 1 sets confidence to the highest level probability, whereas Gemini
+// Decision 2 uses a spread-aware confidence in [0,1].
+func checkConsistency(model string, answer evaluate.Answer, confidence float64) error {
 	confLo, confHi := probabilityInterval(confidence)
 	confident := func(lo, hi float64) error {
 		if confHi < lo-slack || confLo > hi+slack {
@@ -693,7 +704,10 @@ func checkConsistency(answer evaluate.Answer, confidence float64) error {
 	if lo, hi := roundingInterval(*answer.ScoreValue); hi < least-slack || lo > greatest+slack {
 		return errors.New("score does not match the returned probabilities")
 	}
-	return confident(topLo, topHi)
+	if model == ModelGeminiDecision1 {
+		return confident(topLo, topHi)
+	}
+	return nil
 }
 
 // duplicateKeys walks a valid JSON document and reports objects that repeat a

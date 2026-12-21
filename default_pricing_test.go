@@ -18,17 +18,34 @@ func TestDefaultPricingCatalogCurrentFlatRates(t *testing.T) {
 		provider, model       string
 		input, cached, output float64
 	}{
-		{"gemini", "gemini-4-carbon", 2.00, 0.10, 10.00},
-		{"gemini", "gemini-4-argon", 2.00, 0.10, 10.00},
+		{"gemini", "gemini-4-carbon", 4.00, 0.20, 20.00},
+		{"gemini", "gemini-4-argon", 4.00, 0.20, 20.00},
+		{"gemini", "gemini-4-neon", 3.00, 0.15, 15.00},
+		{"gemini", "gemini-helium", 1.50, 0.075, 7.50},
 		{"gemini", "gemini-4-hydrogen", 1.50, 0.075, 7.50},
 		{"gemini", "models/gemini-4-hydrogen", 1.50, 0.075, 7.50},
+		{"zai", "GLM-5.4", 1.40, 0.26, 4.40},
+		{"zai", "glm-5.4", 1.40, 0.26, 4.40},
+		{"zai", "GLM-5.3-FlashX-Legal", 0.37, 0.075, 1.25},
 		{"zai", "glm-5.3-flash", 0.15, 0.03, 0.50},
 		{"moonshot", "kimi-k2.7-code", 0.95, 0.19, 4.00},
 		{"moonshot", "kimi-k2.7-code-highspeed", 1.90, 0.38, 8.00},
+		{"sakana", "fugu-max-v2.0", 1.00, 0.10, 4.50},
+		{"sakana", "fugu-max", 1.00, 0.10, 4.50},
+		{"sakana", "fugu-max-v1.0", 2.00, 0.25, 6.00},
 		{"sakana", "sakana-namazu-v1.0", 0.95, 0.15, 4.00},
+		{"sakana", "sakana-namazu", 0.95, 0.15, 4.00},
+		{"mistral", "mistral-5-flash", 0.21, 0.025, 0.60},
+		{"mistral", "mistral-5-0-flash", 0.21, 0.025, 0.60},
+		{"mistral", "mistral-5-nano", 0.105, 0.0125, 0.30},
+		{"mistral", "mistral-5-0-nano", 0.105, 0.0125, 0.30},
+		{"mistral", "mistral-large-4", 0.70, 0.07, 2.10},
+		{"mistral", "mistral-large-4-0", 0.70, 0.07, 2.10},
+		{"mistral", "mistral-large-latest", 0.70, 0.07, 2.10},
 		{"mistral", "mistral-large-2512", 0.50, 0.05, 1.50},
-		{"mistral", "mistral-large-latest", 0.50, 0.05, 1.50},
 		{"mistral", "mistral-small-2603", 0.15, 0.015, 0.60},
+		{"mistral", "mistral-small-latest", 0.15, 0.015, 0.60},
+		{"mistral", "zai-glm-5-4", 1.40, 0.18, 4.40},
 		{"mistral", "mistral-medium-3-5", 1.50, 0.15, 7.50},
 		{"mistral", "mistral-medium-3", 1.50, 0.15, 7.50},
 		{"mistral", "mistral-medium-latest", 1.50, 0.15, 7.50},
@@ -82,6 +99,7 @@ func TestDefaultPricingCatalogCurrentTierBoundaries(t *testing.T) {
 		{"openai", "gpt-5.5", 272000, 5.00, 0.50, 30.00, 10.00, 1.00, 45.00},
 		{"openai", "gpt-5.5-pro", 272000, 30.00, 0, 180.00, 60.00, 0, 270.00},
 		{"minimax", "MiniMax-M3", 512000, 0.30, 0.06, 1.20, 0.60, 0.12, 2.40},
+		{"sakana", "fugu-ultra-v2.0", 272000, 5.00, 0.50, 30.00, 10.00, 1.00, 45.00},
 		{"sakana", "fugu-ultra-v1.0", 272000, 5.00, 0.50, 30.00, 10.00, 1.00, 45.00},
 		{"sakana", "fugu-ultra-v1.1", 272000, 5.00, 0.50, 30.00, 10.00, 1.00, 45.00},
 	} {
@@ -137,4 +155,45 @@ func TestDefaultPricingCatalogGPTImage15TextOutput(t *testing.T) {
 	assertNearlyEqual(t, cost.Input, 10*5.00/1_000_000)
 	assertNearlyEqual(t, cost.Output, (20*10.00+100*32.00)/1_000_000)
 	assertNearlyEqual(t, cost.Total, 0.00345)
+}
+
+func TestDefaultPricingCatalogUncachedAndNanoBanana21Rates(t *testing.T) {
+	catalog := DefaultPricingCatalog()
+	uncached := Usage{InputTokens: 1000, OutputTokens: 300, TotalTokens: 1300}
+	for _, tt := range []struct {
+		provider, model string
+		input, output   float64
+	}{
+		{"qwen", "qwen4-max", 1.50, 4.50},
+		{"qwen", "qwen4-max-preview", 1.50, 4.50},
+		{"groq", "qwen/qwen3.8-27b", 0.80, 4.00},
+	} {
+		cost, ok := catalog.EstimateChatCostWithInferenceProvider(tt.provider, tt.model, uncached)
+		if !ok {
+			t.Fatalf("%s/%s: expected uncached cost estimate", tt.provider, tt.model)
+		}
+		assertNearlyEqual(t, cost.Input, 1000*tt.input/1_000_000)
+		assertNearlyEqual(t, cost.Output, 300*tt.output/1_000_000)
+		assertNearlyEqual(t, cost.Total, (1000*tt.input+300*tt.output)/1_000_000)
+	}
+	// qwen4-max has no public USD cache-hit rate in the catalog, so cache hits return false without an override.
+	if cost, ok := catalog.EstimateChatCostWithInferenceProvider("qwen", "qwen4-max", Usage{
+		InputTokens: 1000, OutputTokens: 100, TotalTokens: 1100, Cache: UsageCache{CachedInputTokens: 500},
+	}); ok || cost != nil {
+		t.Fatalf("expected qwen4-max cached response to require override, got %+v", cost)
+	}
+
+	for _, model := range []string{"gemini-nano-banana-2.1", "nano-banana-2.1"} {
+		cost, ok := catalog.EstimateImageCostWithInferenceProvider("gemini", model, imagepkg.CreateImageUsage{
+			InputTokens: 200, InputTextTokens: 50, InputImageTokens: 150,
+			OutputTokens: 1150, OutputTextTokens: 10, ThoughtsTokens: 20, OutputImageTokens: 1120,
+			TotalTokens: 1350,
+		})
+		if !ok {
+			t.Fatalf("%s: expected image cost estimate", model)
+		}
+		assertNearlyEqual(t, cost.Input, 200*1.50/1_000_000)
+		assertNearlyEqual(t, cost.Output, (30*7.50+1120*30.00)/1_000_000)
+		assertNearlyEqual(t, cost.Total, (200*1.50+30*7.50+1120*30.00)/1_000_000)
+	}
 }

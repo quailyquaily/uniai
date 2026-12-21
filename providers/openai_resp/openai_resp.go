@@ -572,6 +572,10 @@ func applyModelParameterOverlay(params *responses.ResponseNewParams, hasPromptCa
 		params.Reasoning.Mode != "" ||
 		params.Reasoning.Context != ""
 	dropSampling := modelcompat.OpenAIDropsSampling(model, string(params.Reasoning.Effort), reasoningRequested)
+	if modelcompat.IsGemini4(model) {
+		params.Temperature = param.Opt[float64]{}
+		params.TopP = param.Opt[float64]{}
+	}
 	if modelcompat.KimiUsesFixedSampling(model) || modelcompat.IsMiniMaxM3OrLater(model) || dropSampling {
 		params.Temperature = param.Opt[float64]{}
 		params.TopP = param.Opt[float64]{}

@@ -39,24 +39,32 @@ func KimiUsesFixedSampling(model string) bool {
 }
 
 // IsGemini4 reports whether model is a Gemini 4 model with confirmed API rules.
-// Rules were checked on 2026-11-13 against https://aistudio.google.com/docs/thinking
-// and the per-model "What's new" pages. Unlisted Gemini 4 IDs are not covered.
+// Rules were checked on 2026-12-21 against https://aistudio.google.com/docs/thinking,
+// https://aistudio.google.com/docs/openai, and the per-model pages for Carbon,
+// Argon, Neon, Hydrogen, and Helium. Unlisted Gemini 4 IDs are not covered.
 func IsGemini4(model string) bool {
 	model = Normalize(model)
 	return modelHasPrefix(model, "gemini-4-carbon") ||
 		modelHasPrefix(model, "gemini-4-argon") ||
-		modelHasPrefix(model, "gemini-4-hydrogen")
+		modelHasPrefix(model, "gemini-4-neon") ||
+		modelHasPrefix(model, "gemini-4-hydrogen") ||
+		modelHasPrefix(model, "gemini-helium")
 }
 
 // Gemini4ThinkingLevelSupported reports whether a native generateContent
-// thinkingLevel is accepted. Gemini 4 models cannot disable thinking and
-// reject minimal; only Hydrogen accepts xhigh.
+// thinkingLevel is accepted. Gemini 4 models cannot disable thinking; only
+// Helium accepts minimal, and Neon, Hydrogen, and Helium accept xhigh.
 func Gemini4ThinkingLevelSupported(model, level string) bool {
+	model = Normalize(model)
 	switch level {
+	case "minimal":
+		return modelHasPrefix(model, "gemini-helium")
 	case "low", "medium", "high":
-		return true
+		return IsGemini4(model)
 	case "xhigh":
-		return modelHasPrefix(Normalize(model), "gemini-4-hydrogen")
+		return modelHasPrefix(model, "gemini-4-neon") ||
+			modelHasPrefix(model, "gemini-4-hydrogen") ||
+			modelHasPrefix(model, "gemini-helium")
 	default:
 		return false
 	}
@@ -64,9 +72,11 @@ func Gemini4ThinkingLevelSupported(model, level string) bool {
 
 // Gemini4OpenAIReasoningEffortSupported reports whether the Gemini
 // OpenAI-compatible endpoint accepts reasoning_effort for a Gemini 4 model.
-// Upstream maps minimal to low there; none is not supported.
+// Per https://aistudio.google.com/docs/openai (checked 2026-12-21), minimal is
+// supported on gemini-helium and returns HTTP 400 INVALID_ARGUMENT on Carbon,
+// Neon, and Hydrogen; none is not supported on any Gemini 4 model.
 func Gemini4OpenAIReasoningEffortSupported(model, effort string) bool {
-	if effort == "" || effort == "minimal" {
+	if effort == "" {
 		return true
 	}
 	return Gemini4ThinkingLevelSupported(model, effort)

@@ -281,7 +281,7 @@ sessions and independent subtasks. Subscription requests still use `store: false
 and both TTL options remain filtered. Ordinary `openai_resp` requests retain their
 existing cache behavior and do not derive session headers from the cache key.
 
-Current model compatibility (DeepSeek V4.1 Flash-1214, Volcengine Doubao-Seed-2.2-Turbo, and MiniMax M3/M4 checked 2026-12-16; OpenAI GPT-6.3 Astra checked 2026-12-12; OpenAI GPT-6.2 checked 2026-11-18; OpenAI Terra, Claude 5.5, and Kimi checked 2026-10-27):
+Current model compatibility (Gemini Helium, Neon, Carbon, and Decision 2 checked 2026-12-21; DeepSeek V4.1 Flash-1214, Volcengine Doubao-Seed-2.2-Turbo, and MiniMax M3/M4 checked 2026-12-16; OpenAI GPT-6.3 Astra checked 2026-12-12; OpenAI GPT-6.2 checked 2026-11-18; OpenAI Terra, Claude 5.5, and Kimi checked 2026-10-27):
 
 - `gpt-6.3-astra`: accepts `low`, `medium`, `high`, `xhigh`, and `max`
   reasoning effort; `none` and `minimal` return a local error on `openai` and
@@ -412,21 +412,26 @@ Current model compatibility (DeepSeek V4.1 Flash-1214, Volcengine Doubao-Seed-2.
   [change log](https://api-docs.deepseek.com/zh-cn/updates).
 - `gemini-3.8-flash`: supports `low`, `medium`, and `high` effort; `minimal`
   returns a local error. See [model details](https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash).
-- `gemini-4-carbon`, `gemini-4-argon`, and `gemini-4-hydrogen`: Carbon and
-  Argon support `low`, `medium` (default), and `high` effort. Hydrogen supports
-  `low`, `medium`, `high` (default), and `xhigh`. Thinking cannot be disabled.
-  On the `gemini` provider, `none`, `minimal`, `max`, `xhigh` on Carbon or
-  Argon, and manual reasoning budgets return local errors. On Gemini's
-  OpenAI-compatible endpoint (`openai` provider), Google maps `minimal` to
-  `low`, so the library forwards it; other unsupported values return local
-  errors. Both routes omit `temperature` and `top_p`, which these models
-  ignore; the `gemini` provider also omits `top_k`. Synchronous responses stop
-  at 65,536 tokens, including thinking. Explicit caching is not supported; see
-  [cache notes](docs/cache.md). Function calls still require replayed thought
-  signatures; preserve `resp.ToolCalls` as-is. Checked on 2026-11-13 against
+- `gemini-4-carbon`, `gemini-4-argon` (deprecated 2026-12-15; routes to
+  `gemini-4-carbon`), `gemini-4-neon`, `gemini-4-hydrogen`, and `gemini-helium`:
+  Carbon and Argon support `low`, `medium` (default), and `high` effort. Neon
+  and Hydrogen support `low`, `medium`, `high` (default), and `xhigh`. Helium
+  supports `minimal` (near-off thinking), `low`, `medium`, `high` (default), and
+  `xhigh`. Thinking cannot be disabled (`none` is rejected). On both the native
+  `gemini` provider and Gemini's OpenAI-compatible endpoint (`openai` /
+  `openai_resp`), `none`, `max`, `minimal` on non-Helium Gemini 4 models
+  (Carbon, Argon, Neon, Hydrogen), `xhigh` on Carbon or Argon, and manual
+  reasoning budgets return local errors. Both routes omit `temperature` and
+  `top_p`, which these models ignore; the `gemini` provider also omits `top_k`.
+  Synchronous responses stop at 65,536 tokens, including thinking. Explicit
+  caching is not supported; see [cache notes](docs/cache.md). Function calls
+  still require replayed thought signatures; preserve `resp.ToolCalls` as-is.
+  Checked on 2026-12-21 against
   [thinking levels](https://aistudio.google.com/docs/thinking),
   [OpenAI compatibility](https://aistudio.google.com/docs/openai), and the
   model pages for [Carbon](https://aistudio.google.com/docs/whats-new-gemini-4-carbon),
+  [Neon](https://aistudio.google.com/docs/whats-new-gemini-4-neon),
+  [Helium](https://aistudio.google.com/docs/whats-new-gemini-helium),
   [Argon](https://aistudio.google.com/docs/whats-new-gemini-4-argon), and
   [Hydrogen](https://aistudio.google.com/docs/whats-new-gemini-4-hydrogen).
 - `MiniMax-M4`, `MiniMax-M4-Highspeed`, and `MiniMax-M3.1-Flash` (and legacy
@@ -938,17 +943,17 @@ client := uniai.New(uniai.Config{
 
 The native adapter sends text or JSON-encoded state to `/v1/decisions`. It supports all three question kinds; a refusal returns an error with usage and raw response preserved. Image inputs are not yet mapped.
 
-To use Gemini Decisions, select provider `gemini` with the Decisions model:
+To use Gemini Decisions, select provider `gemini` with a documented Decisions model (`gemini-decision-2` or `gemini-decision-1`):
 
 ```go
 client := uniai.New(uniai.Config{
     GeminiAPIKey: "...",
     EvaluateProvider: "gemini",
-    EvaluateModel: "gemini-decision-1",
+    EvaluateModel: "gemini-decision-2",
 })
 ```
 
-This calls `POST /v1beta/decisions` on the Gemini Developer API with the existing `GeminiAPIKey` and `GeminiAPIBase`, sending the key in the `x-goog-api-key` header. Only the exact model ID `gemini-decision-1` selects the native path; Google lists no alias. All three question kinds are supported, with probabilities and per-answer confidence in `ProviderMetadata["gemini"]`. A blocked input or an invalid answer returns an error with usage preserved when the response carries it; answers that repeat a key or disagree with their own probabilities are rejected. Redirects are never followed, so the key and state go only to the configured endpoint. State is sent as text; image, audio, video, and PDF input blocks are not mapped, and Vertex AI is not supported. Checked on 2026-12-10 against the [Decisions API guide](https://aistudio.google.com/docs/decisions-api).
+This calls `POST /v1beta/decisions` on the Gemini Developer API with the existing `GeminiAPIKey` and `GeminiAPIBase`, sending the key in the `x-goog-api-key` header. Only the exact model IDs `gemini-decision-2` and `gemini-decision-1` select the native path; Google lists no alias. All three question kinds are supported, with probabilities and per-answer confidence in `ProviderMetadata["gemini"]` (`gemini-decision-2` extends `noul` probabilities across the full `[0, 1]` range and uses spread-aware `score` confidence, whereas `gemini-decision-1` bounds `noul` to `[0.01, 0.99]` and sets `score` confidence to the top level probability). A blocked input or an invalid answer returns an error with usage preserved when the response carries it; answers that repeat a key or disagree with their own probabilities are rejected. Redirects are never followed, so the key and state go only to the configured endpoint. State is sent as text; image, audio, video, and PDF input blocks are not mapped, and Vertex AI is not supported. Checked on 2026-12-21 against the [Decisions API guide](https://aistudio.google.com/docs/decisions-api) and [Gemini Decision 2](https://aistudio.google.com/docs/models/gemini-decision-2).
 
 To run the same questions through a self-hosted OpenAI-compatible Chat service:
 
@@ -962,7 +967,7 @@ client := uniai.New(uniai.Config{
 })
 ```
 
-`off` requires native Evaluate (`typesafe`, `openai`, or `gemini` with `gemini-decision-1`); `fallback` selects Chat only when the chosen provider has no native path; `force` selects Chat directly. OpenAI-compatible Chat services must use `force` now that `openai` has a native Decisions path. `gemini-decision-1` is not a chat model, so `force` with it returns `ErrUnsupported`; other Gemini models keep Chat emulation under `fallback` and `force`. Native errors never trigger Chat fallback. Jev and Decisions return `ProbabilityTrue`; emulation returns `BooleanValue` without invented probabilities. See [Evaluate usage and generation controls](docs/evaluate.md).
+`off` requires native Evaluate (`typesafe`, `openai`, or `gemini` with `gemini-decision-2` / `gemini-decision-1`); `fallback` selects Chat only when the chosen provider has no native path; `force` selects Chat directly. OpenAI-compatible Chat services must use `force` now that `openai` has a native Decisions path. `gemini-decision-2` and `gemini-decision-1` are not chat models, so `force` with either returns `ErrUnsupported`; other Gemini models keep Chat emulation under `fallback` and `force`. Native errors never trigger Chat fallback. Jev and Decisions return `ProbabilityTrue`; emulation returns `BooleanValue` without invented probabilities. See [Evaluate usage and generation controls](docs/evaluate.md).
 
 Use [`cmd/evalbench`](cmd/evalbench/README.md) to benchmark latency and judgments with credentials from environment variables. It includes 614 labeled cases across 18 scenarios, balanced Chinese and Japanese subsets, per-call answers, latency percentiles, and JSON reports:
 

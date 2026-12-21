@@ -927,6 +927,8 @@ func TestPricingExampleYAML(t *testing.T) {
 		"claude-haiku-4-5",
 		"gemini-4-carbon",
 		"gemini-4-argon",
+		"gemini-4-neon",
+		"gemini-helium",
 		"gemini-4-hydrogen",
 		"gemini-3.7-flash",
 		"gemini-3.8-flash",
@@ -941,15 +943,25 @@ func TestPricingExampleYAML(t *testing.T) {
 		"gemini-2.5-pro",
 		"gemini-2.5-flash",
 		"gemini-2.5-flash-lite",
+		"mistral-5-flash",
+		"mistral-5-0-flash",
+		"mistral-5-nano",
+		"mistral-5-0-nano",
+		"mistral-large-4",
+		"mistral-large-4-0",
 		"mistral-large-2512",
 		"mistral-large-latest",
 		"mistral-medium-latest",
 		"mistral-small-2603",
+		"mistral-small-latest",
+		"zai-glm-5-4",
 		"devstral-latest",
 		"command-a-03-2025",
 		"command-r7b-12-2024",
 		"command-r-08-2024",
 		"command-r-plus-08-2024",
+		"glm-5.4",
+		"glm-5.3-flashx-legal",
 		"glm-5.2",
 		"glm-5.3",
 		"glm-5.3-flash",
@@ -1003,11 +1015,18 @@ func TestPricingExampleYAML(t *testing.T) {
 		"muse-wonder-1.0",
 		"muse-ember-1.1",
 		"muse-ember-1.0",
+		"fugu-max-v2.0",
+		"fugu-max",
+		"fugu-max-v1.0",
 		"fugu-ultra",
+		"fugu-ultra-v2.0",
 		"fugu-ultra-20260615",
 		"fugu-ultra-v1.0",
 		"fugu-ultra-v1.1",
 		"sakana-namazu-v1.0",
+		"sakana-namazu",
+		"qwen4-max",
+		"qwen/qwen3.8-27b",
 	}
 	for _, model := range mustHave {
 		if !catalogHasRule(catalog, model) {
@@ -1812,11 +1831,11 @@ func TestPricingExampleYAMLEstimateChatCostMatchesMistralPriceMath(t *testing.T)
 		t.Fatal("expected mistral alias cost estimate from pricing.example.yaml")
 	}
 
-	assertNearlyEqual(t, cost.Input, 1000*0.50/1_000_000)
+	assertNearlyEqual(t, cost.Input, 1000*0.70/1_000_000)
 	assertNearlyEqual(t, cost.CachedInput, 0)
-	assertNearlyEqual(t, cost.Output, 300*1.50/1_000_000)
+	assertNearlyEqual(t, cost.Output, 300*2.10/1_000_000)
 	assertNearlyEqual(t, cost.CacheCreationInput, 0)
-	assertNearlyEqual(t, cost.Total, 0.00095)
+	assertNearlyEqual(t, cost.Total, 0.00133)
 }
 
 func TestPricingExampleYAMLEstimateChatCostMatchesOpenAIPriceMath(t *testing.T) {

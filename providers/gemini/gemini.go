@@ -900,6 +900,9 @@ func applyGeminiReasoningOptions(model string, cfg *geminiGenerationConfig, opts
 }
 
 func gemini4SupportedEfforts(model string) string {
+	if modelcompat.Gemini4ThinkingLevelSupported(model, "minimal") {
+		return "minimal, low, medium, high, or xhigh"
+	}
 	if modelcompat.Gemini4ThinkingLevelSupported(model, "xhigh") {
 		return "low, medium, high, or xhigh"
 	}

@@ -158,6 +158,8 @@ func NormalizeModelAlias(model string) string {
 		return "gemini-3-pro-image"
 	case "nano-banana-2":
 		return "gemini-3.1-flash-image"
+	case "nano-banana-2.1":
+		return "gemini-nano-banana-2.1"
 	case "nano-banana-3":
 		return "gemini-nano-banana-3"
 	default:

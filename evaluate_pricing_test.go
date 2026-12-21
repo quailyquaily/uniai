@@ -85,23 +85,25 @@ func TestEstimateEvaluateCostStrictMatching(t *testing.T) {
 			t.Fatal("empty catalog priced usage")
 		}
 	}
-	for _, model := range []string{"jev-1.13.0", "jev-latest", "jev-preview"} {
+	for _, model := range []string{"jev-1.16.0", "jev-1.14.0", "jev-1.13.0", "jev-latest", "jev-preview"} {
 		if cost, ok := DefaultPricingCatalog().EstimateEvaluateCost("typesafe", model, usage); !ok || cost.Total != 0.042 {
 			t.Fatalf("default %s: %+v %v", model, cost, ok)
 		}
 	}
-	// Gemini Decision 1: $0.10 per million input tokens of any modality, no
-	// output charge, and no alias or other provider.
-	if cost, ok := DefaultPricingCatalog().EstimateEvaluateCost("gemini", "gemini-decision-1", usage); !ok || cost.Input != 0.1 || cost.Output != 0 || cost.Total != 0.1 || cost.Currency != "USD" || !cost.Estimated {
-		t.Fatalf("default gemini-decision-1: %+v %v", cost, ok)
+	// Gemini Decision 1 and Decision 2: $0.10 per million input tokens of any
+	// modality, no output charge, and no alias or other provider.
+	for _, model := range []string{"gemini-decision-1", "gemini-decision-2"} {
+		if cost, ok := DefaultPricingCatalog().EstimateEvaluateCost("gemini", model, usage); !ok || cost.Input != 0.1 || cost.Output != 0 || cost.Total != 0.1 || cost.Currency != "USD" || !cost.Estimated {
+			t.Fatalf("default %s: %+v %v", model, cost, ok)
+		}
+		if cost, ok := DefaultPricingCatalog().EstimateChatCost(model, Usage{InputTokens: 1000}); ok || cost != nil {
+			t.Fatalf("Decisions model %s priced as Chat: %+v", model, cost)
+		}
 	}
-	for _, target := range [][2]string{{"gemini", "gemini-decision-1-latest"}, {"gemini", "gemini-decision-2"}, {"openai", "gemini-decision-1"}, {"vertex", "gemini-decision-1"}} {
+	for _, target := range [][2]string{{"gemini", "gemini-decision-1-latest"}, {"gemini", "gemini-decision-2-latest"}, {"gemini", "gemini-decision-3"}, {"openai", "gemini-decision-1"}, {"openai", "gemini-decision-2"}, {"vertex", "gemini-decision-2"}} {
 		if cost, ok := DefaultPricingCatalog().EstimateEvaluateCost(target[0], target[1], usage); ok || cost != nil {
 			t.Fatalf("unexpected default match: %v %+v", target, cost)
 		}
-	}
-	if cost, ok := DefaultPricingCatalog().EstimateChatCost("gemini-decision-1", Usage{InputTokens: 1000}); ok || cost != nil {
-		t.Fatalf("Decisions model priced as Chat: %+v", cost)
 	}
 }
 

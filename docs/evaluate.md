@@ -99,13 +99,13 @@ result, err := client.Evaluate(ctx, evaluate.Request{
 
 ## 原生 Gemini Decisions
 
-Provider 为 `gemini` 且模型是 `gemini-decision-1` 时，同一份请求通过 Gemini Developer API 的 `POST /v1beta/decisions` 执行：
+Provider 为 `gemini` 且模型是 `gemini-decision-2` 或 `gemini-decision-1` 时，同一份请求通过 Gemini Developer API 的 `POST /v1beta/decisions` 执行：
 
 ```go
 client := uniai.New(uniai.Config{
     GeminiAPIKey: os.Getenv("GEMINI_API_KEY"),
     EvaluateProvider: "gemini",
-    EvaluateModel: "gemini-decision-1",
+    EvaluateModel: "gemini-decision-2",
 })
 result, err := client.Evaluate(ctx, evaluate.Request{
     State: "我重复付了两次款，请退回多付的一笔。",
@@ -117,11 +117,11 @@ result, err := client.Evaluate(ctx, evaluate.Request{
 
 复用 `GeminiAPIKey`、`GeminiAPIBase`、`EvaluateHTTPClient` 和 `Debug`，没有新增配置字段。Base 默认是 `https://generativelanguage.googleapis.com`；与 Gemini Chat 共用的 base 可以带 `/v1beta`、`/v1`、`/v1beta/openai` 等后缀，适配器去掉后缀再追加 `/v1beta/decisions`。API key 只通过 `x-goog-api-key` 请求头发送，不放入 URL；调试日志中的 key 会被替换。适配器不跟随任何重定向，也不调用 `EvaluateHTTPClient` 自带的 `CheckRedirect`，避免 key 和状态被转发到其他地址；收到重定向时返回带原始 3xx 状态码的 `*evaluate.APIError`，错误文本不含 `Location`。传输错误中的 URL 只保留端点的 scheme、主机和路径。Base 必须带主机名；主机名按传输层实际解析的形式（IDNA 转换、小写、去掉末尾的点）判断是否为官方主机，官方主机只接受 `https`。
 
-以下内容于 2026-12-10 对照 Google 官方文档核对：[Decisions API 指南](https://aistudio.google.com/docs/decisions-api)、[接口参考](https://aistudio.google.com/api-reference/decisions)、[Gemini Decision 1 模型页](https://aistudio.google.com/docs/models/gemini-decision-1)、[价格页](https://aistudio.google.com/docs/pricing#gemini-decision)。
+以下内容于 2026-12-21 对照 Google 官方文档核对：[Decisions API 指南](https://aistudio.google.com/docs/decisions-api)、[接口参考](https://aistudio.google.com/api-reference/decisions)、[Gemini Decision 2 模型页](https://aistudio.google.com/docs/models/gemini-decision-2)、[Gemini Decision 1 模型页](https://aistudio.google.com/docs/models/gemini-decision-1)、[价格页](https://aistudio.google.com/docs/pricing#gemini-decision-2)。
 
 已确认：
 
-- 模型 ID 只有 `gemini-decision-1`，模型页的版本列表没有别名或带日期的 ID。路由按该 ID 精确匹配，不接受 `models/` 前缀，也不从名称推断其他模型。
+- 模型 ID 为 `gemini-decision-2`（2026-12-15 发布）和 `gemini-decision-1`，模型页的版本列表没有别名或带日期的 ID。路由按这两个 ID 精确匹配，不接受 `models/` 前缀，也不从名称推断其他模型。
 - 接口处于 Beta，仅在 Gemini Developer API 的 v1beta 提供。模型页标明不支持文本生成、函数调用、结构化输出、thinking、缓存、Batch、Flex 和 Priority，因此该模型没有 Chat 路径。
 - 请求只有 `model`、`input`、`questions` 三个字段，没有采样、reasoning、输出上限或工具参数；适配器不发送其他字段。
 
@@ -134,15 +134,15 @@ result, err := client.Evaluate(ctx, evaluate.Request{
 - `Score` 的 `criteria` 是按 Levels 顺序排列的描述数组，等级索引从 0 开始。
 - `questions` 以问题 ID 为键。问题和选项按键排序后序列化，请求体稳定；上游也会按 UTF-8 字节序排列选项键。调用方的请求不会被修改。
 
-答案映射：`noul` 写入 `ProbabilityTrue`（上游取值 0.01 到 0.99，超出此范围的响应会被拒绝）；`choice` 写入 `Selected` 和 `Probabilities`；`score` 是按概率加权的期望等级，写入 `ScoreValue`，`Probabilities` 的键是从 0 开始的等级索引字符串。每个答案的 `confidence` 保存在 `ProviderMetadata["gemini"].answers[问题ID].confidence` 中。`score` 答案中的 `legend` 只是等级描述的回显，可在 `Raw` 中读取。响应不含模型字段，`Result.Model` 使用请求的模型 ID。
+答案映射：`noul` 写入 `ProbabilityTrue`（`gemini-decision-1` 上游取值 `[0.01, 0.99]`，`gemini-decision-2` 扩展到完整 `[0, 1]`，超出对应范围的响应会被拒绝）；`choice` 写入 `Selected` 和 `Probabilities`；`score` 是按概率加权的期望等级，写入 `ScoreValue`，`Probabilities` 的键是从 0 开始的等级索引字符串。每个答案的 `confidence` 保存在 `ProviderMetadata["gemini"].answers[问题ID].confidence` 中。`score` 答案中的 `legend` 只是等级描述的回显，可在 `Raw` 中读取。响应不含模型字段，`Result.Model` 使用请求的模型 ID。
 
-以下情况返回 `ErrInvalidResponse`，`Answers` 为 nil，已解析的 `Raw` 和 usage 保留：未知、重复、缺失或类型不符的答案；重复的对象键（包括顶层重复的 `answers`，以及仅大小写不同的字段名）；缺少 confidence 或概率；`noul` 超出 [0.01, 0.99]；概率超出 [0,1]；`choice`、`score` 的概率和不为 1；答案与概率不一致。`usage` 自身重复或含重复键时无法确定用量，不返回结果。
+以下情况返回 `ErrInvalidResponse`，`Answers` 为 nil，已解析的 `Raw` 和 usage 保留：未知、重复、缺失或类型不符的答案；重复的对象键（包括顶层重复的 `answers`，以及仅大小写不同的字段名）；缺少 confidence 或概率；`noul` 超出该模型的合法范围；概率超出 [0,1]；`choice`、`score` 的概率和不为 1；答案与概率不一致。`usage` 自身重复或含重复键时无法确定用量，不返回结果。
 
 官方示例把每个数值舍入到两到三位小数（其中一例的概率和为 1.01），因此一致性按舍入区间判断：两位小数的值代表 ±0.005 的区间，其余代表 ±0.0005，并截断到 [0,1]。
 
 - 概率和：各区间下界之和不超过 1 且上界之和不小于 1，不再按选项数量放宽固定误差。
 - `choice`：所选项的概率在舍入范围内不低于其他选项；`confidence` 与所选项的概率相符。
-- `score`：分数落在这些区间允许的期望等级范围内；`confidence` 与最高概率相符。
+- `score`：分数落在这些区间允许的期望等级范围内；`gemini-decision-1` 的 `confidence` 与最高等级概率相符，`gemini-decision-2` 使用考虑分布离散度的 spread-aware `confidence`（仅校验位于 `[0, 1]`）。
 - `noul`：`confidence` 与 `max(noul, 1 - noul)` 相符。
 
 `confidence` 的含义取自官方示例（示例中分别为 0.97、0.99、0.83），文档没有给出公式；这些一致性检查未经线上验证。
@@ -154,7 +154,7 @@ result, err := client.Evaluate(ctx, evaluate.Request{
 
 其他非 2xx 响应是 provider 为 `gemini` 的 `*evaluate.APIError`。响应体读取失败时仍保留状态码和 `Retry-After`，`Body` 为空。
 
-官方限制只在官方主机 `generativelanguage.googleapis.com` 上本地检查，自定义 base 不受约束：模型必须是 `gemini-decision-1`；`State` 编码后不能为空；1 到 1,000 个问题；问题 ID 为 1 到 64 个 `[A-Za-z0-9_-]` 字符；Choice 有 2 到 255 个选项，选项 ID 为 1 到 128 个字符（不超过 512 个 UTF-8 字节），不含首尾空格、控制字符和非 ASCII 空格；Score 有 2 到 255 个非空等级。262,144 token 的上下文窗口、JSON 嵌套深度和媒体限制无法在本地判断，由上游校验。
+官方限制只在官方主机 `generativelanguage.googleapis.com` 上本地检查，自定义 base 不受约束：模型必须是 `gemini-decision-2` 或 `gemini-decision-1`；`State` 编码后不能为空；1 到 1,000 个问题；问题 ID 为 1 到 64 个 `[A-Za-z0-9_-]` 字符；Choice 有 2 到 255 个选项，选项 ID 为 1 到 128 个字符（不超过 512 个 UTF-8 字节），不含首尾空格、控制字符和非 ASCII 空格；Score 有 2 到 255 个非空等级。262,144 token 的上下文窗口、JSON 嵌套深度和媒体限制无法在本地判断，由上游校验。
 
 现有缺口与文档未决事项：
 
@@ -219,7 +219,7 @@ Evaluate 不继承 `Config.Provider` 或 Chat 模型默认值。
 
 | 模式 | 行为 |
 | --- | --- |
-| `off` | 只调用原生 Evaluate；支持 `typesafe`、`openai`，以及模型为 `gemini-decision-1` 的 `gemini` |
+| `off` | 只调用原生 Evaluate；支持 `typesafe`、`openai`，以及模型为 `gemini-decision-2` 或 `gemini-decision-1` 的 `gemini` |
 | `fallback` | 发送前判断：有原生路径则用原生，否则使用同一 provider/model 的 Chat 路径 |
 | `force` | 只使用选定 provider/model 的 Chat 路径 |
 
@@ -227,7 +227,7 @@ Evaluate 不继承 `Config.Provider` 或 Chat 模型默认值。
 
 `openai` 现在具有原生路径，因此 `off` 和 `fallback` 都调用 Decisions；自部署 OpenAI 兼容 Chat 服务或不支持 Decisions 的模型应显式使用 `force`。`openai_resp` 仍只有 Chat 模拟路径。
 
-`gemini` 按模型分流。模型是 `gemini-decision-1` 时，`off` 和 `fallback` 都调用 Decisions，失败后不转入 Chat；`force` 返回 `ErrUnsupported`，因为该模型不提供文本生成，不会被发往 `generateContent`。其他 Gemini 模型行为不变：`fallback` 和 `force` 使用 Chat 模拟，`off` 返回 `ErrUnsupported`。
+`gemini` 按模型分流。模型是 `gemini-decision-2` 或 `gemini-decision-1` 时，`off` 和 `fallback` 都调用 Decisions，失败后不转入 Chat；`force` 返回 `ErrUnsupported`，因为该模型不提供文本生成，不会被发往 `generateContent`。其他 Gemini 模型行为不变：`fallback` 和 `force` 使用 Chat 模拟，`off` 返回 `ErrUnsupported`。
 
 原生路径忽略配置中的模拟参数，但拒绝请求中显式提供的 `EmulationOptions` 和仅用于 Chat 计价的 `InferenceProvider`。
 
@@ -257,7 +257,7 @@ State、Instructions 和各描述支持字符串、对象、数组，嵌套值�
 
 Decisions 的 `gpt-6-luna` 标准输入价格为每百万 token $0.10，输出价格为 0，独立于同名 Chat 模型计价。内置估算不包含地区处理和长上下文倍率；需要这些价格时可配置 `PricingCatalog.Evaluate`。完整上游 token 明细保存在 `Raw` 中。[价格说明](https://developers.openai.com/api/docs/guides/decisions#pricing-and-availability)
 
-Gemini Decisions 的 `gemini-decision-1` 付费层输入价格为每百万 token $0.10，文本、图片、视频、音频和 PDF 同价；接口不产生输出 token，输出价格为 0。共享输入每次请求计一次，每个问题另计自己的指令和 criteria。该模型没有缓存、Batch、Flex 或 Priority 价格。内置估算不区分免费层，免费层调用的估算值会高于实际账单；需要时可用空的或自定义的 `PricingCatalog.Evaluate` 覆盖。价格于 2026-12-10 核对。[价格页](https://aistudio.google.com/docs/pricing#gemini-decision)
+Gemini Decisions 的 `gemini-decision-2` 和 `gemini-decision-1` 付费层输入价格均为每百万 token $0.10，文本、图片、视频、音频和 PDF 同价；接口不产生输出 token，输出价格为 0。共享输入每次请求计一次，每个问题另计自己的指令和 criteria。这两个模型没有缓存、Batch、Flex 或 Priority 价格。内置估算不区分免费层，免费层调用的估算值会高于实际账单；需要时可用空的或自定义的 `PricingCatalog.Evaluate` 覆盖。价格于 2026-12-21 核对。[价格页](https://aistudio.google.com/docs/pricing#gemini-decision-2)
 
 模拟沿用实际 Chat 请求的费用、缓存计费和 `InferenceProvider` 提示。完整 Chat usage 和 warnings 保存在 `ProviderMetadata[provider]` 中。当前 Chat usage 使用 int，因此模拟结果无法恢复上游计数“缺失”与“明确为零”的区别。传入空 `PricingCatalog` 可禁用估算。[费用配置](pricing.md)
 

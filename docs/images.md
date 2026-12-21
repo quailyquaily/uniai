@@ -78,6 +78,7 @@ Gemini has an explicit local allowlist:
 - `gemini-2.5-flash-image`
 - `gemini-3-pro-image` (`nano-banana-pro`)
 - `gemini-3.1-flash-image` (`nano-banana-2`)
+- `gemini-nano-banana-2.1` (`nano-banana-2.1`)
 - `gemini-3.1-flash-lite-image`
 - `gemini-nano-banana-3` (`nano-banana-3`)
 
@@ -86,7 +87,7 @@ Cloudflare Workers AI accepts `@cf/...` model IDs and forwards provider-specific
 `EditImage` is currently implemented for:
 
 - OpenAI GPT Image 2.6 and 2.5 Sunburst/Flare, `gpt-image-2`, `gpt-image-2-*`, `gpt-image-1`, and `gpt-image-1-*`
-- Gemini `gemini-3-pro-image`, `gemini-3.1-flash-image`, `gemini-3.1-flash-lite-image`, and `gemini-nano-banana-3`
+- Gemini `gemini-3-pro-image`, `gemini-3.1-flash-image`, `gemini-nano-banana-2.1`, `gemini-3.1-flash-lite-image`, and `gemini-nano-banana-3`
 
 Cloudflare image editing is not implemented yet.
 
@@ -175,11 +176,17 @@ For `imagen-3.0-generate-002`:
 - `safety_filter_level`
 - `person_generation`
 
-For `gemini-2.5-flash-image`, `gemini-3-pro-image`, `gemini-3.1-flash-image`, `gemini-3.1-flash-lite-image`, and `gemini-nano-banana-3`:
+For `gemini-2.5-flash-image`, `gemini-3-pro-image`, `gemini-3.1-flash-image`, `gemini-nano-banana-2.1`, `gemini-3.1-flash-lite-image`, and `gemini-nano-banana-3`:
 
 - `aspect_ratio` or `aspectRatio`
 - `response_modalities` or `responseModalities`
 - `image_size` or `imageSize`
+
+`gemini-nano-banana-2.1` (checked 2026-12-21 against its
+[model page](https://aistudio.google.com/docs/models/gemini-nano-banana-2.1))
+accepts `1K` (default), `2K`, and `4K`, plus the panoramic `1:4`, `4:1`, `1:8`,
+and `8:1` aspect ratios. Thinking tokens bill as text output ($7.50/M on
+Standard).
 
 `gemini-nano-banana-3` (checked 2026-12-09 against its
 [model page](https://aistudio.google.com/docs/models/gemini-nano-banana-3))
