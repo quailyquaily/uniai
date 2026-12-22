@@ -248,9 +248,9 @@ Practical differences:
 - `openai_resp` uses `/v1/responses`
 - `openai_codex` also uses `/v1/responses`, with the same response and streaming parser as `openai_resp`
 - `openai` is the safer choice for Chat Completions-compatible endpoints such as DeepSeek, xAI, Groq, Meta, Ark, or custom compatible bases
-- `openai_resp` is the right choice for Responses-only features such as `previous_response_id` and requesting reasoning summaries
+- `openai_resp` is the right choice for Responses-only features and models such as `previous_response_id`, Daybreak `access_programs` (`gpt-6.2-cyber`, `gpt-6-cyber`, `gpt-5.6-cyber`), and requesting reasoning summaries
 - `openai_resp` is stricter about unsupported Chat Completions-only options such as `stop`, `presence_penalty`, and `frequency_penalty`
-- `openai_codex` omits `temperature`, token limits, reasoning budget, `prompt_cache_retention`, and `prompt_cache_options`; it preserves reasoning effort and `prompt_cache_key`
+- `openai_codex` omits `temperature`, token limits, reasoning budget, `access_programs`, `prompt_cache_retention`, and `prompt_cache_options`; it preserves reasoning effort and `prompt_cache_key`
 - In JSON object mode, `openai_codex` sends `text.format.type=json_object` and adds a user input instruction containing `JSON` when the input messages do not contain it
 - `sakana` uses Sakana's Responses-compatible endpoint through the same request path as `openai_resp`
 
@@ -281,8 +281,28 @@ sessions and independent subtasks. Subscription requests still use `store: false
 and both TTL options remain filtered. Ordinary `openai_resp` requests retain their
 existing cache behavior and do not derive session headers from the cache key.
 
-Current model compatibility (Gemini Helium, Neon, Carbon, and Decision 2 checked 2026-12-21; DeepSeek V4.1 Flash-1214, Volcengine Doubao-Seed-2.2-Turbo, and MiniMax M3/M4 checked 2026-12-16; OpenAI GPT-6.3 Astra checked 2026-12-12; OpenAI GPT-6.2 checked 2026-11-18; OpenAI Terra, Claude 5.5, and Kimi checked 2026-10-27):
+Current model compatibility (Anthropic Claude 5.6 and OpenAI Daybreak Cyber checked 2026-12-22; Gemini Helium, Neon, Carbon, and Decision 2 checked 2026-12-21; DeepSeek V4.1 Flash-1214, Volcengine Doubao-Seed-2.2-Turbo, and MiniMax M3/M4 checked 2026-12-16; OpenAI GPT-6.3 Astra checked 2026-12-12; OpenAI GPT-6.2 checked 2026-11-18; OpenAI Terra, Claude 5.5, and Kimi checked 2026-10-27):
 
+- `gpt-6.2-cyber`, `gpt-6-cyber`, and `gpt-5.6-cyber`: Daybreak Red Cyber
+  models are supported only on `/v1/responses` (`provider: "openai_resp"`).
+  Calling them through `openai` against `api.openai.com` returns a local error
+  even without tools; custom OpenAI-compatible gateways (`BaseURL` not pointing
+  at `api.openai.com`) are left untouched. Pass Daybreak selection via
+  `WithOpenAIOptions(uniai.JSONMap{"access_programs": map[string]any{"cyber": "daybreak_red"}})`
+  (or `"daybreak_blue"` / `"standard"` on compatible general-purpose GPT-5.6+
+  and GPT-6.x models); `null` or blank `access_programs` / `cyber` values fail
+  validation locally, and `openai_codex` strips `access_programs`. Cache
+  retention and text breakpoints use `prompt_cache_options` (`ttl: "30m"`).
+  OpenAI does not publish reasoning effort/mode/context or sampling constraints
+  for the Cyber models, so they do not inherit sibling Astra/Sol restrictions.
+  Upstream access still requires an approved Daybreak Red API project (plus
+  separate model approval for `gpt-6.2-cyber`, and Private Safety Processing
+  under ZDR). Note: OpenAI Voyager (`GPT-Ada`, announced 2026-12-21) is an
+  invite-only partnership program with no public API model ID or published
+  pricing. See [GPT-6.2 Cyber](https://developers.openai.com/api/docs/models/gpt-6.2-cyber),
+  [GPT-6 Cyber](https://developers.openai.com/api/docs/models/gpt-6-cyber),
+  [GPT-5.6 Cyber](https://developers.openai.com/api/docs/models/gpt-5.6-cyber), and
+  the [Daybreak guide](https://developers.openai.com/api/docs/guides/daybreak).
 - `gpt-6.3-astra`: accepts `low`, `medium`, `high`, `xhigh`, and `max`
   reasoning effort; `none` and `minimal` return a local error on `openai` and
   `openai_resp`. OpenAI does not publish the default effort, so an omitted
@@ -340,6 +360,29 @@ Current model compatibility (Gemini Helium, Neon, Carbon, and Decision 2 checked
   routing them; its own error is returned if it cannot. Model capability
   rules (which effort levels a model accepts, dropped sampling fields) still
   apply regardless of endpoint.
+- `claude-opus-5-6` and `claude-sonnet-5-6` (and Bedrock
+  `global.anthropic.claude-opus-5-6` / `global.anthropic.claude-sonnet-5-6`):
+  omit `temperature`, `top_p`, and `top_k`; run always-on adaptive thinking;
+  and accept `low`, `medium`, `high`, `xhigh`, and `max` effort. Omitted effort
+  preserves the models' `medium` API default (note that `claude-sonnet-5-6`
+  defaults to `medium`, one level lower than `claude-sonnet-5-5`'s `high`).
+  `none`, `minimal`, manual thinking budgets, `thinking_type: "disabled"`,
+  `thinking_type: "between_tools"` (removed in Sonnet 5.6), and forced
+  `tool_choice` (`required` or named function) return local errors; explicit
+  `thinking_type: "adaptive"` and `tool_choice` `auto`/`none` are accepted.
+  `WithReasoningDetails()` adds `display: "summarized"`, and streaming ignores
+  empty `thinking_delta` keepalives while preserving signed blocks in
+  `AssistantReplayMessages(result)`. Responses ending with Claude 5.6's
+  `stop_reason: "schema_enforcement_failed"` return an error on both
+  `anthropic` (blocking and streaming) and `bedrock` rather than surfacing
+  schema-invalid output as a normal completion. Upstream constraints not
+  checked locally: `claude-opus-5-6` is a Covered Model requiring 30-day data
+  retention on Legacy ZDR workspaces unless authorized, prefix checks reject
+  replayed thinking blocks if earlier messages/system/tools are edited, and
+  strict tool schemas reject non-standard JSON Schema keywords such as
+  `nullable` (`uniai` forwards caller `ParametersJSONSchema` verbatim). See
+  [Claude Opus 5.6 migration](https://platform.claude.com/docs/en/models/opus-5-6/migration-guide)
+  and [Claude Sonnet 5.6 migration](https://platform.claude.com/docs/en/models/sonnet-5-6/migration-guide).
 - `claude-opus-5-5`: omits `temperature`, `top_p`, and `top_k`; accepts `low`,
   `medium`, `high`, `xhigh`, and `max` effort. Omitted effort preserves the
   model's `medium` default with always-on adaptive thinking. `none`, `minimal`,
@@ -365,10 +408,17 @@ Current model compatibility (Gemini Helium, Neon, Carbon, and Decision 2 checked
   order even without `WithReasoningDetails()`. Keep that content and earlier
   conversation history unchanged; `AnthropicContent` takes precedence over
   the message's normalized text, parts, and tool calls.
-- `claude-fable-5-1` and `claude-mythos-5-1`: tool choice supports `auto` and
-  `none`; `required` and a named function return a local error. Function tool
-  `Strict` values are forwarded. `WithReasoningDetails()` requests summarized
-  thinking. See [Claude 5.1 API changes](https://platform.claude.com/docs/en/models/fable-5-1/whats-new-fable-5-1).
+- `claude-fable-5-2`, `claude-mythos-5-2`, `claude-fable-5-1`, and
+  `claude-mythos-5-1` (and Bedrock `global.anthropic.claude-fable-5-2` /
+  `global.anthropic.claude-mythos-5-2`): always-on adaptive thinking (default
+  effort `high`); sampling parameters are omitted; `low` through `max` effort
+  and explicit `thinking_type: "adaptive"` are accepted, while `none`,
+  `minimal`, manual budgets, and `thinking_type: "disabled"`/`"between_tools"`
+  return local errors. Tool choice supports `auto` and `none`; `required` and a
+  named function return a local error. Function tool `Strict` values are
+  forwarded. `WithReasoningDetails()` requests summarized thinking. See
+  [Claude Fable 5.2 migration](https://platform.claude.com/docs/en/models/fable-5-2/migration-guide)
+  and [Claude 5.1 API changes](https://platform.claude.com/docs/en/models/fable-5-1/whats-new-fable-5-1).
 - `claude-haiku-5-5`: supports `low`, `medium` (default), `high`, `xhigh`,
   and `max` effort with adaptive thinking. Sampling parameters are omitted;
   manual thinking budgets, `none`, and `minimal` return local errors.

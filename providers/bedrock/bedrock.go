@@ -159,12 +159,14 @@ func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, e
 	switch finishReason {
 	case "end_turn", "stop_sequence":
 		finishReason = "stop"
-	case "max_tokens":
+	case "max_tokens", "model_context_window_exceeded":
 		finishReason = "length"
 	case "refusal":
 		finishReason = "content_filter"
 	case "tool_use":
 		finishReason = "tool_calls"
+	case "schema_enforcement_failed":
+		return nil, fmt.Errorf("bedrock anthropic stop_reason schema_enforcement_failed: output did not match schema")
 	}
 
 	var textParts []string

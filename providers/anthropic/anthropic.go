@@ -753,6 +753,8 @@ func anthropicFinishReason(reason string) (string, error) {
 		return "content_filter", nil
 	case "pause_turn":
 		return "", fmt.Errorf("anthropic stop_reason pause_turn requires unsupported server-tool continuation")
+	case "schema_enforcement_failed":
+		return "", fmt.Errorf("anthropic stop_reason schema_enforcement_failed: output did not match schema")
 	default:
 		// Do not turn an unrecognized terminal state into a successful stop or
 		// echo arbitrary upstream text in subscription errors.

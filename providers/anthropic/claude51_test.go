@@ -10,11 +10,23 @@ import (
 )
 
 func TestClaudeAdaptiveToolChoice(t *testing.T) {
-	for _, model := range []string{"claude-fable-5-1", "claude-mythos-5-1", "anthropic/claude-fable-5.1", "claude-opus-5-5", "anthropic/claude-opus-5.5", "claude-sonnet-5-5", "anthropic/claude-sonnet-5.5", "claude-fable-5", "claude-sonnet-5", "claude-opus-5"} {
+	for _, model := range []string{
+		"claude-fable-5-2", "claude-mythos-5-2", "anthropic/claude-fable-5.2",
+		"claude-fable-5-1", "claude-mythos-5-1", "anthropic/claude-fable-5.1",
+		"claude-opus-5-6", "anthropic/claude-opus-5.6",
+		"claude-opus-5-5", "anthropic/claude-opus-5.5",
+		"claude-sonnet-5-6", "anthropic/claude-sonnet-5.6",
+		"claude-sonnet-5-5", "anthropic/claude-sonnet-5.5",
+		"claude-fable-5", "claude-sonnet-5", "claude-opus-5",
+	} {
 		for _, choice := range []chat.ToolChoice{chat.ToolChoiceAuto(), chat.ToolChoiceNone(), chat.ToolChoiceRequired(), chat.ToolChoiceFunction("lookup")} {
 			req := &chat.Request{Messages: []chat.Message{chat.User("hello")}, Tools: []chat.Tool{chat.FunctionTool("lookup", "", nil)}, ToolChoice: &choice}
 			body, err := buildRequest(req, model)
-			wantError := (strings.Contains(model, "5-1") || strings.Contains(model, "5.1") || strings.Contains(model, "5-5") || strings.Contains(model, "5.5")) && (choice.Mode == "required" || choice.Mode == "function")
+			wantError := (strings.Contains(model, "5-1") || strings.Contains(model, "5.1") ||
+				strings.Contains(model, "5-2") || strings.Contains(model, "5.2") ||
+				strings.Contains(model, "5-5") || strings.Contains(model, "5.5") ||
+				strings.Contains(model, "5-6") || strings.Contains(model, "5.6")) &&
+				(choice.Mode == "required" || choice.Mode == "function")
 			if wantError {
 				if err == nil || !strings.Contains(err.Error(), "tool_choice") {
 					t.Errorf("%s %s: expected tool_choice error, got %v", model, choice.Mode, err)
@@ -28,28 +40,49 @@ func TestClaudeAdaptiveToolChoice(t *testing.T) {
 
 func TestClaudeAdaptiveReasoningDetails(t *testing.T) {
 	temperature, topP := 0.7, 0.9
-	for _, model := range []string{"claude-fable-5-1", "claude-mythos-5-1", "claude-opus-5-5", "anthropic/claude-opus-5.5", "claude-sonnet-5-5", "anthropic/claude-sonnet-5.5", "claude-haiku-5-5", "anthropic/claude-haiku-5.5"} {
+	for _, model := range []string{
+		"claude-fable-5-2", "claude-mythos-5-2",
+		"claude-fable-5-1", "claude-mythos-5-1",
+		"claude-opus-5-6", "anthropic/claude-opus-5.6",
+		"claude-opus-5-5", "anthropic/claude-opus-5.5",
+		"claude-sonnet-5-6", "anthropic/claude-sonnet-5.6",
+		"claude-sonnet-5-5", "anthropic/claude-sonnet-5.5",
+		"claude-haiku-5-5", "anthropic/claude-haiku-5.5",
+	} {
 		for _, effort := range []chat.ReasoningEffort{"low", "medium", "high", "xhigh", "max"} {
-			req := &chat.Request{Messages: []chat.Message{chat.User("hello")}, Options: chat.Options{ReasoningEffort: &effort, ReasoningDetails: true, Temperature: &temperature, TopP: &topP, Anthropic: jsonmap.JSONMap{"top_k": 10}}}
-			body, err := buildRequest(req, model)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if body.Thinking == nil || body.Thinking.Type != "adaptive" || body.Thinking.Display != "summarized" {
-				t.Errorf("%s: missing summarized thinking: %#v", model, body.Thinking)
-			}
-			if body.OutputConfig == nil || body.OutputConfig.Effort != string(effort) {
-				t.Errorf("missing effort: %#v", body.OutputConfig)
-			}
-			if body.Temperature != nil || body.TopP != nil || body.TopK != nil {
-				t.Error("sampling parameters were retained")
+			for _, explicitAdaptive := range []bool{false, true} {
+				rawOpts := jsonmap.JSONMap{"top_k": 10}
+				if explicitAdaptive {
+					rawOpts["thinking_type"] = "adaptive"
+				}
+				req := &chat.Request{Messages: []chat.Message{chat.User("hello")}, Options: chat.Options{ReasoningEffort: &effort, ReasoningDetails: true, Temperature: &temperature, TopP: &topP, Anthropic: rawOpts}}
+				body, err := buildRequest(req, model)
+				if err != nil {
+					t.Fatalf("%s/%s/adaptive=%v: %v", model, effort, explicitAdaptive, err)
+				}
+				if body.Thinking == nil || body.Thinking.Type != "adaptive" || body.Thinking.Display != "summarized" {
+					t.Errorf("%s: missing summarized thinking: %#v", model, body.Thinking)
+				}
+				if body.OutputConfig == nil || body.OutputConfig.Effort != string(effort) {
+					t.Errorf("missing effort: %#v", body.OutputConfig)
+				}
+				if body.Temperature != nil || body.TopP != nil || body.TopK != nil {
+					t.Error("sampling parameters were retained")
+				}
 			}
 		}
 	}
 }
 
 func TestClaude55ReasoningValidation(t *testing.T) {
-	for _, model := range []string{"claude-opus-5-5", "anthropic/claude-opus-5.5", "claude-sonnet-5-5", "anthropic/claude-sonnet-5.5", "claude-haiku-5-5", "anthropic/claude-haiku-5.5"} {
+	for _, model := range []string{
+		"claude-fable-5-2", "claude-mythos-5-2",
+		"claude-opus-5-6", "anthropic/claude-opus-5.6",
+		"claude-opus-5-5", "anthropic/claude-opus-5.5",
+		"claude-sonnet-5-6", "anthropic/claude-sonnet-5.6",
+		"claude-sonnet-5-5", "anthropic/claude-sonnet-5.5",
+		"claude-haiku-5-5", "anthropic/claude-haiku-5.5",
+	} {
 		for _, effort := range []chat.ReasoningEffort{"none", "minimal", "invalid"} {
 			req := &chat.Request{Messages: []chat.Message{chat.User("hello")}, Options: chat.Options{ReasoningEffort: &effort}}
 			if _, err := buildRequest(req, model); err == nil || !strings.Contains(err.Error(), "reasoning effort") {

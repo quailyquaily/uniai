@@ -1,6 +1,51 @@
 # Example pricing catalog for uniai.
 #
-# Latest refresh on 2026-12-21:
+# Latest refresh on 2026-12-22:
+# - Anthropic (https://platform.claude.com/docs/en/about-claude/pricing,
+#   https://platform.claude.com/docs/en/models/opus-5-6/overview, and
+#   https://platform.claude.com/docs/en/models/sonnet-5-6/overview, checked
+#   2026-12-22):
+#   - `claude-opus-5-6` (released 2026-12-21): $4.00 input, $0.20 cached input
+#     (0.05x), $5.00 5m cache write, $8.00 1h cache write, $20.00 output per
+#     million tokens across the full 1M context window.
+#   - `claude-sonnet-5-6` (released 2026-12-21): $2.00 input, $0.10 cached input
+#     (0.05x), $2.50 5m cache write, $4.00 1h cache write, $10.00 output per
+#     million tokens across the full 1M context window.
+#   - Fast mode ($8/$40 on Opus 5.6, $16/$80 on Fable/Mythos 5.2), `inference_geo:
+#     "us"` (1.1x), and partner regional endpoints (10% uplift on Bedrock /
+#     Google Cloud regional endpoints) are not modelled and need an override.
+# - OpenAI (https://developers.openai.com/api/docs/pricing,
+#   https://developers.openai.com/api/docs/models/gpt-6.2-cyber,
+#   https://developers.openai.com/api/docs/models/gpt-6-cyber,
+#   https://developers.openai.com/api/docs/models/gpt-5.6-cyber, and
+#   https://developers.openai.com/api/docs/models/gpt-5.6-sol, checked
+#   2026-12-22):
+#   - `gpt-6.2-cyber` (released 2026-12-21, Daybreak Red, Responses API only):
+#     standard <=272,000 input tokens at $40.00 input, $2.00 cached input,
+#     $50.00 30m cache write, $200.00 output; >272,000 input tokens at $80.00 /
+#     $4.00 / $100.00 / $300.00 per million tokens.
+#   - `gpt-6-cyber` (Daybreak Red, Responses API only): <=272,000 input tokens at
+#     $20.00 / $2.00 / $25.00 / $100.00; >272,000 input tokens at $40.00 /
+#     $4.00 / $50.00 / $150.00 per million tokens.
+#   - `gpt-5.6-cyber` (Daybreak Red, Responses API only): <=272,000 input tokens
+#     at $12.50 / $1.25 / $15.625 / $75.00 per million tokens (with 2x input /
+#     1.5x output fallback tier above 272,000 tokens per the model page).
+#   - `gpt-5.6-sol` (alias `gpt-5.6`) updated from its expired pre-2026-11-21
+#     promotional rates to official standard rates: <=272,000 input tokens at
+#     $5.00 / $0.50 / $6.25 / $30.00; >272,000 input tokens at $10.00 / $1.00 /
+#     $12.50 / $45.00 per million tokens.
+#   - `audio`: added `gpt-realtime-1.5` (alias `gpt-realtime`, $4.00 text in /
+#     $0.40 cached text / $32.00 audio in / $0.40 cached audio / $16.00 text out
+#     / $64.00 audio out), plus `gpt-realtime-2` alias on `gpt-realtime-2.1` and
+#     `gpt-realtime-mini` alias on `gpt-realtime-2.1-mini`.
+#   - Exclusions: OpenAI Voyager (`GPT-Ada`, announced 2026-12-21) is an
+#     invite-only partnership program with no public API model ID or published
+#     pricing; `gpt-live-1.2` (released 2026-12-18, $0.05/min audio, $0.07/min
+#     audio+video, $0.02/min standby) uses the GPT-Live session API not called
+#     by `uniai`; specialized Law, Healthcare, and Rosalind configurations
+#     currently carry promotional pricing and are omitted.
+#
+# Previous refresh on 2026-12-21:
 # - Google Gemini (https://aistudio.google.com/docs/pricing, checked 2026-12-21):
 #   - `gemini-helium` (GA 2026-12-18) standard paid-tier rates: $1.50 input,
 #     $0.075 cached input, $7.50 output per million tokens (implicit caching
@@ -236,6 +281,9 @@
 # - OpenAI GPT-6.1 Terra: https://developers.openai.com/api/docs/models/gpt-6.1-terra
 # - OpenAI GPT-6.2 Astra: https://developers.openai.com/api/docs/models/gpt-6.2-astra
 # - OpenAI GPT-6.2 Sol: https://developers.openai.com/api/docs/models/gpt-6.2-sol
+# - OpenAI GPT-6.2 Cyber: https://developers.openai.com/api/docs/models/gpt-6.2-cyber
+# - OpenAI GPT-6 Cyber: https://developers.openai.com/api/docs/models/gpt-6-cyber
+# - OpenAI GPT-5.6 Cyber: https://developers.openai.com/api/docs/models/gpt-5.6-cyber
 # - OpenAI GPT-6.3 Astra: https://developers.openai.com/api/docs/models/gpt-6.3-astra
 # - OpenAI GPT Image 2.6: https://developers.openai.com/api/docs/models/gpt-image-2.6-sunburst
 # - OpenAI GPT Image 2.6 Flare: https://developers.openai.com/api/docs/models/gpt-image-2.6-flare
@@ -253,7 +301,9 @@
 # - Claude Code `[1m]` suffix: https://code.claude.com/docs/en/model-config
 # - Anthropic Claude Mythos 5.1: https://platform.claude.com/docs/en/models/mythos-5-1/overview
 # - Anthropic Claude Opus 5: https://platform.claude.com/docs/en/about-claude/models/whats-new-opus-5
+# - Anthropic Claude Opus 5.6: https://platform.claude.com/docs/en/models/opus-5-6/overview
 # - Anthropic Claude Opus 5.5: https://platform.claude.com/docs/en/models/opus-5-5/overview
+# - Anthropic Claude Sonnet 5.6: https://platform.claude.com/docs/en/models/sonnet-5-6/overview
 # - Anthropic Claude Sonnet 5.5: https://platform.claude.com/docs/en/models/sonnet-5-5/overview
 # - Anthropic Claude Haiku 5.5: https://platform.claude.com/docs/en/models/haiku-5-5/overview
 # - Kimi K3.1 Pro: https://platform.kimi.ai/docs/guide/kimi-k3-1-pro-quickstart
@@ -295,15 +345,19 @@
 #   GPT-4o text pricing, including long-context tiers where applicable.
 # - OpenAI `gpt-5.6` is an alias for `gpt-5.6-sol` per the model guidance page.
 #   GPT-6 and GPT-5.6 cache writes use `cache_creation_input_usd_per_million`.
-# - GPT-6.1 Sol and Terra cache-write rates are the 30-minute TTL rates. The
+# - GPT-6.1 Sol and Terra (and GPT-6.2 / GPT-6 / GPT-5.6 models with
+#   prompt_cache_options) cache-write rates are the 30-minute TTL rates. The
 #   12-hour TTL costs twice as much; uniai does not read the per-TTL usage, so
 #   override pricing when requesting 12-hour retention.
-# - GPT-5.6 Sol promotional rates apply at least through 2026-11-21.
+# - GPT-5.6 Sol (`gpt-5.6-sol`, alias `gpt-5.6`) uses its post-promotion standard
+#   rates ($5/$0.50/$6.25/$30 up to 272,000 input tokens; $10/$1.00/$12.50/$45
+#   above 272,000).
 # - Anthropic cache prices below are derived from Anthropic's published prompt-caching multipliers:
 #   cache read = 0.1x input, 5m cache write = 1.25x input, 1h cache write = 2x input.
 #   Fable 5.2, Mythos 5.2, Fable 5.1, and Mythos 5.1 instead use 0.025x input for
 #   cache reads.
-#   Opus 5.5 uses 0.05x input for cache reads and flat pricing across 1M context.
+#   Opus 5.6, Opus 5.5, Sonnet 5.6, and Sonnet 5.5 use 0.05x input for cache
+#   reads and flat pricing across 1M context.
 # - Claude Opus 4.8 uses standard pricing across its full 1M token context window.
 # - Claude Sonnet 5 keeps $2/$10 per MTok as its standard price; the previously
 #   announced 2026-09-01 increase was cancelled.
@@ -570,6 +624,8 @@ image:
 audio:
   - inference_provider: openai
     model: gpt-realtime-2.1-mini
+    aliases:
+      - gpt-realtime-mini
     text_input_usd_per_million: 0.60
     cached_text_input_usd_per_million: 0.06
     audio_input_usd_per_million: 10.00
@@ -578,11 +634,23 @@ audio:
     audio_output_usd_per_million: 20.00
   - inference_provider: openai
     model: gpt-realtime-2.1
+    aliases:
+      - gpt-realtime-2
     text_input_usd_per_million: 4.00
     cached_text_input_usd_per_million: 0.40
     audio_input_usd_per_million: 32.00
     cached_audio_input_usd_per_million: 0.40
     text_output_usd_per_million: 24.00
+    audio_output_usd_per_million: 64.00
+  - inference_provider: openai
+    model: gpt-realtime-1.5
+    aliases:
+      - gpt-realtime
+    text_input_usd_per_million: 4.00
+    cached_text_input_usd_per_million: 0.40
+    audio_input_usd_per_million: 32.00
+    cached_audio_input_usd_per_million: 0.40
+    text_output_usd_per_million: 16.00
     audio_output_usd_per_million: 64.00
   - inference_provider: openai
     model: gpt-4o-transcribe
@@ -676,6 +744,18 @@ chat:
         cache_creation_input_usd_per_million: 20.00
         output_usd_per_million: 60.00
   - inference_provider: openai
+    model: gpt-6.2-cyber
+    tiers:
+      - max_input_tokens: 272000
+        input_usd_per_million: 40.00
+        cached_input_usd_per_million: 2.00
+        cache_creation_input_usd_per_million: 50.00
+        output_usd_per_million: 200.00
+      - input_usd_per_million: 80.00
+        cached_input_usd_per_million: 4.00
+        cache_creation_input_usd_per_million: 100.00
+        output_usd_per_million: 300.00
+  - inference_provider: openai
     model: gpt-6.2-astra
     tiers:
       - max_input_tokens: 272000
@@ -724,6 +804,18 @@ chat:
         cache_creation_input_usd_per_million: 2.50
         output_usd_per_million: 7.50
   - inference_provider: openai
+    model: gpt-6-cyber
+    tiers:
+      - max_input_tokens: 272000
+        input_usd_per_million: 20.00
+        cached_input_usd_per_million: 2.00
+        cache_creation_input_usd_per_million: 25.00
+        output_usd_per_million: 100.00
+      - input_usd_per_million: 40.00
+        cached_input_usd_per_million: 4.00
+        cache_creation_input_usd_per_million: 50.00
+        output_usd_per_million: 150.00
+  - inference_provider: openai
     model: gpt-6-astra
     tiers:
       - max_input_tokens: 272000
@@ -760,19 +852,31 @@ chat:
         cache_creation_input_usd_per_million: 0.25
         output_usd_per_million: 0.75
   - inference_provider: openai
+    model: gpt-5.6-cyber
+    tiers:
+      - max_input_tokens: 272000
+        input_usd_per_million: 12.50
+        cached_input_usd_per_million: 1.25
+        cache_creation_input_usd_per_million: 15.625
+        output_usd_per_million: 75.00
+      - input_usd_per_million: 25.00
+        cached_input_usd_per_million: 2.50
+        cache_creation_input_usd_per_million: 31.25
+        output_usd_per_million: 112.50
+  - inference_provider: openai
     model: gpt-5.6-sol
     aliases:
       - gpt-5.6
     tiers:
       - max_input_tokens: 272000
-        input_usd_per_million: 4.00
-        cached_input_usd_per_million: 0.40
-        cache_creation_input_usd_per_million: 5.00
-        output_usd_per_million: 20.00
-      - input_usd_per_million: 8.00
-        cached_input_usd_per_million: 0.80
-        cache_creation_input_usd_per_million: 10.00
+        input_usd_per_million: 5.00
+        cached_input_usd_per_million: 0.50
+        cache_creation_input_usd_per_million: 6.25
         output_usd_per_million: 30.00
+      - input_usd_per_million: 10.00
+        cached_input_usd_per_million: 1.00
+        cache_creation_input_usd_per_million: 12.50
+        output_usd_per_million: 45.00
   - inference_provider: openai
     model: gpt-5.6-terra
     tiers:
@@ -956,6 +1060,15 @@ chat:
       ephemeral_1h_input_tokens: 20.00
     output_usd_per_million: 50.00
   - inference_provider: anthropic
+    model: claude-opus-5-6
+    input_usd_per_million: 4.00
+    cached_input_usd_per_million: 0.20
+    cache_creation_input_usd_per_million: 5.00
+    cache_creation_input_detail_usd_per_million:
+      ephemeral_5m_input_tokens: 5.00
+      ephemeral_1h_input_tokens: 8.00
+    output_usd_per_million: 20.00
+  - inference_provider: anthropic
     model: claude-opus-5-5
     input_usd_per_million: 4.00
     cached_input_usd_per_million: 0.20
@@ -984,6 +1097,15 @@ chat:
       ephemeral_5m_input_tokens: 6.25
       ephemeral_1h_input_tokens: 10.00
     output_usd_per_million: 25.00
+  - inference_provider: anthropic
+    model: claude-sonnet-5-6
+    input_usd_per_million: 2.00
+    cached_input_usd_per_million: 0.10
+    cache_creation_input_usd_per_million: 2.50
+    cache_creation_input_detail_usd_per_million:
+      ephemeral_5m_input_tokens: 2.50
+      ephemeral_1h_input_tokens: 4.00
+    output_usd_per_million: 10.00
   - inference_provider: anthropic
     model: claude-sonnet-5-5
     input_usd_per_million: 2.00

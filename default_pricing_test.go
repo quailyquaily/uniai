@@ -196,4 +196,37 @@ func TestDefaultPricingCatalogUncachedAndNanoBanana21Rates(t *testing.T) {
 		assertNearlyEqual(t, cost.Output, (30*7.50+1120*30.00)/1_000_000)
 		assertNearlyEqual(t, cost.Total, (200*1.50+30*7.50+1120*30.00)/1_000_000)
 	}
+
+	for _, tc := range []struct {
+		model               string
+		in, cached, w5, w1h float64
+		out                 float64
+	}{
+		{"claude-opus-5-6", 4.00, 0.20, 5.00, 8.00, 20.00},
+		{"claude-opus-5-6[1m]", 4.00, 0.20, 5.00, 8.00, 20.00},
+		{"claude-sonnet-5-6", 2.00, 0.10, 2.50, 4.00, 10.00},
+		{"claude-sonnet-5-6[1m]", 2.00, 0.10, 2.50, 4.00, 10.00},
+	} {
+		// Flat across full 1M context window (test at 600,000 total input tokens).
+		cost, ok := catalog.EstimateChatCostWithInferenceProvider("anthropic", tc.model, Usage{
+			InputTokens:  600000,
+			OutputTokens: 1000,
+			TotalTokens:  601000,
+			Cache: UsageCache{
+				CachedInputTokens:        100000,
+				CacheCreationInputTokens: 50000,
+				Details: map[string]int{
+					"ephemeral_5m_input_tokens": 30000,
+					"ephemeral_1h_input_tokens": 20000,
+				},
+			},
+		})
+		if !ok {
+			t.Fatalf("%s: expected anthropic cost estimate", tc.model)
+		}
+		assertNearlyEqual(t, cost.Input, 450000*tc.in/1_000_000)
+		assertNearlyEqual(t, cost.CachedInput, 100000*tc.cached/1_000_000)
+		assertNearlyEqual(t, cost.CacheCreationInput, (30000*tc.w5+20000*tc.w1h)/1_000_000)
+		assertNearlyEqual(t, cost.Output, 1000*tc.out/1_000_000)
+	}
 }

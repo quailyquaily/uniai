@@ -341,27 +341,50 @@ func AnthropicPrefersReasoningEffort(model string) bool {
 		MiniMaxRequiresAdaptiveThinking(model)
 }
 
-func AnthropicSummarizesThinkingDetails(model string) bool {
-	model = Normalize(model)
-	return strings.Contains(model, "opus-5") || strings.Contains(model, "opus-4-7") ||
-		strings.Contains(model, "haiku-5-5") ||
-		strings.Contains(model, "fable-5") || strings.Contains(model, "mythos-5") ||
-		AnthropicSupportsBetweenTools(model)
-}
-
-func AnthropicSupportsBetweenTools(model string) bool {
+func anthropicBaseModel(model string) string {
 	model = Normalize(model)
 	// Bedrock IDs may include an inference profile and the anthropic namespace.
 	if idx := strings.LastIndex(model, "."); idx >= 0 {
 		model = model[idx+1:]
 	}
-	return modelHasPrefix(model, "claude-sonnet-5-5")
+	return model
+}
+
+// anthropicAlwaysOnAdaptiveModel reports whether model runs adaptive thinking
+// with no off switch (rejecting thinking.type "disabled", "between_tools", and
+// manual "enabled" budgets, rejecting effort "none"/"minimal", and rejecting
+// forced tool_choice "any"/"tool"). Checked 2026-12-22 against the Claude Opus
+// 5.6, Sonnet 5.6, Opus 5.5, and Fable/Mythos 5.2 migration guides.
+func anthropicAlwaysOnAdaptiveModel(model string) bool {
+	base := anthropicBaseModel(model)
+	return modelHasPrefix(base, "claude-fable-5-2") ||
+		modelHasPrefix(base, "claude-mythos-5-2") ||
+		modelHasPrefix(base, "claude-fable-5-1") ||
+		modelHasPrefix(base, "claude-mythos-5-1") ||
+		modelHasPrefix(base, "claude-opus-5-6") ||
+		modelHasPrefix(base, "claude-opus-5-5") ||
+		modelHasPrefix(base, "claude-sonnet-5-6")
+}
+
+func AnthropicSummarizesThinkingDetails(model string) bool {
+	norm := Normalize(model)
+	base := anthropicBaseModel(model)
+	return strings.Contains(norm, "opus-5") ||
+		strings.Contains(norm, "opus-4-8") ||
+		strings.Contains(norm, "opus-4-7") ||
+		strings.Contains(norm, "haiku-5-5") ||
+		strings.Contains(norm, "fable-5") ||
+		strings.Contains(norm, "mythos-5") ||
+		modelHasPrefix(base, "claude-sonnet-5-6") ||
+		AnthropicSupportsBetweenTools(model)
+}
+
+func AnthropicSupportsBetweenTools(model string) bool {
+	return modelHasPrefix(anthropicBaseModel(model), "claude-sonnet-5-5")
 }
 
 func AnthropicRejectsForcedToolChoice(model string) bool {
-	model = Normalize(model)
-	return modelHasPrefix(model, "claude-fable-5-1") || modelHasPrefix(model, "claude-mythos-5-1") ||
-		modelHasPrefix(model, "claude-opus-5-5") || AnthropicSupportsBetweenTools(model)
+	return anthropicAlwaysOnAdaptiveModel(model) || AnthropicSupportsBetweenTools(model)
 }
 
 func AnthropicSupportsOnlyAutoToolChoice(model string) bool {
@@ -388,7 +411,9 @@ func AnthropicReasoningEffortSupported(model, effort string) bool {
 			return false
 		}
 	}
-	if !strings.Contains(Normalize(model), "claude-haiku-5-5") && !modelHasPrefix(Normalize(model), "claude-opus-5-5") && !AnthropicSupportsBetweenTools(model) {
+	if !strings.Contains(Normalize(model), "claude-haiku-5-5") &&
+		!anthropicAlwaysOnAdaptiveModel(model) &&
+		!AnthropicSupportsBetweenTools(model) {
 		return true
 	}
 	switch effort {
@@ -414,7 +439,7 @@ func AnthropicThinkingTypeSupported(model, mode string) bool {
 	if strings.Contains(Normalize(model), "claude-haiku-5-5") {
 		return mode == "adaptive" || mode == "disabled"
 	}
-	if MiniMaxRequiresAdaptiveThinking(model) {
+	if MiniMaxRequiresAdaptiveThinking(model) || anthropicAlwaysOnAdaptiveModel(model) {
 		return mode == "adaptive"
 	}
 	return AnthropicSupportsBetweenTools(model) && (mode == "adaptive" || mode == "between_tools")
@@ -468,7 +493,30 @@ func OpenAIRequires24hPromptCacheRetention(model string) bool {
 // of the legacy prompt_cache_retention field. Keep in sync with docs/cache.md.
 func OpenAIUsesPromptCacheOptions(model string) bool {
 	model = Normalize(model)
-	return openAIUsesGPT6Parameters(model) || modelHasPrefix(model, "gpt-6-1-sol") || IsGPT62(model) || IsGPT63(model)
+	return openAIUsesGPT6Parameters(model) || modelHasPrefix(model, "gpt-6-1-sol") || IsGPT62(model) || IsGPT63(model) || IsOpenAICyber(model)
+}
+
+// IsOpenAICyber reports whether model is an OpenAI Daybreak Cyber model with
+// confirmed API rules (gpt-6.2-cyber, gpt-6-cyber, gpt-5.6-cyber). Checked
+// 2026-12-22 against https://developers.openai.com/api/docs/models/gpt-6.2-cyber,
+// https://developers.openai.com/api/docs/models/gpt-6-cyber,
+// https://developers.openai.com/api/docs/models/gpt-5.6-cyber, and
+// https://developers.openai.com/api/docs/guides/daybreak. All three support
+// only the Responses API (/v1/responses) and use prompt_cache_options; OpenAI
+// does not publish reasoning effort/mode/context constraints for them, so they
+// do not inherit sibling Astra/Sol reasoning checks.
+func IsOpenAICyber(model string) bool {
+	model = Normalize(model)
+	return modelHasPrefix(model, "gpt-6-2-cyber") ||
+		modelHasPrefix(model, "gpt-6-cyber") ||
+		modelHasPrefix(model, "gpt-5-6-cyber")
+}
+
+// OpenAIRequiresResponsesEndpoint reports whether model is supported only on
+// OpenAI's Responses API (/v1/responses) and not on Chat Completions
+// (/v1/chat/completions) when talking to api.openai.com.
+func OpenAIRequiresResponsesEndpoint(model string) bool {
+	return IsOpenAICyber(model)
 }
 
 // OpenAIRejectsPromptCacheOptions reports whether model is known to use only the
@@ -607,10 +655,11 @@ func OpenAIReasoningContextSupported(model, context string) bool {
 }
 
 // openAIUsesGPT6Parameters reports whether model uses the GPT-5.6/GPT-6
-// reasoning parameter set. GPT-6.1 Sol is not included until its rules are
-// confirmed separately from its cache policy.
+// reasoning parameter set. GPT-6.1 Sol and Daybreak Cyber models are not
+// included until their reasoning rules are confirmed separately from their
+// cache policy.
 func openAIUsesGPT6Parameters(model string) bool {
-	return modelHasPrefix(model, "gpt-5-6") || IsGPT6(model)
+	return (modelHasPrefix(model, "gpt-5-6") && !IsOpenAICyber(model)) || IsGPT6(model)
 }
 
 func openAIGPT5AllowsSamplingWithNoReasoning(model string) bool {

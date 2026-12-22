@@ -40,6 +40,27 @@ func TestDefaultPricingCatalogAudioRates(t *testing.T) {
 			output: 1200 * 64.00 / 1e6,
 		},
 		{
+			name:   "realtime 2 alias",
+			model:  "gpt-realtime-2",
+			usage:  audio.Usage{Type: "tokens", InputTokens: 500, InputTextTokens: 500, OutputTokens: 1200, OutputAudioTokens: 1200},
+			input:  500 * 4.00 / 1e6,
+			output: 1200 * 64.00 / 1e6,
+		},
+		{
+			name:   "realtime 1.5 text and audio output",
+			model:  "gpt-realtime-1.5",
+			usage:  audio.Usage{Type: "tokens", InputTokens: 500, InputTextTokens: 500, OutputTokens: 1300, OutputTextTokens: 100, OutputAudioTokens: 1200},
+			input:  500 * 4.00 / 1e6,
+			output: 100*16.00/1e6 + 1200*64.00/1e6,
+		},
+		{
+			name:   "realtime mini alias",
+			model:  "gpt-realtime-mini",
+			usage:  audio.Usage{Type: "tokens", InputTokens: 500, InputTextTokens: 500, OutputTokens: 1000, OutputAudioTokens: 1000},
+			input:  500 * 0.60 / 1e6,
+			output: 1000 * 20.00 / 1e6,
+		},
+		{
 			name:   "transcribe with split input",
 			model:  "gpt-4o-transcribe",
 			usage:  audio.Usage{Type: "tokens", InputTokens: 1000, InputTextTokens: 10, InputAudioTokens: 990, OutputTokens: 200},

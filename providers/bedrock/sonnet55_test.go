@@ -45,3 +45,42 @@ func TestClaude55ReasoningOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestClaude56AndFable52ReasoningOptions(t *testing.T) {
+	for _, model := range []string{
+		"global.anthropic.claude-opus-5-6",
+		"global.anthropic.claude-sonnet-5-6",
+		"global.anthropic.claude-fable-5-2",
+	} {
+		for _, mode := range []string{"", "adaptive", "between_tools", "disabled", "enabled"} {
+			for _, effort := range []chat.ReasoningEffort{"low", "medium", "high", "xhigh", "max", "none", "minimal"} {
+				payload := map[string]any{"temperature": 0.7, "top_p": 0.9, "top_k": 10}
+				err := applyBedrockReasoningOptions(payload, model, chat.Options{
+					ReasoningEffort:  &effort,
+					ReasoningDetails: true,
+					Bedrock:          jsonmap.JSONMap{"thinking_type": mode},
+				})
+				invalid := effort == "none" || effort == "minimal" || (mode != "" && mode != "adaptive")
+				if invalid {
+					if err == nil {
+						t.Errorf("%s/%s/%s: expected error", model, mode, effort)
+					}
+					continue
+				}
+				if err != nil {
+					t.Fatalf("%s/%s/%s: %v", model, mode, effort, err)
+				}
+				applyBedrockModelOverlay(payload, model)
+				for _, field := range []string{"temperature", "top_p", "top_k"} {
+					if _, exists := payload[field]; exists {
+						t.Errorf("%s: sampling field %s was retained", model, field)
+					}
+				}
+				data, _ := json.Marshal(payload["thinking"])
+				if string(data) != `{"display":"summarized","type":"adaptive"}` {
+					t.Errorf("%s/%s/%s: got %s", model, mode, effort, data)
+				}
+			}
+		}
+	}
+}

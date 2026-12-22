@@ -201,6 +201,9 @@ func buildChatParams(req *chat.Request, defaultModel string, route chatRoute) (o
 	if model == "" {
 		return openai.ChatCompletionNewParams{}, fmt.Errorf("model is required")
 	}
+	if officialAPI && modelcompat.OpenAIRequiresResponsesEndpoint(model) {
+		return openai.ChatCompletionNewParams{}, fmt.Errorf("openai model %q requires the Responses API; use provider openai_resp", model)
+	}
 	if officialAPI && len(req.Tools) > 0 && modelcompat.OpenAIRequiresResponsesForTools(model) {
 		return openai.ChatCompletionNewParams{}, fmt.Errorf("openai model %q requires the Responses API for tool calling; use provider openai_resp", model)
 	}

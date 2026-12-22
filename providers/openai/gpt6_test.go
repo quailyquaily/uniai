@@ -81,6 +81,27 @@ func TestGPT6ChatRejectsTools(t *testing.T) {
 	}
 }
 
+func TestOpenAICyberRequiresResponsesOnOfficialAPI(t *testing.T) {
+	for _, model := range []string{"gpt-6.2-cyber", "gpt-6-cyber", "gpt-5.6-cyber", "openai/gpt-6-2-cyber"} {
+		req := &chat.Request{
+			Model:    model,
+			Messages: []chat.Message{chat.SystemParts(chat.WithPartCacheControl(chat.TextPart("stable"), chat.CacheControl{})), chat.User("hello")},
+			Options:  chat.Options{OpenAI: jsonmap.JSONMap{"prompt_cache_retention": "24h"}},
+		}
+		if _, err := buildParamsForBase(req, "", true); err == nil || !strings.Contains(err.Error(), "openai_resp") {
+			t.Fatalf("%s: expected Responses-only error on official API, got %v", model, err)
+		}
+
+		params, err := buildParamsForBase(req, "", false)
+		if err != nil {
+			t.Fatalf("%s: unexpected gateway error: %v", model, err)
+		}
+		if params.PromptCacheOptions.Ttl != "30m" || params.PromptCacheRetention != "" {
+			t.Fatalf("%s: unexpected cache options on gateway: %+v", model, params.PromptCacheOptions)
+		}
+	}
+}
+
 func TestGPT6SolLunaChatParameters(t *testing.T) {
 	for _, model := range []string{"gpt-6-sol", "gpt-6-luna", "gpt-6.1-terra"} {
 		for _, effort := range []string{"", "none", "low", "medium", "high", "xhigh", "max", "minimal", "invalid"} {

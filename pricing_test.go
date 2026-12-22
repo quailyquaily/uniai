@@ -895,6 +895,9 @@ func TestPricingExampleYAML(t *testing.T) {
 
 	mustHave := []string{
 		"gpt-6.3-astra",
+		"gpt-6.2-cyber",
+		"gpt-6-cyber",
+		"gpt-5.6-cyber",
 		"gpt-6-astra",
 		"gpt-5.6",
 		"gpt-5.6-sol",
@@ -910,10 +913,14 @@ func TestPricingExampleYAML(t *testing.T) {
 		"gpt-4o-mini",
 		"gpt-5.4-mini",
 		"gpt-5.4-nano",
+		"claude-fable-5-2",
+		"claude-mythos-5-2",
 		"claude-fable-5",
 		"claude-fable-5-1",
 		"claude-mythos-5-1",
 		"claude-mythos-5",
+		"claude-opus-5-6",
+		"claude-opus-5-5",
 		"claude-opus-5",
 		"claude-opus-4-8",
 		"claude-opus-4-7",
@@ -923,6 +930,8 @@ func TestPricingExampleYAML(t *testing.T) {
 		"claude-sonnet-4-5",
 		"claude-sonnet-4-6-20260201",
 		"claude-sonnet-4-6",
+		"claude-sonnet-5-6",
+		"claude-sonnet-5-5",
 		"claude-sonnet-5",
 		"claude-haiku-4-5",
 		"gemini-4-carbon",
@@ -1177,11 +1186,11 @@ func TestPricingExampleYAMLEstimateChatCostMatchesGPT56PriceMath(t *testing.T) {
 		t.Fatal("expected cost estimate from pricing.example.yaml")
 	}
 
-	assertNearlyEqual(t, cost.Input, 700*4.00/1_000_000)
-	assertNearlyEqual(t, cost.CachedInput, 200*0.40/1_000_000)
-	assertNearlyEqual(t, cost.CacheCreationInput, 100*5.00/1_000_000)
-	assertNearlyEqual(t, cost.Output, 300*20.00/1_000_000)
-	assertNearlyEqual(t, cost.Total, 0.00938)
+	assertNearlyEqual(t, cost.Input, 700*5.00/1_000_000)
+	assertNearlyEqual(t, cost.CachedInput, 200*0.50/1_000_000)
+	assertNearlyEqual(t, cost.CacheCreationInput, 100*6.25/1_000_000)
+	assertNearlyEqual(t, cost.Output, 300*30.00/1_000_000)
+	assertNearlyEqual(t, cost.Total, 0.013225)
 }
 
 func TestPricingExampleYAMLEstimateChatCostUsesGPT6AndGPT56LongContextBoundary(t *testing.T) {
@@ -1214,26 +1223,59 @@ func TestPricingExampleYAMLEstimateChatCostUsesGPT6AndGPT56LongContextBoundary(t
 			longInput: 0.20, longCached: 0.02, longWrite: 0.25, longOutput: 0.75,
 		},
 		{
+			model:       "gpt-6.2-cyber",
+			shortInput:  40.00,
+			shortCached: 2.00,
+			shortWrite:  50.00,
+			shortOutput: 200.00,
+			longInput:   80.00,
+			longCached:  4.00,
+			longWrite:   100.00,
+			longOutput:  300.00,
+		},
+		{
+			model:       "gpt-6-cyber",
+			shortInput:  20.00,
+			shortCached: 2.00,
+			shortWrite:  25.00,
+			shortOutput: 100.00,
+			longInput:   40.00,
+			longCached:  4.00,
+			longWrite:   50.00,
+			longOutput:  150.00,
+		},
+		{
+			model:       "gpt-5.6-cyber",
+			shortInput:  12.50,
+			shortCached: 1.25,
+			shortWrite:  15.625,
+			shortOutput: 75.00,
+			longInput:   25.00,
+			longCached:  2.50,
+			longWrite:   31.25,
+			longOutput:  112.50,
+		},
+		{
 			model:       "gpt-5.6",
-			shortInput:  4.00,
-			shortCached: 0.40,
-			shortWrite:  5.00,
-			shortOutput: 20.00,
-			longInput:   8.00,
-			longCached:  0.80,
-			longWrite:   10.00,
-			longOutput:  30.00,
+			shortInput:  5.00,
+			shortCached: 0.50,
+			shortWrite:  6.25,
+			shortOutput: 30.00,
+			longInput:   10.00,
+			longCached:  1.00,
+			longWrite:   12.50,
+			longOutput:  45.00,
 		},
 		{
 			model:       "gpt-5.6-sol",
-			shortInput:  4.00,
-			shortCached: 0.40,
-			shortWrite:  5.00,
-			shortOutput: 20.00,
-			longInput:   8.00,
-			longCached:  0.80,
-			longWrite:   10.00,
-			longOutput:  30.00,
+			shortInput:  5.00,
+			shortCached: 0.50,
+			shortWrite:  6.25,
+			shortOutput: 30.00,
+			longInput:   10.00,
+			longCached:  1.00,
+			longWrite:   12.50,
+			longOutput:  45.00,
 		},
 		{
 			model:       "gpt-5.6-terra",

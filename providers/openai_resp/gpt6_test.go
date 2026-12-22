@@ -155,6 +155,86 @@ func TestGPT6ResponsesRawCacheBreakpoint(t *testing.T) {
 	}
 }
 
+func TestOpenAICyberAndDaybreakAccessPrograms(t *testing.T) {
+	for _, tc := range []struct {
+		model   string
+		program string
+	}{
+		{"gpt-6.2-cyber", "daybreak_red"},
+		{"gpt-6-cyber", "daybreak_red"},
+		{"gpt-5.6-cyber", "daybreak_red"},
+		{"gpt-6.3-astra", "daybreak_blue"},
+		{"gpt-5.6-sol", "standard"},
+	} {
+		callerAccess := map[string]any{"cyber": "  " + tc.program + "  "}
+		callerOpts := jsonmap.JSONMap{
+			"access_programs":        callerAccess,
+			"prompt_cache_retention": "24h",
+		}
+		req := &chat.Request{
+			Model:    tc.model,
+			Messages: []chat.Message{chat.SystemParts(chat.WithPartCacheControl(chat.TextPart("stable"), chat.CacheControl{})), chat.User("suggest regression test")},
+			Options:  chat.Options{OpenAI: callerOpts},
+		}
+		params, err := buildParams(req, "", false)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.model, err)
+		}
+		if callerAccess["cyber"] != "  "+tc.program+"  " {
+			t.Fatalf("%s: mutated caller access_programs map: %#v", tc.model, callerAccess)
+		}
+		data, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(data, &payload); err != nil {
+			t.Fatal(err)
+		}
+		ap, ok := payload["access_programs"].(map[string]any)
+		if !ok || ap["cyber"] != tc.program {
+			t.Fatalf("%s: unexpected access_programs in %s", tc.model, data)
+		}
+		cache, ok := payload["prompt_cache_options"].(map[string]any)
+		if !ok || cache["ttl"] != "30m" {
+			t.Fatalf("%s: missing prompt_cache_options in %s", tc.model, data)
+		}
+		if !strings.Contains(string(data), `"prompt_cache_breakpoint":{"mode":"explicit"}`) {
+			t.Fatalf("%s: missing cache breakpoint in %s", tc.model, data)
+		}
+
+		// Codex subscription mode strips API-only access_programs.
+		codexParams, err := buildParams(req, "", true)
+		if err != nil {
+			t.Fatalf("%s codex: %v", tc.model, err)
+		}
+		codexData, err := json.Marshal(codexParams)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(codexData), "access_programs") {
+			t.Fatalf("%s codex retained access_programs: %s", tc.model, codexData)
+		}
+	}
+
+	for _, bad := range []any{
+		nil,
+		"daybreak_red",
+		map[string]any{"cyber": nil},
+		map[string]any{"cyber": "   "},
+		map[string]any{"cyber": 123},
+	} {
+		req := &chat.Request{
+			Model:    "gpt-6.2-cyber",
+			Messages: []chat.Message{chat.User("hello")},
+			Options:  chat.Options{OpenAI: jsonmap.JSONMap{"access_programs": bad}},
+		}
+		if _, err := buildParams(req, "", false); err == nil || !strings.Contains(err.Error(), "access_programs") {
+			t.Fatalf("bad=%#v: expected access_programs validation error, got %v", bad, err)
+		}
+	}
+}
+
 func TestGPT6ResponsesIncludePreservation(t *testing.T) {
 	for _, tt := range []struct {
 		name    string

@@ -190,6 +190,12 @@ func TestOpenAIPromptCachePolicy(t *testing.T) {
 		{"gpt-6.3-astra", true, false},
 		{"openai/gpt-6-3-astra-2026-12-01", true, false},
 		{"gpt-6.3-astral", false, false},
+		{"gpt-6.2-cyber", true, false},
+		{"openai/gpt-6-2-cyber", true, false},
+		{"gpt-6-cyber", true, false},
+		{"gpt-5.6-cyber", true, false},
+		{"gpt-6.2-cybernetic", false, false},
+		{"gpt-6-cybernetic", false, false},
 		{"gpt-5.5", false, true},
 		{"gpt-5.5-pro", false, true},
 		{"openai/gpt-5.4", false, true},
@@ -349,6 +355,71 @@ func TestMiniMaxAdaptiveThinkingRules(t *testing.T) {
 	for _, model := range []string{"MiniMax-M3", "MiniMax-M2.7", "MiniMax-M4-Preview", "MiniMax-M3.1"} {
 		if MiniMaxRequiresAdaptiveThinking(model) {
 			t.Errorf("%s: unexpected MiniMaxRequiresAdaptiveThinking match", model)
+		}
+	}
+}
+
+func TestOpenAICyberAndClaude56Rules(t *testing.T) {
+	for _, model := range []string{"gpt-6.2-cyber", "openai/gpt-6-2-cyber", "gpt-6-cyber", "gpt-5.6-cyber", "models/GPT-6.2-CYBER"} {
+		if !IsOpenAICyber(model) || !OpenAIRequiresResponsesEndpoint(model) || !OpenAIUsesPromptCacheOptions(model) {
+			t.Errorf("%s: expected Cyber Responses-only and prompt_cache_options rules", model)
+		}
+		if IsGPT6(model) || IsGPT62(model) || IsGPT63(model) {
+			t.Errorf("%s: should not inherit sibling GPT-6/6.2/6.3 classification", model)
+		}
+		for _, effort := range []string{"", "none", "minimal", "low", "medium", "high", "xhigh", "max"} {
+			if !OpenAIReasoningEffortSupported(model, effort) {
+				t.Errorf("%s: should not reject undocumented effort %q locally", model, effort)
+			}
+		}
+		if !OpenAIReasoningModeSupported(model, "pro") || !OpenAIReasoningContextSupported(model, "anything") {
+			t.Errorf("%s: should not reject undocumented mode/context locally", model)
+		}
+	}
+	for _, model := range []string{"gpt-6.2-cybernetic", "gpt-6-cybernetic", "gpt-5.5-cyber-preview", "gpt-6.2-astra"} {
+		if IsOpenAICyber(model) || OpenAIRequiresResponsesEndpoint(model) {
+			t.Errorf("%s: unexpected IsOpenAICyber match", model)
+		}
+	}
+
+	for _, model := range []string{
+		"claude-opus-5-6",
+		"anthropic/claude-opus-5.6",
+		"global.anthropic.claude-opus-5-6",
+		"claude-sonnet-5-6",
+		"anthropic/claude-sonnet-5.6",
+		"global.anthropic.claude-sonnet-5-6",
+		"claude-fable-5-2",
+		"global.anthropic.claude-fable-5-2",
+		"claude-mythos-5-2",
+		"global.anthropic.claude-mythos-5-2",
+	} {
+		if !AnthropicDropsSamplingParameters(model) ||
+			!AnthropicPrefersReasoningEffort(model) ||
+			!AnthropicSummarizesThinkingDetails(model) ||
+			!AnthropicRejectsForcedToolChoice(model) {
+			t.Errorf("%s: missing Claude 5.2/5.6 sampling, summary, or forced tool_choice rules", model)
+		}
+		if AnthropicSupportsBetweenTools(model) {
+			t.Errorf("%s: unexpected between_tools support", model)
+		}
+		for _, effort := range []string{"", "low", "medium", "high", "xhigh", "max"} {
+			if !AnthropicReasoningEffortSupported(model, effort) {
+				t.Errorf("%s: effort %q should be supported", model, effort)
+			}
+		}
+		for _, effort := range []string{"none", "minimal", "invalid"} {
+			if AnthropicReasoningEffortSupported(model, effort) {
+				t.Errorf("%s: effort %q should be rejected", model, effort)
+			}
+		}
+		if !AnthropicThinkingTypeSupported(model, "adaptive") {
+			t.Errorf("%s: adaptive thinking_type should be supported", model)
+		}
+		for _, mode := range []string{"disabled", "between_tools", "enabled", "invalid"} {
+			if AnthropicThinkingTypeSupported(model, mode) {
+				t.Errorf("%s: thinking_type %q should be rejected", model, mode)
+			}
 		}
 	}
 }

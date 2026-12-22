@@ -23,6 +23,8 @@ func TestFinishReasonMapping(t *testing.T) {
 		{name: "truncated tool call", reason: "max_tokens", want: "length", tool: true},
 		{name: "refusal", reason: "refusal", want: "content_filter"},
 		{name: "unsupported server tool continuation", reason: "pause_turn", wantErr: true},
+		{name: "schema enforcement failed", reason: "schema_enforcement_failed", wantErr: true},
+		{name: "schema enforcement failed tool", reason: "schema_enforcement_failed", tool: true, wantErr: true},
 		{name: "unknown reason", reason: "future_reason", wantErr: true},
 	}
 	for _, tt := range tests {

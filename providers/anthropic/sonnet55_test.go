@@ -43,6 +43,12 @@ func TestSonnet55ThinkingTypeValidation(t *testing.T) {
 		{"claude-sonnet-5-5", "disabled"},
 		{"claude-sonnet-5-5", "enabled"},
 		{"claude-sonnet-5-5", "invalid"},
+		{"claude-sonnet-5-6", "between_tools"},
+		{"claude-sonnet-5-6", "disabled"},
+		{"claude-sonnet-5-6", "enabled"},
+		{"claude-opus-5-6", "between_tools"},
+		{"claude-opus-5-6", "disabled"},
+		{"claude-fable-5-2", "disabled"},
 		{"claude-opus-5-5", "between_tools"},
 		{"claude-sonnet-5", "between_tools"},
 	} {

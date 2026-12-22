@@ -139,7 +139,7 @@ go run ./cmd/subscriptionproxy serve \
 
 Claude 后端暂不支持 `response_format` 的 `json_object` 和 `json_schema`；这两种请求会在调用上游、开始 SSE 之前返回 400。请省略该参数或使用 `{"type":"text"}`。这里的“普通 JSON 响应”指 HTTP 响应的封装格式，不表示模型输出符合 JSON Schema。Codex、Grok 的原有参数处理不变。
 
-Claude 的 JSON 和 SSE 响应都保留生成结束原因：`end_turn`、`stop_sequence` 转为 `finish_reason: "stop"`，`max_tokens`、`model_context_window_exceeded` 转为 `"length"`，`tool_use` 转为 `"tool_calls"`，`refusal` 转为 `"content_filter"`。工具参数被截断时仍返回 `"length"`，调用方不能把不完整参数当作可执行的工具调用。代理不自动重试截断请求。不支持的 `pause_turn` 或未知结束原因返回上游错误；若 SSE 已开始，则发送错误事件，不发送正常完成的 chunk。
+Claude 的 JSON 和 SSE 响应都保留生成结束原因：`end_turn`、`stop_sequence` 转为 `finish_reason: "stop"`，`max_tokens`、`model_context_window_exceeded` 转为 `"length"`，`tool_use` 转为 `"tool_calls"`，`refusal` 转为 `"content_filter"`。工具参数被截断时仍返回 `"length"`，调用方不能把不完整参数当作可执行的工具调用。代理不自动重试截断请求。不支持的 `pause_turn`、结构化输出校验失败的 `schema_enforcement_failed` 或未知结束原因返回上游错误；若 SSE 已开始，则发送错误事件，不发送正常完成的 chunk。
 
 Chat Completions 示例：
 

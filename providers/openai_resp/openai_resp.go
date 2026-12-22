@@ -143,6 +143,7 @@ func (p *Provider) response(ctx context.Context, params responses.ResponseNewPar
 }
 
 var openAIResponsesOptionKeys = map[string]struct{}{
+	"access_programs":        {},
 	"background":             {},
 	"conversation":           {},
 	"include":                {},
@@ -368,6 +369,7 @@ func buildParams(req *chat.Request, defaultModel string, openAICodex bool) (resp
 }
 
 var openAICodexIgnoredOptionKeys = map[string]struct{}{
+	"access_programs":         {},
 	"temperature":             {},
 	"max_tokens":              {},
 	"max_output_tokens":       {},
@@ -642,6 +644,13 @@ func applyRawRootOptions(params *responses.ResponseNewParams, opts jsonmap.JSONM
 	if params == nil || len(opts) == 0 {
 		return nil
 	}
+	if opts.HasKey("access_programs") {
+		accessPrograms, err := parseOpenAIAccessPrograms(opts["access_programs"])
+		if err != nil {
+			return err
+		}
+		params.SetExtraFields(map[string]any{"access_programs": accessPrograms})
+	}
 	if opts.HasKey("background") {
 		params.Background = openai.Bool(opts.GetBool("background"))
 	}
@@ -752,6 +761,70 @@ func applyRawRootOptions(params *responses.ResponseNewParams, opts jsonmap.JSONM
 		}
 	}
 	return nil
+}
+
+// parseOpenAIAccessPrograms validates and clones the Responses API
+// access_programs object (for example {"cyber": "daybreak_red"} or
+// {"cyber": "daybreak_blue"}). Checked 2026-12-22 against
+// https://developers.openai.com/api/docs/guides/daybreak: OpenAI rejects
+// request-side null for access_programs and access_programs.cyber.
+func parseOpenAIAccessPrograms(raw any) (map[string]any, error) {
+	if raw == nil {
+		return nil, fmt.Errorf("openai access_programs cannot be null")
+	}
+	var entries map[string]any
+	switch v := raw.(type) {
+	case jsonmap.JSONMap:
+		if v == nil {
+			return nil, fmt.Errorf("openai access_programs cannot be null")
+		}
+		entries = map[string]any(v)
+	case map[string]any:
+		if v == nil {
+			return nil, fmt.Errorf("openai access_programs cannot be null")
+		}
+		entries = v
+	case map[string]string:
+		if v == nil {
+			return nil, fmt.Errorf("openai access_programs cannot be null")
+		}
+		entries = make(map[string]any, len(v))
+		for k, val := range v {
+			entries[k] = val
+		}
+	default:
+		data, err := json.Marshal(raw)
+		if err != nil {
+			return nil, fmt.Errorf("openai access_programs: %w", err)
+		}
+		if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+			return nil, fmt.Errorf("openai access_programs cannot be null")
+		}
+		if err := json.Unmarshal(data, &entries); err != nil {
+			return nil, fmt.Errorf("openai access_programs must be an object")
+		}
+	}
+
+	cloned := make(map[string]any, len(entries))
+	for key, val := range entries {
+		if val == nil {
+			return nil, fmt.Errorf("openai access_programs.%s cannot be null", key)
+		}
+		if key == "cyber" {
+			str, ok := val.(string)
+			if !ok {
+				return nil, fmt.Errorf("openai access_programs.cyber must be a string")
+			}
+			str = strings.TrimSpace(str)
+			if str == "" {
+				return nil, fmt.Errorf("openai access_programs.cyber cannot be empty")
+			}
+			cloned[key] = str
+			continue
+		}
+		cloned[key] = val
+	}
+	return cloned, nil
 }
 
 func buildTextConfig(opts jsonmap.JSONMap) (responses.ResponseTextConfigParam, bool, error) {

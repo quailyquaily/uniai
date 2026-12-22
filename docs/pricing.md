@@ -51,10 +51,57 @@ cost or selecting an input-length tier. `CountTokens` estimates do not populate
 
 ## Current Catalog Rates
 
-The latest catalog refresh is dated 2026-12-21. Model rates and official sources
+The latest catalog refresh is dated 2026-12-22. Model rates and official sources
 are recorded in [`pricing.example.yaml`](../pricing.example.yaml). All new and
 refreshed entries use published standard (list) rates rather than temporary
 promotional discounts.
+
+The 2026-12-22 refresh covers:
+
+- **Anthropic (`anthropic`):**
+  - `claude-opus-5-6` (released 2026-12-21): $4.00 input / $0.20 cached input
+    (0.05x) / $5.00 five-minute cache write / $8.00 one-hour cache write /
+    $20.00 output per million tokens, flat across the full 1M context window.
+  - `claude-sonnet-5-6` (released 2026-12-21): $2.00 input / $0.10 cached input
+    (0.05x) / $2.50 five-minute cache write / $4.00 one-hour cache write /
+    $10.00 output per million tokens, flat across the full 1M context window.
+  - Fast mode ($8/$40 on Opus 5.6, $16/$80 on Fable/Mythos 5.2), `inference_geo:
+    "us"` (1.1x), and partner-operated regional endpoints (such as Bedrock or
+    Google Cloud regional endpoints with a 10% uplift) are not modelled and
+    require a `Config.Pricing` override.
+  - Sources: [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing),
+    [Claude Opus 5.6](https://platform.claude.com/docs/en/models/opus-5-6/overview), and
+    [Claude Sonnet 5.6](https://platform.claude.com/docs/en/models/sonnet-5-6/overview).
+- **OpenAI (`openai`, `chat` and `audio`):**
+  - `gpt-6.2-cyber` (released 2026-12-21, Daybreak Red, Responses API only):
+    up to 272,000 input tokens at $40.00 input / $2.00 cached input / $50.00
+    30-minute cache write / $200.00 output; above 272,000 input tokens at
+    $80.00 / $4.00 / $100.00 / $300.00 per million tokens.
+  - `gpt-6-cyber` (Daybreak Red, Responses API only): up to 272,000 input tokens
+    at $20.00 / $2.00 / $25.00 / $100.00; above 272,000 input tokens at
+    $40.00 / $4.00 / $50.00 / $150.00 per million tokens.
+  - `gpt-5.6-cyber` (Daybreak Red, Responses API only): up to 272,000 input
+    tokens at $12.50 / $1.25 / $15.625 / $75.00 per million tokens (with 2x
+    input / 1.5x output fallback rates above 272,000 tokens per the model page).
+  - `gpt-5.6-sol` (alias `gpt-5.6`): updated from expired pre-2026-11-21
+    promotional rates to official standard rates ($5.00 / $0.50 / $6.25 / $30.00
+    up to 272,000 input tokens; $10.00 / $1.00 / $12.50 / $45.00 above 272,000).
+  - `audio`: added `gpt-realtime-1.5` (alias `gpt-realtime`, $4.00 text input /
+    $0.40 cached text / $32.00 audio input / $0.40 cached audio / $16.00 text
+    output / $64.00 audio output), plus `gpt-realtime-2` alias on
+    `gpt-realtime-2.1` and `gpt-realtime-mini` alias on `gpt-realtime-2.1-mini`.
+  - Limits and exclusions: 12-hour cache writes cost twice the 30-minute write
+    rate and require an override; OpenAI Voyager (`GPT-Ada`, announced
+    2026-12-21) is an invite-only partnership program with no public API model
+    ID or published pricing; `gpt-live-1.2` (released 2026-12-18, $0.05/min
+    audio, $0.07/min audio+video, $0.02/min standby) uses the unimplemented
+    GPT-Live session API; specialized Law, Healthcare, and Rosalind
+    configurations currently carry promotional pricing and are omitted.
+  - Sources: [OpenAI pricing](https://developers.openai.com/api/docs/pricing),
+    [GPT-6.2 Cyber](https://developers.openai.com/api/docs/models/gpt-6.2-cyber),
+    [GPT-6 Cyber](https://developers.openai.com/api/docs/models/gpt-6-cyber),
+    [GPT-5.6 Cyber](https://developers.openai.com/api/docs/models/gpt-5.6-cyber), and
+    [GPT-5.6 Sol](https://developers.openai.com/api/docs/models/gpt-5.6-sol).
 
 The 2026-12-21 refresh covers:
 
