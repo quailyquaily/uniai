@@ -41,3 +41,10 @@ Installs: none.
 Tests: coder ran `gofmt -l .` (clean), `go mod tidy`, `go vet ./...`, `go build ./...`, `go test ./...`, `go test -race -count=1 ./...` — all pass; floor enforcement verified (`GOTOOLCHAIN=local` on older hosts rejects as expected, `auto` resolves go1.26.10). Manager re-ran `go vet ./... && go test ./...` on the pushed branch — pass, `gofmt -l .` clean.
 Not checked: live GitHub Actions run (needs the push/CI), host `ca-certificates` stores (out of scope; Go 1.26.10 carries the x509 fix), live provider integration tests (offline by design).
 
+
+## factory · review · 2026-12-27 08:53
+head: 9d8dbfd4aa73ce6153010d708a69e361c28345df
+verdict: pass
+notes:
+- [P2] go.mod:3: Go 1.27.0-1.27.2 also satisfy the new minimum but lack the CVE-2026-111943 fix; downstream builds using Go 1.27 require at least 1.27.3 for this fix. The selected floor and CI version (go 1.26.10) meet the approved plan.
+Reviewer (Codex) verified: one-line diff go 1.25.0 -> go 1.26.10, go.sum and workflows unchanged; ci.yml uses go-version-file: go.mod and setup-go preserves all three version components; no nested modules, conflicting toolchain directives, or stale Go version declarations. Ran on Go 1.26.10: go vet ./... && go test ./... pass, gofmt -l . clean, go mod tidy -diff empty, go mod verify pass, go build ./... && go test -race -count=1 ./... pass, GOTOOLCHAIN=auto selects 1.26.10 and local rejects older toolchain as expected. Manager re-ran go vet ./... && go test ./... — pass, gofmt -l . clean. Installs: none. Not checked: live GitHub Actions execution, host CA configuration, live provider integrations.
