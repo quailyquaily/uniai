@@ -1,3 +1,7 @@
+---
+branch: factory/FT9-go-toolchain-upgrade
+round: 1
+---
 # Raise the Go floor to the eMudhra-fixed release (remove the unpatched crypto/x509)
 
 ## lyricat · 2026-12-27 08:35
@@ -22,3 +26,18 @@ Decisions for the plan to make explicit:
 
 Hard constraint the builder must respect:
 - `factory.toml` lists `.github/workflows/` under `never` — the factory must not edit `.github/workflows/ci.yml`. Raising the `go` directive in `go.mod` is sufficient for CI, because CI reads it via `go-version-file: go.mod`; it will pick up the new floor automatically. If the plan instead wants an explicit CI pin independent of `go.mod`, that change is for the owner to make by hand — name it in the report, do not make it.
+
+## factory · plan · 2026-12-27 08:51
+Behaviour: the Go floor moves off unpatched 1.25.0; CI installs the new floor automatically via `go-version-file: go.mod`; no API or runtime behaviour change. Builds on older local toolchains fail explicitly (`GOTOOLCHAIN=local`) or auto-switch/download (`GOTOOLCHAIN=auto`, the default).
+Design: `go.mod` solely owns the Go version. The fix needs an exact patched release, not a minor floor: `go 1.26.0` would install unpatched 1.26.0 in CI, so the plan uses the patch-level directive `go 1.26.10` (allowed since Go 1.21), which sets both the module minimum toolchain and the downstream minimum, with no separate `toolchain` line needed. No `.github/workflows/` edits (factory `never`); raising the directive is sufficient for CI.
+Scope: `go.mod` only, plus `go.sum` only if `go mod tidy` actually changes it. Docs only if they state a Go version (none found). Out of scope: CI workflow edits, host `ca-certificates`, dependency upgrades, opportunistic refactors.
+Decisions: target the 1.26 line at exact 1.26.10 (first eMudhra/`crypto/x509` fix in that line, CVE-2026-111943) rather than 1.27.3 — smallest downstream jump; CI will install exactly 1.26.10 (`actions/setup-go` extracts the 3-part version from the `go` directive when no `toolchain` line is present); downstream cost is requiring Go >= 1.26.10.
+Checking: `go vet ./... && go test ./...` on the new toolchain, `gofmt -l .` clean, `go mod tidy` produces no extra churn, floor enforcement checked under `GOTOOLCHAIN=local` vs `auto`.
+
+## factory · 2026-12-27 08:51
+Built on `factory/FT9-go-toolchain-upgrade` at `9d8dbfd` (`chore: raise Go floor to 1.26.10`), from `origin/master` `8e22ce7`. One-line change: `go.mod` `go 1.25.0` -> `go 1.26.10`. `go mod tidy` changed nothing (`go.sum` untouched); re-verified `go.mod` is the repo's only Go version declaration and no docs state a Go requirement, so README/pricing docs are unchanged. `.github/workflows/` untouched; CI picks up 1.26.10 via `go-version-file: go.mod`.
+Decisions: 1.26.10 over 1.27.3 (smallest downstream jump, matches available toolchain); patch-level directive over `go 1.26.0` + `toolchain` line because setup-go would otherwise install unpatched 1.26.0 and downstream modules ignore `toolchain` lines.
+Installs: none.
+Tests: coder ran `gofmt -l .` (clean), `go mod tidy`, `go vet ./...`, `go build ./...`, `go test ./...`, `go test -race -count=1 ./...` — all pass; floor enforcement verified (`GOTOOLCHAIN=local` on older hosts rejects as expected, `auto` resolves go1.26.10). Manager re-ran `go vet ./... && go test ./...` on the pushed branch — pass, `gofmt -l .` clean.
+Not checked: live GitHub Actions run (needs the push/CI), host `ca-certificates` stores (out of scope; Go 1.26.10 carries the x509 fix), live provider integration tests (offline by design).
+
