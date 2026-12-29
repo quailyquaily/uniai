@@ -2,6 +2,8 @@ package openai
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -10,6 +12,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -337,4 +340,188 @@ func TestRealtimeURL(t *testing.T) {
 	if _, err := realtimeURL("ftp://x", "m"); err == nil {
 		t.Error("ftp base accepted")
 	}
+}
+
+func TestSpeakUpgradesOverHTTP1AgainstHTTP2TLSServerWithoutMutatingCaller(t *testing.T) {
+	var normalProtoMajor atomic.Int32
+	var wsProtoMajor atomic.Int32
+
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/ping":
+			normalProtoMajor.Store(int32(r.ProtoMajor))
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("pong"))
+		case "/v1/realtime":
+			wsProtoMajor.Store(int32(r.ProtoMajor))
+			conn, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				t.Errorf("accept websocket: %v", err)
+				return
+			}
+			defer conn.CloseNow()
+			ctx := r.Context()
+			send := func(ev map[string]any) {
+				data, _ := json.Marshal(ev)
+				_ = conn.Write(ctx, websocket.MessageText, data)
+			}
+			recv := func() map[string]any {
+				_, data, err := conn.Read(ctx)
+				if err != nil {
+					return nil
+				}
+				var ev map[string]any
+				_ = json.Unmarshal(data, &ev)
+				return ev
+			}
+			send(map[string]any{"type": "session.created", "session": map[string]any{"model": "gpt-realtime-2.1-mini"}})
+			_ = recv()
+			send(map[string]any{"type": "session.updated"})
+			_ = recv()
+			_ = recv()
+			send(audioDelta([]byte("h1-audio")))
+			send(responseDone("completed", nil))
+			for recv() != nil {
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	defer server.Close()
+
+	pool := x509.NewCertPool()
+	pool.AddCert(server.Certificate())
+
+	for _, tc := range []struct {
+		name              string
+		forceAttemptHTTP2 bool
+		nextProtos        []string
+		expectH2          bool
+	}{
+		{name: "h2 and http/1.1", forceAttemptHTTP2: true, nextProtos: []string{"h2", "http/1.1"}, expectH2: true},
+		{name: "uppercase H2 only", forceAttemptHTTP2: false, nextProtos: []string{"H2"}, expectH2: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			normalProtoMajor.Store(0)
+			wsProtoMajor.Store(0)
+
+			origProtos := append([]string(nil), tc.nextProtos...)
+			callerTLS := &tls.Config{
+				RootCAs:    pool,
+				NextProtos: append([]string(nil), tc.nextProtos...),
+			}
+			callerTransport := &http.Transport{
+				ForceAttemptHTTP2: tc.forceAttemptHTTP2,
+				TLSClientConfig:   callerTLS,
+			}
+			defer callerTransport.CloseIdleConnections()
+
+			checkRedirect := func(*http.Request, []*http.Request) error { return nil }
+			callerClient := &http.Client{
+				Transport:     callerTransport,
+				Timeout:       30 * time.Second,
+				CheckRedirect: checkRedirect,
+			}
+
+			if tc.expectH2 {
+				resp, err := callerClient.Get(server.URL + "/v1/ping")
+				if err != nil {
+					t.Fatalf("normal HTTPS GET before Speak: %v", err)
+				}
+				_ = resp.Body.Close()
+				if resp.ProtoMajor != 2 || normalProtoMajor.Load() != 2 {
+					t.Fatalf("expected HTTP/2 before Speak, got client=%d server=%d", resp.ProtoMajor, normalProtoMajor.Load())
+				}
+			}
+
+			stream, err := Speak(context.Background(), "test-key", server.URL, SpeechParams{
+				Model:      "gpt-realtime-2.1-mini",
+				Input:      "Hello over HTTP/1.1 upgrade.",
+				Format:     RealtimeAudioPCM,
+				HTTPClient: callerClient,
+			})
+			if err != nil {
+				t.Fatalf("Speak failed: %v", err)
+			}
+			audio, err := io.ReadAll(stream.Audio)
+			_ = stream.Audio.Close()
+			if err != nil {
+				t.Fatalf("read audio: %v", err)
+			}
+			if string(audio) != "h1-audio" {
+				t.Fatalf("audio = %q, want %q", audio, "h1-audio")
+			}
+			if err := stream.Wait(); err != nil {
+				t.Fatalf("Wait: %v", err)
+			}
+			if got := wsProtoMajor.Load(); got != 1 {
+				t.Fatalf("expected WebSocket handshake over HTTP/1.1 (ProtoMajor=1), got %d", got)
+			}
+
+			if tc.expectH2 {
+				normalProtoMajor.Store(0)
+				resp, err := callerClient.Get(server.URL + "/v1/ping")
+				if err != nil {
+					t.Fatalf("normal HTTPS GET after Speak: %v", err)
+				}
+				_ = resp.Body.Close()
+				if resp.ProtoMajor != 2 || normalProtoMajor.Load() != 2 {
+					t.Fatalf("expected HTTP/2 after Speak, got client=%d server=%d", resp.ProtoMajor, normalProtoMajor.Load())
+				}
+			}
+
+			if callerClient.Transport != callerTransport {
+				t.Fatalf("caller client Transport pointer was mutated")
+			}
+			if callerClient.Timeout != 30*time.Second {
+				t.Fatalf("caller client Timeout was mutated to %s", callerClient.Timeout)
+			}
+			if reflect.ValueOf(callerClient.CheckRedirect).Pointer() != reflect.ValueOf(checkRedirect).Pointer() {
+				t.Fatalf("caller client CheckRedirect was mutated")
+			}
+			if callerTransport.ForceAttemptHTTP2 != tc.forceAttemptHTTP2 {
+				t.Fatalf("caller transport ForceAttemptHTTP2 was mutated to %v", callerTransport.ForceAttemptHTTP2)
+			}
+			if tc.forceAttemptHTTP2 {
+				if callerTransport.TLSNextProto["h2"] == nil {
+					t.Fatalf("caller transport lost HTTP/2 handler in TLSNextProto: %v", callerTransport.TLSNextProto)
+				}
+			} else if callerTransport.TLSNextProto != nil {
+				t.Fatalf("caller transport TLSNextProto was mutated: %v", callerTransport.TLSNextProto)
+			}
+			if callerTransport.Protocols != nil {
+				t.Fatalf("caller transport Protocols was mutated: %v", callerTransport.Protocols)
+			}
+			if callerTransport.TLSClientConfig != callerTLS {
+				t.Fatalf("caller transport TLSClientConfig pointer was mutated")
+			}
+			if !reflect.DeepEqual(callerTLS.NextProtos, origProtos) {
+				t.Fatalf("caller TLS NextProtos mutated: got %v, want %v", callerTLS.NextProtos, origProtos)
+			}
+		})
+	}
+}
+
+func TestRealtimeHandshakeClientPreservesCustomRoundTripper(t *testing.T) {
+	customRT := roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		return nil, errors.New("custom round tripper invoked")
+	})
+	callerClient := &http.Client{Transport: customRT, Timeout: 15 * time.Second}
+	handshake, closeIdle := realtimeHandshakeClient(context.Background(), callerClient)
+	defer closeIdle()
+
+	if handshake == callerClient {
+		t.Fatalf("expected copied http.Client struct")
+	}
+	if reflect.ValueOf(handshake.Transport).Pointer() != reflect.ValueOf(customRT).Pointer() {
+		t.Fatalf("expected custom RoundTripper to be preserved as-is")
+	}
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return fn(r)
 }

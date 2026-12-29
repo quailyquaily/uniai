@@ -33,6 +33,16 @@ func ClientForContext(ctx context.Context) *http.Client {
 	return &client
 }
 
+// ResolveClient returns client when non-nil, otherwise ClientForContext(ctx).
+// A non-nil caller client is returned as-is without mutating its Timeout or
+// Transport.
+func ResolveClient(ctx context.Context, client *http.Client) *http.Client {
+	if client != nil {
+		return client
+	}
+	return ClientForContext(ctx)
+}
+
 // ReadBody reads a response body with a size limit to prevent memory exhaustion.
 // Returns an error if the body exceeds MaxResponseBodySize.
 func ReadBody(body io.ReadCloser) ([]byte, error) {

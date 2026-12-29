@@ -2,6 +2,7 @@ package openai
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -79,6 +80,10 @@ type SpeechParams struct {
 	Speed float64
 	// Options are merged into the session object of session.update.
 	Options jsonmap.JSONMap
+	// HTTPClient overrides the default HTTP client for the WebSocket
+	// handshake when non-nil. Neither HTTPClient nor its Transport is
+	// mutated in place.
+	HTTPClient *http.Client
 }
 
 // RealtimeUsage is the usage object of response.done.
@@ -180,7 +185,7 @@ func Speak(ctx context.Context, token, base string, params SpeechParams) (*Speec
 	}
 
 	sessionCtx, cancel := context.WithCancel(ctx)
-	conn, err := dialRealtime(sessionCtx, wsURL, token)
+	conn, err := dialRealtime(sessionCtx, wsURL, token, params.HTTPClient)
 	if err != nil {
 		cancel()
 		return nil, err
@@ -200,11 +205,12 @@ func Speak(ctx context.Context, token, base string, params SpeechParams) (*Speec
 	return stream, nil
 }
 
-func dialRealtime(ctx context.Context, wsURL, token string) (*websocket.Conn, error) {
+func dialRealtime(ctx context.Context, wsURL, token string, configuredClient *http.Client) (*websocket.Conn, error) {
 	header := http.Header{}
 	header.Set("Authorization", "Bearer "+token)
+	httpClient, closeIdle := realtimeHandshakeClient(ctx, configuredClient)
 	conn, resp, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
-		HTTPClient: httputil.ClientForContext(ctx),
+		HTTPClient: httpClient,
 		HTTPHeader: header,
 	})
 	if err != nil {
@@ -214,11 +220,56 @@ func dialRealtime(ctx context.Context, wsURL, token string) (*websocket.Conn, er
 				body, _ = io.ReadAll(io.LimitReader(resp.Body, 1024))
 				_ = resp.Body.Close()
 			}
+			closeIdle()
 			return nil, fmt.Errorf("openai realtime connection failed with status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 		}
+		closeIdle()
 		return nil, fmt.Errorf("openai realtime connection failed: %w", err)
 	}
+	closeIdle()
 	return conn, nil
+}
+
+// realtimeHandshakeClient builds a dedicated HTTP/1.1-only handshake client
+// without mutating the caller's *http.Client or *http.Transport. RFC 6455
+// WebSocket upgrades require HTTP/1.1 (Connection: Upgrade, Upgrade: websocket)
+// and fail with "http2: invalid Upgrade request header: [\"websocket\"]" when
+// ALPN negotiates h2. Custom non-*http.Transport RoundTrippers are kept as-is.
+func realtimeHandshakeClient(ctx context.Context, configured *http.Client) (*http.Client, func()) {
+	base := httputil.ResolveClient(ctx, configured)
+	if base == nil {
+		base = http.DefaultClient
+	}
+	handshake := *base
+	tr := handshake.Transport
+	if tr == nil {
+		tr = http.DefaultTransport
+	}
+	httpTr, ok := tr.(*http.Transport)
+	if !ok || httpTr == nil {
+		handshake.Transport = tr
+		return &handshake, func() {}
+	}
+	cloned := httpTr.Clone()
+	cloned.ForceAttemptHTTP2 = false
+	cloned.TLSNextProto = make(map[string]func(string, *tls.Conn) http.RoundTripper)
+	var protocols http.Protocols
+	protocols.SetHTTP1(true)
+	cloned.Protocols = &protocols
+	if cloned.TLSClientConfig != nil {
+		nextProtos := make([]string, 0, len(cloned.TLSClientConfig.NextProtos))
+		for _, proto := range cloned.TLSClientConfig.NextProtos {
+			if !strings.EqualFold(strings.TrimSpace(proto), "h2") {
+				nextProtos = append(nextProtos, proto)
+			}
+		}
+		if len(nextProtos) == 0 {
+			nextProtos = []string{"http/1.1"}
+		}
+		cloned.TLSClientConfig.NextProtos = nextProtos
+	}
+	handshake.Transport = cloned
+	return &handshake, cloned.CloseIdleConnections
 }
 
 // realtimeURL turns the API base into the Realtime WebSocket URL:
