@@ -1,4 +1,8 @@
 # Per-client HTTPClient, MaxRetries, and HTTP/1.1 WebSocket handshake for OpenAI Realtime speech
+---
+branch: factory/FT10-http-client-max-retries-and-realtime-ws-h1
+round: 1
+---
 
 ## factory · 2026-12-29 18:50
 
@@ -75,3 +79,16 @@ Requested by the owner as step 1 of a two-repository cleanup (`quailyquaily/unia
      - `Config.HTTPClient` routing across `Chat` (`openai`, `ark`, `openai_resp`, `anthropic`, `minimax`, `gemini`, `azure`, `bedrock`, `cloudflare`), `CountTokens` (`anthropic`, `gemini`, `openai_resp`, `bedrock`), `ListModels` / `Evaluate` / subscription fallback precedence (`ModelsHTTPClient`, `EvaluateHTTPClient`, `SubscriptionHTTPClient` override `HTTPClient` when set and fall back to `HTTPClient` when nil), and feature clients (`Embedding`, `Image`, `EditImage`, `Audio`, `AudioTask`, `Speech`, `Rerank`, `Classify`).
      - `Config.MaxRetries` with `0` (single attempt on `429` / `500` across `openai`, `openai_resp`, `azure`, `codex`, `xaioauth`, and `bedrock`), positive retry counts, `nil` preserving defaults, and OAuth `401` `RefreshRejected` still refreshing once when `MaxRetries` is `0`.
    - Document `Config.HTTPClient` and `Config.MaxRetries` in `config.go` comments and `README.md`.
+
+## factory · plan · 2026-12-29 19:19
+Behaviour: `Config.HTTPClient` (nil = current defaults) is honoured by Chat, CountTokens, ListModels, Evaluate, subscription chat and the feature clients (Embedding, Image, EditImage, Audio, AudioTask, Speech, Rerank, Classify), with `ModelsHTTPClient`/`EvaluateHTTPClient`/`SubscriptionHTTPClient` still overriding it when set. `Config.MaxRetries *int` (nil = SDK defaults preserved, <=0 = single attempt, >0 = n retries) is wired to openai-go providers (`option.WithMaxRetries`) and Bedrock (`NopRetryer` for <=0, `RetryMaxAttempts=n+1` otherwise); `openai_resp` CountTokens stays pinned to 0 and OAuth 401 `RefreshRejected` still runs once. Normal HTTPS stays on HTTP/2; only OpenAI Realtime `Speech` dials over an HTTP/1.1-only cloned transport (custom RoundTrippers kept as-is), never mutating the caller's client/transport. Empty/nil, error and first-run cases keep prior behaviour.
+Design: `uniai.Config` owns both fields (MaxRetries cloned in `withDefaults`); a small `httputil.ResolveClient(ctx, client)` helper centralises nil-fallback, and CheckRedirect-wrapping helpers copy the `http.Client` struct before modifying it. Sub-configs for openai/openai_resp/azure/codex/xaioauth/bedrock/anthropic/gemini/cloudflare and feature/internal packages carry the fields so `New`/`chatOnce`/`CountTokens` wire them once, per route. The Realtime clone sets `ForceAttemptHTTP2=false`, empty `TLSNextProto`, HTTP/1-only `Protocols`, and strips `h2` from `TLSClientConfig.NextProtos`.
+Scope: that wiring, offline deterministic tests, and README/config docs. Out: mistermorph repo, pricing/models, workflow/factory.toml paths, changing nil defaults.
+Decisions: negative MaxRetries clamped to 0 (never passed negative to SDKs); doubao/minimax streaming TTS falls back to their package `speechClient` when HTTPClient is nil; internal `*WithClient` helpers keep existing callers source-compatible with nil = old path.
+Checking: offline `httptest` HTTP/2 TLS test (normal request ProtoMajor 2, Realtime upgrade 101 over HTTP/1.1, caller transport unmutated); counting-Transport tests for HTTPClient routing/precedence across routes and for MaxRetries 0/n/nil including OAuth 401 refresh; `gofmt -w .`, then `go vet ./... && go test ./...` with throwaway HOME.
+
+## factory · 2026-12-29 19:19
+Built on `factory/FT10-http-client-max-retries-and-realtime-ws-h1` (commits `93f7b59`, `b66e0df`): per-client `HTTPClient`/`MaxRetries` on `uniai.Config` and sub-configs with the precedence above, `httputil.ResolveClient`, HTTP/1.1-only Realtime handshake clone in `internal/providers/openai/realtime_speech.go`, and README/docs updates (`docs/evaluate.md`, `docs/token-counting.md`).
+Decisions: negative MaxRetries clamped to 0; doubao/minimax streaming TTS falls back to package `speechClient` when nil; cloned handshake connections closed after dial so non-101 responses do not leak idle connections.
+Installs: none beyond repo-pinned go.mod dependencies.
+Tests: `go vet ./... && go test ./...` passes (40 packages, 846 passed / 2 skipped live-env, 0 failed), re-run by the manager in the worktree with throwaway HOME. Not checked: live upstream calls (paid APIs, live Realtime/Bedrock/OAuth backends) — ALPN/upgrade verified offline against `httptest` HTTP/2 TLS server.
