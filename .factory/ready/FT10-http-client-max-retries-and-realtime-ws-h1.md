@@ -92,3 +92,9 @@ Built on `factory/FT10-http-client-max-retries-and-realtime-ws-h1` (commits `93f
 Decisions: negative MaxRetries clamped to 0; doubao/minimax streaming TTS falls back to package `speechClient` when nil; cloned handshake connections closed after dial so non-101 responses do not leak idle connections.
 Installs: none beyond repo-pinned go.mod dependencies.
 Tests: `go vet ./... && go test ./...` passes (40 packages, 846 passed / 2 skipped live-env, 0 failed), re-run by the manager in the worktree with throwaway HOME. Not checked: live upstream calls (paid APIs, live Realtime/Bedrock/OAuth backends) — ALPN/upgrade verified offline against `httptest` HTTP/2 TLS server.
+
+## factory · review · 2026-12-29 19:22
+head: b66e0df712351f0985487e6b4c048fc31d3bf31a
+verdict: pass
+notes:
+- [P2] internal/providers/openai/realtime_speech.go:253: the first `Clone()` on a not-yet-used HTTP/2-enabled `*http.Transport` makes Go initialize the original transport's `TLSNextProto` and may rewrite its `TLSClientConfig.NextProtos`; the existing HTTP/2 test issues a normal HTTPS request before `Speech`, so it does not cover that case. The handshake code filters `h2` into an independent slice and does not break the caller's HTTP/2 capability, but the documented "never mutates the caller's transport" promise is stricter than the actual `Clone()` behaviour.
