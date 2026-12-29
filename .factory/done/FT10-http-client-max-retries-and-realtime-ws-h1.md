@@ -98,3 +98,9 @@ head: b66e0df712351f0985487e6b4c048fc31d3bf31a
 verdict: pass
 notes:
 - [P2] internal/providers/openai/realtime_speech.go:253: the first `Clone()` on a not-yet-used HTTP/2-enabled `*http.Transport` makes Go initialize the original transport's `TLSNextProto` and may rewrite its `TLSClientConfig.NextProtos`; the existing HTTP/2 test issues a normal HTTPS request before `Speech`, so it does not cover that case. The handshake code filters `h2` into an independent slice and does not break the caller's HTTP/2 capability, but the documented "never mutates the caller's transport" promise is stricter than the actual `Clone()` behaviour.
+
+## factory · 2026-12-29 19:53
+Merged into `master` as `560d1a986035a08e49b0eaabc6e92557f48982be` (merge commit for `b66e0df`), tagged `v0.1.94`, and pushed atomically to origin (`master` and `v0.1.94`).
+Tests: `go vet ./... && go test ./...` passes on merged base (all packages ok, 0 failed).
+GitHub: no linked issue or PR in this item (no `source` header, no owner Closes/Fixes/Resolves link), so nothing closed.
+Branch: ship actions are merge/tag/push (no clean), so `factory/FT10-http-client-max-retries-and-realtime-ws-h1` was not deleted here.
