@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -47,6 +48,10 @@ type Config struct {
 	// custom proxy paths are kept as-is.
 	MiniMaxAPIKey  string
 	MiniMaxAPIBase string
+
+	// HTTPClient overrides the default HTTP client for transcription and
+	// speech requests when non-nil.
+	HTTPClient *http.Client
 
 	// EstimateCost, when set, prices transcription and speech usage. The
 	// provider is the one the request was routed to.
@@ -92,7 +97,7 @@ func (c *Client) Create(ctx context.Context, opts ...Option) (*Result, error) {
 			}
 			input.Data = data
 		}
-		respData, err = openai.Transcribe(ctx, c.cfg.OpenAIAPIKey, c.cfg.OpenAIAPIBase, req.Model, input, req.Options.OpenAI)
+		respData, err = openai.TranscribeWithClient(ctx, c.cfg.HTTPClient, c.cfg.OpenAIAPIKey, c.cfg.OpenAIAPIBase, req.Model, input, req.Options.OpenAI)
 	case "cloudflare":
 		audio := req.Audio
 		data := req.Data
@@ -104,7 +109,7 @@ func (c *Client) Create(ctx context.Context, opts ...Option) (*Result, error) {
 		if len(data) > 0 {
 			audio = base64.StdEncoding.EncodeToString(data)
 		}
-		respData, err = cloudflare.Transcribe(ctx, c.cfg.CloudflareAPIToken, c.cfg.CloudflareAPIBase, c.cfg.CloudflareAccountID, req.Model, audio, req.Options.Cloudflare)
+		respData, err = cloudflare.TranscribeWithClient(ctx, c.cfg.HTTPClient, c.cfg.CloudflareAPIToken, c.cfg.CloudflareAPIBase, c.cfg.CloudflareAccountID, req.Model, audio, req.Options.Cloudflare)
 	case "doubao_speech":
 		respData, pricingModel, err = c.transcribeDoubao(ctx, req)
 	case "minimax":
@@ -161,6 +166,7 @@ func (c *Client) Speech(ctx context.Context, opts ...SpeechOption) (*SpeechResul
 			Format:       spec.realtime,
 			Speed:        req.Speed,
 			Options:      req.Options.OpenAI,
+			HTTPClient:   c.cfg.HTTPClient,
 		})
 		if err != nil {
 			var rtErr *openai.RealtimeError
@@ -201,6 +207,7 @@ func (c *Client) Speech(ctx context.Context, opts ...SpeechOption) (*SpeechResul
 			Format:       spec.format,
 			Speed:        req.Speed,
 			Options:      req.Options.Doubao,
+			HTTPClient:   c.cfg.HTTPClient,
 		})
 		if err != nil {
 			return nil, err
@@ -224,12 +231,13 @@ func (c *Client) Speech(ctx context.Context, opts ...SpeechOption) (*SpeechResul
 			return nil, fmt.Errorf("%w: %q; minimax speech supports mp3, pcm, wav and flac", ErrUnsupportedSpeechFormat, req.Format)
 		}
 		stream, err := minimax.Speak(ctx, c.cfg.MiniMaxAPIKey, c.cfg.MiniMaxAPIBase, minimax.SpeechParams{
-			Model:   req.Model,
-			Input:   req.Input,
-			Voice:   req.Voice,
-			Format:  spec.format,
-			Speed:   req.Speed,
-			Options: req.Options.MiniMax,
+			Model:      req.Model,
+			Input:      req.Input,
+			Voice:      req.Voice,
+			Format:     spec.format,
+			Speed:      req.Speed,
+			Options:    req.Options.MiniMax,
+			HTTPClient: c.cfg.HTTPClient,
 		})
 		if err != nil {
 			return nil, err

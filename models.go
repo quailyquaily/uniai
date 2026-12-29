@@ -109,7 +109,7 @@ func (c *Client) ListModels(ctx context.Context, provider string) ([]ModelInfo, 
 	}
 	client := c.cfg.ModelsHTTPClient
 	if client == nil {
-		client = httputil.ClientForContext(ctx)
+		client = httputil.ResolveClient(ctx, c.cfg.HTTPClient)
 	}
 	// Keep credentials on the configured origin without mutating a shared client.
 	modelsClient := *client

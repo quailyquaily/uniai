@@ -33,6 +33,7 @@ type Config struct {
 	DefaultModel string
 	Headers      map[string]string
 	HTTPClient   *http.Client
+	MaxRetries   *int
 	Debug        bool
 	OpenAICodex  bool
 }
@@ -55,6 +56,9 @@ func New(cfg Config) (*Provider, error) {
 	}
 	if cfg.HTTPClient != nil {
 		opts = append(opts, option.WithHTTPClient(cfg.HTTPClient))
+	}
+	if cfg.MaxRetries != nil {
+		opts = append(opts, option.WithMaxRetries(max(*cfg.MaxRetries, 0)))
 	}
 	for key, value := range httputil.CloneHeaders(cfg.Headers) {
 		opts = append(opts, option.WithHeader(key, value))

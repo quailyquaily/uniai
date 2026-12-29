@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/quailyquaily/uniai/chat"
@@ -15,11 +16,12 @@ import (
 )
 
 type Config struct {
-	AccountID string
-	APIToken  string
-	APIBase   string
-	Headers   map[string]string
-	Debug     bool
+	AccountID  string
+	APIToken   string
+	APIBase    string
+	Headers    map[string]string
+	HTTPClient *http.Client
+	Debug      bool
 }
 
 type Provider struct {
@@ -58,7 +60,7 @@ func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, e
 	}
 	diag.LogText(p.cfg.Debug, debugFn, "cloudflare.chat.request", string(reqBody))
 
-	resultRaw, err := cf.RunJSONWithHeaders(ctx, p.cfg.APIToken, p.cfg.APIBase, p.cfg.AccountID, model, p.cfg.Headers, payload)
+	resultRaw, err := cf.RunJSONWithHeadersAndClient(ctx, p.cfg.HTTPClient, p.cfg.APIToken, p.cfg.APIBase, p.cfg.AccountID, model, p.cfg.Headers, payload)
 	if err != nil {
 		diag.LogError(p.cfg.Debug, debugFn, "cloudflare.chat.response", err)
 		return nil, err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 
 	"github.com/quailyquaily/uniai/jsonmap"
 )
@@ -22,6 +23,10 @@ type audioResult struct {
 }
 
 func Transcribe(ctx context.Context, token, base, accountID, model, audio string, options jsonmap.JSONMap) ([]byte, error) {
+	return TranscribeWithClient(ctx, nil, token, base, accountID, model, audio, options)
+}
+
+func TranscribeWithClient(ctx context.Context, httpClient *http.Client, token, base, accountID, model, audio string, options jsonmap.JSONMap) ([]byte, error) {
 	payload := jsonmap.NewJSONMap()
 	payload.Merge(options)
 	if audio != "" && !payload.HasKey("audio") {
@@ -31,7 +36,7 @@ func Transcribe(ctx context.Context, token, base, accountID, model, audio string
 		return nil, fmt.Errorf("audio is required")
 	}
 
-	resultRaw, err := RunJSON(ctx, token, base, accountID, model, payload)
+	resultRaw, err := RunJSONWithClient(ctx, httpClient, token, base, accountID, model, payload)
 	if err != nil {
 		return nil, err
 	}

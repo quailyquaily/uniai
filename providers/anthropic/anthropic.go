@@ -225,7 +225,7 @@ func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, e
 		httpReq.Header.Set("x-api-key", p.cfg.APIKey)
 		httpReq.Header.Set("anthropic-version", "2023-06-01")
 		httputil.ApplyHeaders(httpReq.Header, p.cfg.Headers)
-		resp, err = httputil.ClientForContext(ctx).Do(httpReq)
+		resp, err = httputil.ResolveClient(ctx, p.cfg.HTTPClient).Do(httpReq)
 	}
 	if err != nil {
 		diag.LogError(p.cfg.Debug, debugFn, "anthropic.chat.response", err)

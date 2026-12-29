@@ -297,10 +297,7 @@ func Transcribe(ctx context.Context, p Params) ([]byte, error) {
 			return nil, err
 		}
 	}
-	client := p.HTTPClient
-	if client == nil {
-		client = httputil.ClientForContext(ctx)
-	}
+	client := httputil.ResolveClient(ctx, p.HTTPClient)
 	c := &caller{
 		client:     sameOriginClient(client, origin),
 		base:       base,

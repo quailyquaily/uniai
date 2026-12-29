@@ -32,6 +32,7 @@ type Config struct {
 	DefaultModel     string
 	Headers          map[string]string
 	HTTPClient       *http.Client
+	MaxRetries       *int
 	Debug            bool
 }
 
@@ -40,6 +41,7 @@ type Provider struct {
 	defaultModel string
 	headers      map[string]string
 	httpClient   *http.Client
+	maxRetries   *int
 	debug        bool
 	upstreamMu   sync.RWMutex
 	upstream     *openairesp.Provider
@@ -50,11 +52,17 @@ func New(cfg Config) (*Provider, error) {
 	if cfg.CredentialSource == nil {
 		return nil, fmt.Errorf("xAI subscription credential source is required")
 	}
+	var maxRetries *int
+	if cfg.MaxRetries != nil {
+		v := *cfg.MaxRetries
+		maxRetries = &v
+	}
 	return &Provider{
 		source:       cfg.CredentialSource,
 		defaultModel: strings.TrimSpace(cfg.DefaultModel),
 		headers:      sanitizeHeaders(cfg.Headers),
 		httpClient:   cfg.HTTPClient,
+		maxRetries:   maxRetries,
 		debug:        cfg.Debug,
 	}, nil
 }
@@ -124,6 +132,7 @@ func (p *Provider) upstreamForCredential(accessToken string) (*openairesp.Provid
 		DefaultModel: p.defaultModel,
 		Headers:      p.headers,
 		HTTPClient:   p.httpClient,
+		MaxRetries:   p.maxRetries,
 		Debug:        p.debug,
 	})
 	if err != nil {

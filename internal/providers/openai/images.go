@@ -92,6 +92,10 @@ type createImageUsage struct {
 }
 
 func CreateImages(ctx context.Context, token, base, model, prompt string, count int, options jsonmap.JSONMap) ([]byte, []byte, error) {
+	return CreateImagesWithClient(ctx, nil, token, base, model, prompt, count, options)
+}
+
+func CreateImagesWithClient(ctx context.Context, httpClient *http.Client, token, base, model, prompt string, count int, options jsonmap.JSONMap) ([]byte, []byte, error) {
 	payload := buildOpenAIImagesInput(model, prompt, count, options)
 	if err := verifyOpenAIImagesInput(payload); err != nil {
 		return nil, nil, err
@@ -102,7 +106,7 @@ func CreateImages(ctx context.Context, token, base, model, prompt string, count 
 		return nil, nil, err
 	}
 
-	respData, err := doRequest(ctx, token, base, "POST", "/images/generations", reqData)
+	respData, err := doRequestWithClient(ctx, httpClient, token, base, "POST", "/images/generations", reqData)
 	if err != nil {
 		return nil, respData, err
 	}
@@ -117,6 +121,10 @@ func CreateImages(ctx context.Context, token, base, model, prompt string, count 
 }
 
 func EditImages(ctx context.Context, token, base, model, prompt string, images []InputImage, count int, options jsonmap.JSONMap) ([]byte, []byte, error) {
+	return EditImagesWithClient(ctx, nil, token, base, model, prompt, images, count, options)
+}
+
+func EditImagesWithClient(ctx context.Context, httpClient *http.Client, token, base, model, prompt string, images []InputImage, count int, options jsonmap.JSONMap) ([]byte, []byte, error) {
 	payload := buildOpenAIImagesInput(model, prompt, count, options)
 	if err := verifyOpenAIImagesInput(payload); err != nil {
 		return nil, nil, err
@@ -133,7 +141,7 @@ func EditImages(ctx context.Context, token, base, model, prompt string, images [
 		return nil, nil, err
 	}
 
-	respData, err := doRequestWithContentType(ctx, token, base, "POST", "/images/edits", contentType, body)
+	respData, err := doRequestWithContentTypeAndClient(ctx, httpClient, token, base, "POST", "/images/edits", contentType, body)
 	if err != nil {
 		return nil, respData, err
 	}

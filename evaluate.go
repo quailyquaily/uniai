@@ -47,23 +47,27 @@ func (c *Client) Evaluate(ctx context.Context, req evaluate.Request) (*evaluate.
 	}
 	if (req.Provider == "typesafe" || req.Provider == "openai" || geminiDecisions) && req.EmulationMode != evaluate.EmulationForce {
 		req.EmulationMode = evaluate.EmulationOff
+		evalHTTPClient := c.cfg.EvaluateHTTPClient
+		if evalHTTPClient == nil {
+			evalHTTPClient = c.cfg.HTTPClient
+		}
 		var out *evaluate.Result
 		var err error
 		switch req.Provider {
 		case "typesafe":
-			p, initErr := typesafe.New(typesafe.Config{APIKey: c.cfg.TypeSafeAPIKey, BaseURL: c.cfg.TypeSafeAPIBase, HTTPClient: c.cfg.EvaluateHTTPClient, Debug: c.cfg.Debug})
+			p, initErr := typesafe.New(typesafe.Config{APIKey: c.cfg.TypeSafeAPIKey, BaseURL: c.cfg.TypeSafeAPIBase, HTTPClient: evalHTTPClient, Debug: c.cfg.Debug})
 			if initErr != nil {
 				return nil, initErr
 			}
 			out, err = p.Evaluate(ctx, &req)
 		case "openai":
-			p, initErr := openaidecisions.New(openaidecisions.Config{APIKey: c.cfg.OpenAIAPIKey, BaseURL: c.cfg.OpenAIAPIBase, HTTPClient: c.cfg.EvaluateHTTPClient, Debug: c.cfg.Debug})
+			p, initErr := openaidecisions.New(openaidecisions.Config{APIKey: c.cfg.OpenAIAPIKey, BaseURL: c.cfg.OpenAIAPIBase, HTTPClient: evalHTTPClient, Debug: c.cfg.Debug})
 			if initErr != nil {
 				return nil, initErr
 			}
 			out, err = p.Evaluate(ctx, &req)
 		case "gemini":
-			p, initErr := geminidecisions.New(geminidecisions.Config{APIKey: c.cfg.GeminiAPIKey, BaseURL: c.cfg.GeminiAPIBase, HTTPClient: c.cfg.EvaluateHTTPClient, Debug: c.cfg.Debug})
+			p, initErr := geminidecisions.New(geminidecisions.Config{APIKey: c.cfg.GeminiAPIKey, BaseURL: c.cfg.GeminiAPIBase, HTTPClient: evalHTTPClient, Debug: c.cfg.Debug})
 			if initErr != nil {
 				return nil, initErr
 			}

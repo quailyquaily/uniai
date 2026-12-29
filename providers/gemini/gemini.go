@@ -27,6 +27,7 @@ type Config struct {
 	BaseURL      string
 	DefaultModel string
 	Headers      map[string]string
+	HTTPClient   *http.Client
 	Debug        bool
 }
 
@@ -199,7 +200,7 @@ func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, e
 	httpReq.Header.Set("Content-Type", "application/json")
 	httputil.ApplyHeaders(httpReq.Header, p.cfg.Headers)
 
-	resp, err := httputil.ClientForContext(ctx).Do(httpReq)
+	resp, err := httputil.ResolveClient(ctx, p.cfg.HTTPClient).Do(httpReq)
 	if err != nil {
 		diag.LogError(p.cfg.Debug, debugFn, "gemini.chat.response", err)
 		return nil, err

@@ -26,6 +26,8 @@ type Config struct {
 	BaseURL      string
 	DefaultModel string
 	Headers      map[string]string
+	HTTPClient   *http.Client
+	MaxRetries   *int
 	Debug        bool
 	// Ark marks the Volcengine Ark / BytePlus ModelArk route. The Seed
 	// parameter rules (thinking toggle, unsupported sampling fields, stop with
@@ -73,12 +75,20 @@ func New(cfg Config) (*Provider, error) {
 	if baseURL != "" {
 		opts = append(opts, option.WithBaseURL(baseURL))
 	}
+	if cfg.HTTPClient != nil {
+		opts = append(opts, option.WithHTTPClient(cfg.HTTPClient))
+	}
+	if cfg.MaxRetries != nil {
+		opts = append(opts, option.WithMaxRetries(max(*cfg.MaxRetries, 0)))
+	}
 	for key, value := range httputil.CloneHeaders(cfg.Headers) {
 		opts = append(opts, option.WithHeader(key, value))
 	}
-	client := openai.NewClient(opts...)
+	var client openai.Client
 	if cfg.Ark {
-		client = newArkClient(opts)
+		client = newArkClient(opts, cfg.HTTPClient)
+	} else {
+		client = openai.NewClient(opts...)
 	}
 	return &Provider{
 		client:       client,
@@ -97,7 +107,10 @@ func New(cfg Config) (*Provider, error) {
 // carries only the Ark key, the explicit base, and Config.Headers.
 //
 // Client.Execute, the only method the provider calls, uses Options alone.
-func newArkClient(opts []option.RequestOption) openai.Client {
+func newArkClient(opts []option.RequestOption, httpClient *http.Client) openai.Client {
+	if httpClient != nil {
+		return openai.Client{Options: append([]option.RequestOption(nil), opts...)}
+	}
 	return openai.Client{Options: append([]option.RequestOption{option.WithHTTPClient(sdkDefaultHTTPClient())}, opts...)}
 }
 

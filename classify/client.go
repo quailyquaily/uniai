@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/quailyquaily/uniai/internal/providers/jina"
@@ -12,6 +13,7 @@ import (
 type Config struct {
 	JinaAPIKey  string
 	JinaAPIBase string
+	HTTPClient  *http.Client
 }
 
 type Client struct {
@@ -38,7 +40,7 @@ func (c *Client) Classify(ctx context.Context, opts ...Option) (*Result, error) 
 	)
 	switch provider {
 	case "jina":
-		respData, err = jina.Classify(ctx, c.cfg.JinaAPIKey, c.cfg.JinaAPIBase, req.Model, req.Labels, toJinaInputs(req.Input))
+		respData, err = jina.ClassifyWithClient(ctx, c.cfg.HTTPClient, c.cfg.JinaAPIKey, c.cfg.JinaAPIBase, req.Model, req.Labels, toJinaInputs(req.Input))
 	default:
 		return nil, fmt.Errorf("unknown provider: %s", provider)
 	}

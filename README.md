@@ -120,7 +120,8 @@ access or support for a particular task. Listing does not make an inference
 request or change model compatibility and pricing rules.
 
 `Config.ModelsHeaders` supplies custom headers for listing only, and
-`Config.ModelsHTTPClient` can override its HTTP client. `ChatHeaders` and
+`Config.ModelsHTTPClient` can override its HTTP client (falling back to
+`Config.HTTPClient` when unset). `ChatHeaders` and
 subscription credentials are not used. No additional SDK dependency is needed.
 Redirects must preserve the configured URL's scheme and host (including port)
 and must not contain URL credentials. The caller's `CheckRedirect` policy still
@@ -224,7 +225,8 @@ complete client fingerprint or billing-signature implementation.
 The upstream URL is fixed. `AnthropicAPIKey` and `AnthropicAPIBase` are not used
 by `claude_oauth`; a missing subscription source is an error. A 401 triggers one
 refresh and retry; other upstream errors do not switch credentials or providers.
-`SubscriptionHTTPClient` can supply a custom transport. Redirects are disabled
+`SubscriptionHTTPClient` can supply a custom transport (falling back to
+`Config.HTTPClient` when unset). Redirects are disabled
 to keep credentials on the intended upstream.
 
 The [subscription proxy](cmd/subscriptionproxy/README.md) implements credential
@@ -1393,6 +1395,12 @@ log.Println(resp.Usage(), resp.Transcript())
 
   `Usage` is nil for an error event, such as a rejected session, which
   reports none.
+- WebSocket handshake over HTTP/1.1: RFC 6455 `Upgrade: websocket` requires
+  HTTP/1.1, so when the effective client uses an `*http.Transport`, `Speech`
+  dials `wss://.../v1/realtime` with a cloned HTTP/1.1-only transport (`h2`
+  filtered from ALPN) without mutating the caller's `*http.Client` or
+  `*http.Transport`. Normal HTTPS requests keep HTTP/2, and custom
+  non-`*http.Transport` `http.RoundTripper` implementations are preserved as-is.
 - One session per call; a Realtime session lasts at most 60 minutes.
 
 ### Doubao Speech (`doubao_speech`)
@@ -1583,6 +1591,9 @@ func example(ctx context.Context) error {
 
 All configuration is provided via `uniai.Config`. Only the fields required for the providers you use need to be set.
 
+- Transport and retries: `HTTPClient`, `MaxRetries`
+  - `HTTPClient`: optional per-client `*http.Client` used across `Chat`, `CountTokens`, `ListModels`, `Evaluate`, `Embedding`, `Image`, `EditImage`, `Audio`, `AudioTask`, `Speech`, `Rerank`, and `Classify`. Route-specific clients take precedence when non-nil: `ListModels` uses `ModelsHTTPClient > HTTPClient > default`, native `Evaluate` uses `EvaluateHTTPClient > HTTPClient > default`, and subscription chat (`openai_codex` subscription, `xai_oauth`, `claude_oauth`) uses `SubscriptionHTTPClient > HTTPClient > default`. Leaving `HTTPClient` `nil` preserves each route's default client. `uniai` never mutates a caller-supplied `*http.Client` or `*http.Transport` in place.
+  - `MaxRetries`: optional `*int` controlling transport retries on SDK-backed routes (`openai` and OpenAI-compatible Chat Completions including `ark`, `openai_resp`, API-key `openai_codex`, `sakana`, `azure`, subscription `openai_codex` and `xai_oauth`, and `bedrock` `Chat`/`CountTokens`). `nil` preserves each SDK's default retry policy; `<= 0` disables retries (single attempt); `> 0` retries up to `*MaxRetries` times (`*MaxRetries + 1` total attempts). `openai_resp` `CountTokens` stays pinned to a single attempt, and OAuth `401` credential refresh still runs once even when `MaxRetries` is `0`.
 - Chat defaults: `Provider`, `Debug`, `ChatHeaders`, `Pricing` (`ChatHeaders` apply to chat provider HTTP requests only; `Pricing` overrides the embedded default pricing catalog used for `Usage.Cost`)
 - OpenAI/OpenAI-compatible: `OpenAIAPIKey`, `OpenAIAPIBase`, `OpenAIModel`
 - Meta Model API: use `Provider: "meta"` with `OpenAIAPIKey`, `OpenAIModel`, and optional `OpenAIAPIBase` override. The built-in base is `https://api.meta.ai/v1`.

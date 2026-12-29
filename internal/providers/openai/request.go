@@ -16,16 +16,28 @@ const (
 )
 
 func doRequest(ctx context.Context, token, base, method, path string, data []byte) ([]byte, error) {
-	return doRequestWithContentType(ctx, token, base, method, path, "application/json", data)
+	return doRequestWithClient(ctx, nil, token, base, method, path, data)
+}
+
+func doRequestWithClient(ctx context.Context, httpClient *http.Client, token, base, method, path string, data []byte) ([]byte, error) {
+	return doRequestWithContentTypeAndClient(ctx, httpClient, token, base, method, path, "application/json", data)
 }
 
 func doRequestWithContentType(ctx context.Context, token, base, method, path, contentType string, data []byte) ([]byte, error) {
-	return doRequestWithBody(ctx, token, base, method, path, contentType, bytes.NewBuffer(data))
+	return doRequestWithContentTypeAndClient(ctx, nil, token, base, method, path, contentType, data)
+}
+
+func doRequestWithContentTypeAndClient(ctx context.Context, httpClient *http.Client, token, base, method, path, contentType string, data []byte) ([]byte, error) {
+	return doRequestWithBodyAndClient(ctx, httpClient, token, base, method, path, contentType, bytes.NewBuffer(data))
 }
 
 // doRequestWithBody sends body as is. A body without a known length (such as
 // an io.Pipe) is sent with chunked transfer encoding.
 func doRequestWithBody(ctx context.Context, token, base, method, path, contentType string, body io.Reader) ([]byte, error) {
+	return doRequestWithBodyAndClient(ctx, nil, token, base, method, path, contentType, body)
+}
+
+func doRequestWithBodyAndClient(ctx context.Context, httpClient *http.Client, token, base, method, path, contentType string, body io.Reader) ([]byte, error) {
 	base = normalizeBase(base)
 	url := fmt.Sprintf("%s%s", base, path)
 	req, err := http.NewRequestWithContext(ctx, method, url, body)
@@ -36,7 +48,7 @@ func doRequestWithBody(ctx context.Context, token, base, method, path, contentTy
 	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("Authorization", "Bearer "+token)
 
-	resp, err := httputil.ClientForContext(ctx).Do(req)
+	resp, err := httputil.ResolveClient(ctx, httpClient).Do(req)
 	if err != nil {
 		return nil, err
 	}

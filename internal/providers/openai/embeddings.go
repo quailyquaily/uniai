@@ -3,6 +3,7 @@ package openai
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 
 	"github.com/quailyquaily/uniai/jsonmap"
 )
@@ -16,6 +17,10 @@ type createEmbeddingsInput struct {
 }
 
 func CreateEmbeddings(ctx context.Context, token, base, model string, inputs []string, options jsonmap.JSONMap) ([]byte, error) {
+	return CreateEmbeddingsWithClient(ctx, nil, token, base, model, inputs, options)
+}
+
+func CreateEmbeddingsWithClient(ctx context.Context, httpClient *http.Client, token, base, model string, inputs []string, options jsonmap.JSONMap) ([]byte, error) {
 	payload := &createEmbeddingsInput{
 		Model:          model,
 		Input:          append([]string{}, inputs...),
@@ -32,5 +37,5 @@ func CreateEmbeddings(ctx context.Context, token, base, model string, inputs []s
 		return nil, err
 	}
 
-	return doRequest(ctx, token, base, "POST", "/embeddings", data)
+	return doRequestWithClient(ctx, httpClient, token, base, "POST", "/embeddings", data)
 }

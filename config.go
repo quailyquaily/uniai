@@ -18,10 +18,30 @@ type Config struct {
 	Provider string
 	Debug    bool
 
+	// HTTPClient is an optional per-client HTTP client used across Chat,
+	// CountTokens, ListModels, Evaluate, Embedding, Image, EditImage, Audio,
+	// AudioTask, Speech, Rerank, and Classify unless overridden by a
+	// route-specific client (ModelsHTTPClient, EvaluateHTTPClient, or
+	// SubscriptionHTTPClient). Neither HTTPClient nor its Transport is mutated
+	// in place. When nil, each route keeps its default HTTP client.
+	HTTPClient *http.Client
+
+	// MaxRetries controls transport-level request retries on SDK-backed routes
+	// (OpenAI Chat Completions and compatible providers, OpenAI Responses and
+	// API-key Codex/Sakana, Azure OpenAI, subscription Codex and xAI OAuth,
+	// and AWS Bedrock). When nil, each SDK keeps its default retry policy.
+	// Values <= 0 disable retries (single attempt). Positive values retry up
+	// to *MaxRetries times (total attempts = *MaxRetries + 1). OpenAI
+	// Responses CountTokens stays pinned to a single attempt, and OAuth 401
+	// credential refresh still runs once.
+	MaxRetries *int
+
 	// ChatHeaders are applied to chat provider HTTP requests only.
 	ChatHeaders map[string]string
 
 	// ModelsHeaders and ModelsHTTPClient apply only to ListModels requests.
+	// When ModelsHTTPClient is nil, ListModels falls back to HTTPClient and
+	// then the default context-aware client.
 	ModelsHeaders    map[string]string
 	ModelsHTTPClient *http.Client
 
@@ -30,7 +50,8 @@ type Config struct {
 	EvaluateModel            string
 	EvaluateEmulationMode    evaluate.EmulationMode
 	EvaluateEmulationOptions *evaluate.EmulationOptions
-	// EvaluateHTTPClient affects native Evaluate requests only.
+	// EvaluateHTTPClient affects native Evaluate requests only, taking
+	// precedence over HTTPClient when non-nil.
 	EvaluateHTTPClient *http.Client
 	TypeSafeAPIKey     string
 	TypeSafeAPIBase    string
@@ -47,7 +68,8 @@ type Config struct {
 
 	// Subscription credential sources are implemented and owned by the caller.
 	// SubscriptionHTTPClient is optional and only affects subscription-backed
-	// inference requests; their upstream base URLs remain fixed.
+	// inference requests, taking precedence over HTTPClient when non-nil;
+	// their upstream base URLs remain fixed.
 	CodexSubscription      subscription.CredentialSource
 	XAISubscription        subscription.CredentialSource
 	ClaudeSubscription     subscription.CredentialSource
@@ -136,6 +158,10 @@ const (
 )
 
 func (cfg Config) withDefaults() Config {
+	if cfg.MaxRetries != nil {
+		v := *cfg.MaxRetries
+		cfg.MaxRetries = &v
+	}
 	cfg.ChatHeaders = httputil.CloneHeaders(cfg.ChatHeaders)
 	cfg.ModelsHeaders = httputil.CloneHeaders(cfg.ModelsHeaders)
 	cfg.EvaluateEmulationOptions = cloneEvaluateEmulationOptions(cfg.EvaluateEmulationOptions)

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/http"
 
 	"github.com/quailyquaily/uniai/jsonmap"
 )
@@ -28,6 +29,10 @@ type createEmbeddingsOutput struct {
 }
 
 func CreateEmbeddings(ctx context.Context, token, base, accountID, model string, inputs []string, options jsonmap.JSONMap) ([]byte, error) {
+	return CreateEmbeddingsWithClient(ctx, nil, token, base, accountID, model, inputs, options)
+}
+
+func CreateEmbeddingsWithClient(ctx context.Context, httpClient *http.Client, token, base, accountID, model string, inputs []string, options jsonmap.JSONMap) ([]byte, error) {
 	payload := jsonmap.NewJSONMap()
 	payload.Merge(options)
 
@@ -39,7 +44,7 @@ func CreateEmbeddings(ctx context.Context, token, base, accountID, model string,
 		}
 	}
 
-	resultRaw, err := RunJSON(ctx, token, base, accountID, model, payload)
+	resultRaw, err := RunJSONWithClient(ctx, httpClient, token, base, accountID, model, payload)
 	if err != nil {
 		return nil, err
 	}

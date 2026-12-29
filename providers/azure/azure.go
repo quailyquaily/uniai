@@ -3,6 +3,7 @@ package azure
 import (
 	"context"
 	"fmt"
+	"net/http"
 
 	openai "github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/azure"
@@ -20,6 +21,8 @@ type Config struct {
 	Deployment string
 	APIVersion string
 	Headers    map[string]string
+	HTTPClient *http.Client
+	MaxRetries *int
 	Debug      bool
 }
 
@@ -45,6 +48,12 @@ func New(cfg Config) (*Provider, error) {
 	opts := []option.RequestOption{
 		azure.WithEndpoint(cfg.Endpoint, apiVersion),
 		azure.WithAPIKey(cfg.APIKey),
+	}
+	if cfg.HTTPClient != nil {
+		opts = append(opts, option.WithHTTPClient(cfg.HTTPClient))
+	}
+	if cfg.MaxRetries != nil {
+		opts = append(opts, option.WithMaxRetries(max(*cfg.MaxRetries, 0)))
 	}
 	for key, value := range httputil.CloneHeaders(cfg.Headers) {
 		opts = append(opts, option.WithHeader(key, value))

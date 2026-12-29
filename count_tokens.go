@@ -61,26 +61,55 @@ func (c *Client) CountTokens(ctx context.Context, opts ...chat.Option) (*TokenCo
 	req.Options.OnStream = nil
 	switch provider {
 	case "anthropic":
-		p := anthropic.New(anthropic.Config{APIKey: c.cfg.AnthropicAPIKey, APIBase: c.cfg.AnthropicAPIBase, DefaultModel: c.cfg.AnthropicModel, Headers: c.cfg.ChatHeaders})
+		p := anthropic.New(anthropic.Config{
+			APIKey:       c.cfg.AnthropicAPIKey,
+			APIBase:      c.cfg.AnthropicAPIBase,
+			DefaultModel: c.cfg.AnthropicModel,
+			Headers:      c.cfg.ChatHeaders,
+			HTTPClient:   c.cfg.HTTPClient,
+		})
 		return p.CountTokens(ctx, req)
 	case "gemini":
 		key := c.cfg.GeminiAPIKey
 		if key == "" {
 			key = c.cfg.OpenAIAPIKey
 		}
-		p, err := gemini.New(gemini.Config{APIKey: key, BaseURL: c.cfg.GeminiAPIBase, DefaultModel: c.resolveChatRequestedModel(provider, req), Headers: c.cfg.ChatHeaders})
+		p, err := gemini.New(gemini.Config{
+			APIKey:       key,
+			BaseURL:      c.cfg.GeminiAPIBase,
+			DefaultModel: c.resolveChatRequestedModel(provider, req),
+			Headers:      c.cfg.ChatHeaders,
+			HTTPClient:   c.cfg.HTTPClient,
+		})
 		if err != nil {
 			return nil, err
 		}
 		return p.CountTokens(ctx, req)
 	case "openai_resp", "openai_codex":
-		p, err := openairesp.New(openairesp.Config{APIKey: c.cfg.OpenAIAPIKey, BaseURL: c.cfg.OpenAIAPIBase, DefaultModel: c.cfg.OpenAIModel, Headers: c.cfg.ChatHeaders, OpenAICodex: provider == "openai_codex"})
+		p, err := openairesp.New(openairesp.Config{
+			APIKey:       c.cfg.OpenAIAPIKey,
+			BaseURL:      c.cfg.OpenAIAPIBase,
+			DefaultModel: c.cfg.OpenAIModel,
+			Headers:      c.cfg.ChatHeaders,
+			HTTPClient:   c.cfg.HTTPClient,
+			MaxRetries:   c.cfg.MaxRetries,
+			OpenAICodex:  provider == "openai_codex",
+		})
 		if err != nil {
 			return nil, err
 		}
 		return p.CountTokens(ctx, req)
 	case "bedrock":
-		p := bedrock.New(bedrock.Config{AwsKey: c.cfg.AwsKey, AwsSecret: c.cfg.AwsSecret, AwsSessionToken: c.cfg.AwsSessionToken, AwsRegion: c.cfg.AwsRegion, ModelArn: c.cfg.AwsBedrockModelArn, Headers: c.cfg.ChatHeaders})
+		p := bedrock.New(bedrock.Config{
+			AwsKey:          c.cfg.AwsKey,
+			AwsSecret:       c.cfg.AwsSecret,
+			AwsSessionToken: c.cfg.AwsSessionToken,
+			AwsRegion:       c.cfg.AwsRegion,
+			ModelArn:        c.cfg.AwsBedrockModelArn,
+			Headers:         c.cfg.ChatHeaders,
+			HTTPClient:      c.cfg.HTTPClient,
+			MaxRetries:      c.cfg.MaxRetries,
+		})
 		return p.CountTokens(ctx, req)
 	default:
 		return nil, fmt.Errorf("%w: provider %q", ErrTokenCountUnsupported, provider)

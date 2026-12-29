@@ -182,10 +182,7 @@ func (p *Provider) Evaluate(ctx context.Context, req *evaluate.Request) (*evalua
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json")
 	diag.LogText(p.cfg.Debug, nil, "gemini.evaluate.request", p.redact(string(data)))
-	client := p.cfg.HTTPClient
-	if client == nil {
-		client = httputil.ClientForContext(ctx)
-	}
+	client := httputil.ResolveClient(ctx, p.cfg.HTTPClient)
 	// net/http re-sends custom headers, including x-goog-api-key, and replays
 	// the body on a 307 or 308, so following a redirect could hand the key and
 	// the evaluated state to another destination. The Decisions endpoint does

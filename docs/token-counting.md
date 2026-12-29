@@ -43,8 +43,9 @@ account, input, or proxy support. An empty provider selects the configured defau
 | `openai_codex` with an API key | Responses input-token counting with Codex request adaptation | Subscription credentials are unsupported |
 | `bedrock` | Bedrock Runtime `CountTokens` with the native `InvokeModel` body | Same AWS credentials, region and `AwsBedrockModelArn` as Chat |
 
-`Config.ChatHeaders` also applies to counting. `ModelsHeaders` and
-`ModelsHTTPClient` apply only to listing models. No SDK upgrade is required.
+`Config.ChatHeaders` and `Config.HTTPClient` also apply to counting (`Config.MaxRetries`
+applies on `bedrock`, while `openai_resp` counting stays single-attempt).
+`ModelsHeaders` and `ModelsHTTPClient` apply only to listing models. No SDK upgrade is required.
 Native Anthropic and Gemini counting requests reject redirects to another
 scheme, host or port to keep credentials on the configured origin.
 
