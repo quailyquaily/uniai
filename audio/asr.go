@@ -124,6 +124,7 @@ func (c *Client) transcribeDoubao(ctx context.Context, req *Request) ([]byte, st
 		Filename:   req.Filename,
 		MIMEType:   req.MIMEType,
 		Options:    req.Options.Doubao,
+		HTTPClient: c.cfg.HTTPClient,
 	}
 	_, resourceID, err := doubao.ResolveParams(params)
 	if err != nil {
@@ -157,7 +158,7 @@ func (c *Client) transcribeMiniMax(ctx context.Context, req *Request) ([]byte, s
 	if model == "" {
 		model = minimax.DefaultASRModel
 	}
-	respData, err := minimax.Transcribe(ctx, c.cfg.MiniMaxAPIKey, c.cfg.MiniMaxAPIBase, model, input, req.Options.MiniMax)
+	respData, err := minimax.TranscribeWithClient(ctx, c.cfg.HTTPClient, c.cfg.MiniMaxAPIKey, c.cfg.MiniMaxAPIBase, model, input, req.Options.MiniMax)
 	return respData, model, minimaxError(err)
 }
 
@@ -196,6 +197,7 @@ func (c *Client) Task(ctx context.Context, opts ...Option) (*Result, error) {
 		AudioURL:     req.URL,
 		Options:      req.Options.Doubao,
 		PollInterval: c.cfg.DoubaoSpeechPollInterval,
+		HTTPClient:   c.cfg.HTTPClient,
 	}
 	respData, err := doubao.Transcribe(ctx, params)
 	if err != nil {

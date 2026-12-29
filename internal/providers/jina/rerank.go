@@ -32,6 +32,10 @@ type jinaRerankInput struct {
 }
 
 func Rerank(ctx context.Context, token, base, model, query string, docs []RerankInput, topN int, returnDocs bool) ([]byte, error) {
+	return RerankWithClient(ctx, nil, token, base, model, query, docs, topN, returnDocs)
+}
+
+func RerankWithClient(ctx context.Context, httpClient *http.Client, token, base, model, query string, docs []RerankInput, topN int, returnDocs bool) ([]byte, error) {
 	var (
 		data []byte
 		err  error
@@ -73,7 +77,7 @@ func Rerank(ctx context.Context, token, base, model, query string, docs []Rerank
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", token))
 
-	resp, err := httputil.ClientForContext(ctx).Do(req)
+	resp, err := httputil.ResolveClient(ctx, httpClient).Do(req)
 	if err != nil {
 		return nil, err
 	}

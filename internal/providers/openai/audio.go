@@ -109,6 +109,10 @@ var audioExtensions = map[string]string{
 }
 
 func Transcribe(ctx context.Context, token, base, model string, input InputAudio, options jsonmap.JSONMap) ([]byte, error) {
+	return TranscribeWithClient(ctx, nil, token, base, model, input, options)
+}
+
+func TranscribeWithClient(ctx context.Context, httpClient *http.Client, token, base, model string, input InputAudio, options jsonmap.JSONMap) ([]byte, error) {
 	if strings.TrimSpace(model) == "" {
 		return nil, fmt.Errorf("model is required")
 	}
@@ -118,7 +122,7 @@ func Transcribe(ctx context.Context, token, base, model string, input InputAudio
 		err      error
 	)
 	if len(input.Data) == 0 && input.Reader != nil {
-		respData, err = transcribeStream(ctx, token, base, model, input, options)
+		respData, err = transcribeStream(ctx, httpClient, token, base, model, input, options)
 	} else {
 		if len(input.Data) == 0 {
 			return nil, fmt.Errorf("audio is required")
@@ -134,7 +138,7 @@ func Transcribe(ctx context.Context, token, base, model string, input InputAudio
 		if err != nil {
 			return nil, err
 		}
-		respData, err = doRequestWithContentType(ctx, token, base, "POST", "/audio/transcriptions", contentType, body)
+		respData, err = doRequestWithContentTypeAndClient(ctx, httpClient, token, base, "POST", "/audio/transcriptions", contentType, body)
 	}
 	if err != nil {
 		return nil, err
@@ -149,7 +153,7 @@ func Transcribe(ctx context.Context, token, base, model string, input InputAudio
 
 // transcribeStream pipes the multipart body to the request as the audio is
 // read. The first audioSniffLen bytes are buffered to detect the format.
-func transcribeStream(ctx context.Context, token, base, model string, input InputAudio, options jsonmap.JSONMap) ([]byte, error) {
+func transcribeStream(ctx context.Context, httpClient *http.Client, token, base, model string, input InputAudio, options jsonmap.JSONMap) ([]byte, error) {
 	src := bufio.NewReaderSize(input.Reader, audioSniffLen)
 	head, err := src.Peek(audioSniffLen)
 	if err != nil && err != io.EOF {
@@ -172,7 +176,7 @@ func transcribeStream(ctx context.Context, token, base, model string, input Inpu
 	go func() {
 		pw.CloseWithError(writeOpenAITranscriptionMultipart(writer, model, filename, mimeType, audio, options))
 	}()
-	respData, err := doRequestWithBody(ctx, token, base, "POST", "/audio/transcriptions", writer.FormDataContentType(), pr)
+	respData, err := doRequestWithBodyAndClient(ctx, httpClient, token, base, "POST", "/audio/transcriptions", writer.FormDataContentType(), pr)
 	// Unblock the writer if the request ended before the body was consumed.
 	_ = pr.Close()
 	return respData, err

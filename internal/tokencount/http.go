@@ -15,7 +15,7 @@ import (
 
 // Post sends a counting request without inference, follows only same-origin
 // redirects, and requires an explicit non-negative integer in the response.
-func Post(ctx context.Context, endpoint string, headers http.Header, payload any, field string) (int, error) {
+func Post(ctx context.Context, httpClient *http.Client, endpoint string, headers http.Header, payload any, field string) (int, error) {
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return 0, err
@@ -29,8 +29,9 @@ func Post(ctx context.Context, endpoint string, headers http.Header, payload any
 	}
 	req.Header = headers.Clone()
 	req.Header.Set("Content-Type", "application/json")
-	client := *httputil.ClientForContext(ctx)
-	policy := client.CheckRedirect
+	baseClient := httputil.ResolveClient(ctx, httpClient)
+	client := *baseClient
+	policy := baseClient.CheckRedirect
 	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
 		if next.URL.Scheme != req.URL.Scheme || !strings.EqualFold(next.URL.Host, req.URL.Host) || next.URL.User != nil {
 			return fmt.Errorf("token-counting redirect must stay on the configured origin")

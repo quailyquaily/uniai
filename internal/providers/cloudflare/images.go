@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -32,6 +33,10 @@ type createImageUsage struct {
 }
 
 func CreateImages(ctx context.Context, token, base, accountID, model, prompt string, count int, options jsonmap.JSONMap) ([]byte, []byte, error) {
+	return CreateImagesWithClient(ctx, nil, token, base, accountID, model, prompt, count, options)
+}
+
+func CreateImagesWithClient(ctx context.Context, httpClient *http.Client, token, base, accountID, model, prompt string, count int, options jsonmap.JSONMap) ([]byte, []byte, error) {
 	payload := jsonmap.NewJSONMap()
 	payload.Merge(options)
 
@@ -55,7 +60,7 @@ func CreateImages(ctx context.Context, token, base, accountID, model, prompt str
 		}
 	}
 
-	resultRaw, err := Run(ctx, token, base, accountID, model, contentType, body)
+	resultRaw, err := RunWithClient(ctx, httpClient, token, base, accountID, model, contentType, body)
 	if err != nil {
 		return nil, resultRaw, err
 	}

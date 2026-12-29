@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/quailyquaily/uniai/internal/providers/cloudflare"
@@ -22,6 +23,7 @@ type Config struct {
 	CloudflareAccountID string
 	CloudflareAPIToken  string
 	CloudflareAPIBase   string
+	HTTPClient          *http.Client
 }
 
 type Client struct {
@@ -48,13 +50,13 @@ func (c *Client) Create(ctx context.Context, opts ...Option) (*Result, error) {
 	)
 	switch provider {
 	case "jina":
-		respData, err = jina.CreateEmbeddings(ctx, c.cfg.JinaAPIKey, c.cfg.JinaAPIBase, req.Model, toJinaInputs(req.Input), req.Options.Jina)
+		respData, err = jina.CreateEmbeddingsWithClient(ctx, c.cfg.HTTPClient, c.cfg.JinaAPIKey, c.cfg.JinaAPIBase, req.Model, toJinaInputs(req.Input), req.Options.Jina)
 	case "openai":
-		respData, err = openai.CreateEmbeddings(ctx, c.cfg.OpenAIAPIKey, c.cfg.OpenAIAPIBase, req.Model, toTextInputs(req.Input), req.Options.OpenAI)
+		respData, err = openai.CreateEmbeddingsWithClient(ctx, c.cfg.HTTPClient, c.cfg.OpenAIAPIKey, c.cfg.OpenAIAPIBase, req.Model, toTextInputs(req.Input), req.Options.OpenAI)
 	case "gemini":
-		respData, err = gemini.CreateEmbeddings(ctx, c.cfg.GeminiAPIKey, c.cfg.GeminiAPIBase, req.Model, toTextInputs(req.Input), req.Options.Gemini)
+		respData, err = gemini.CreateEmbeddingsWithClient(ctx, c.cfg.HTTPClient, c.cfg.GeminiAPIKey, c.cfg.GeminiAPIBase, req.Model, toTextInputs(req.Input), req.Options.Gemini)
 	case "cloudflare":
-		respData, err = cloudflare.CreateEmbeddings(ctx, c.cfg.CloudflareAPIToken, c.cfg.CloudflareAPIBase, c.cfg.CloudflareAccountID, req.Model, toTextInputs(req.Input), req.Options.Cloudflare)
+		respData, err = cloudflare.CreateEmbeddingsWithClient(ctx, c.cfg.HTTPClient, c.cfg.CloudflareAPIToken, c.cfg.CloudflareAPIBase, c.cfg.CloudflareAccountID, req.Model, toTextInputs(req.Input), req.Options.Cloudflare)
 	default:
 		return nil, fmt.Errorf("unknown provider: %s", provider)
 	}

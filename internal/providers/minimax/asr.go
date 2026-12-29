@@ -144,6 +144,11 @@ var audioExtensions = map[string]string{
 // Transcribe uploads audio to POST {base}/v1/speech_to_text with stream=false
 // and returns the normalized audio.Result JSON.
 func Transcribe(ctx context.Context, apiKey, base, model string, input InputAudio, options jsonmap.JSONMap) ([]byte, error) {
+	return TranscribeWithClient(ctx, nil, apiKey, base, model, input, options)
+}
+
+// TranscribeWithClient uploads audio using httpClient when non-nil.
+func TranscribeWithClient(ctx context.Context, httpClient *http.Client, apiKey, base, model string, input InputAudio, options jsonmap.JSONMap) ([]byte, error) {
 	apiKey = strings.TrimSpace(apiKey)
 	if apiKey == "" {
 		return nil, ErrMissingAPIKey
@@ -167,7 +172,7 @@ func Transcribe(ctx context.Context, apiKey, base, model string, input InputAudi
 		traceID  string
 	)
 	if len(input.Data) == 0 && input.Reader != nil {
-		respData, traceID, err = transcribeStream(ctx, apiKey, endpoint, official, input, fields)
+		respData, traceID, err = transcribeStream(ctx, httpClient, apiKey, endpoint, official, input, fields)
 	} else {
 		if len(input.Data) == 0 {
 			return nil, fmt.Errorf("audio is required")
@@ -184,7 +189,7 @@ func Transcribe(ctx context.Context, apiKey, base, model string, input InputAudi
 		if writeErr := writeASRMultipart(writer, filename, mimeType, bytes.NewReader(input.Data), fields); writeErr != nil {
 			return nil, writeErr
 		}
-		respData, traceID, err = doASRRequest(ctx, apiKey, endpoint, writer.FormDataContentType(), &buf)
+		respData, traceID, err = doASRRequest(ctx, httpClient, apiKey, endpoint, writer.FormDataContentType(), &buf)
 	}
 	if err != nil {
 		return nil, err
@@ -259,7 +264,7 @@ func isFalseValue(v any) bool {
 	}
 }
 
-func transcribeStream(ctx context.Context, apiKey, endpoint string, official bool, input InputAudio, fields []formField) ([]byte, string, error) {
+func transcribeStream(ctx context.Context, httpClient *http.Client, apiKey, endpoint string, official bool, input InputAudio, fields []formField) ([]byte, string, error) {
 	src := bufio.NewReaderSize(input.Reader, audioSniffLen)
 	head, err := src.Peek(audioSniffLen)
 	if err != nil && !errors.Is(err, io.EOF) {
@@ -287,7 +292,7 @@ func transcribeStream(ctx context.Context, apiKey, endpoint string, official boo
 		writeErrCh <- werr
 	}()
 
-	respData, traceID, reqErr := doASRRequest(ctx, apiKey, endpoint, writer.FormDataContentType(), pr)
+	respData, traceID, reqErr := doASRRequest(ctx, httpClient, apiKey, endpoint, writer.FormDataContentType(), pr)
 	_ = pr.Close()
 	writeErr := <-writeErrCh
 	if reqErr != nil {
@@ -338,7 +343,7 @@ func writeASRMultipart(writer *multipart.Writer, filename, mimeType string, audi
 	return writer.Close()
 }
 
-func doASRRequest(ctx context.Context, apiKey, endpoint, contentType string, body io.Reader) ([]byte, string, error) {
+func doASRRequest(ctx context.Context, httpClient *http.Client, apiKey, endpoint, contentType string, body io.Reader) ([]byte, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, body)
 	if err != nil {
 		return nil, "", err
@@ -346,7 +351,7 @@ func doASRRequest(ctx context.Context, apiKey, endpoint, contentType string, bod
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", contentType)
 
-	client := sameOriginClient(httputil.ClientForContext(ctx), req.URL)
+	client := sameOriginClient(httputil.ResolveClient(ctx, httpClient), req.URL)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, "", err

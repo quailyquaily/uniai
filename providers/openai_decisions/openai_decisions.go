@@ -74,10 +74,7 @@ func (p *Provider) Evaluate(ctx context.Context, req *evaluate.Request) (*evalua
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json")
 	diag.LogText(p.cfg.Debug, nil, "openai.evaluate.request", strings.ReplaceAll(string(data), p.cfg.APIKey, "[redacted]"))
-	client := p.cfg.HTTPClient
-	if client == nil {
-		client = httputil.ClientForContext(ctx)
-	}
+	client := httputil.ResolveClient(ctx, p.cfg.HTTPClient)
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("openai evaluate: %w", err)

@@ -150,6 +150,10 @@ var (
 )
 
 func CreateImages(ctx context.Context, token, model, prompt string, count int, options jsonmap.JSONMap) ([]byte, []byte, error) {
+	return CreateImagesWithClient(ctx, nil, token, model, prompt, count, options)
+}
+
+func CreateImagesWithClient(ctx context.Context, httpClient *http.Client, token, model, prompt string, count int, options jsonmap.JSONMap) ([]byte, []byte, error) {
 	if model == "" {
 		model = GeminiModelImagen3
 	}
@@ -166,9 +170,9 @@ func CreateImages(ctx context.Context, token, model, prompt string, count int, o
 	)
 	switch geminiInput.Model {
 	case GeminiModelImagen3:
-		result, raw, err = geminiPredictImagen(ctx, token, geminiInput)
+		result, raw, err = geminiPredictImagen(ctx, httpClient, token, geminiInput)
 	case GeminiModelNanoBanana, GeminiModelNanoBananaPro, GeminiModelNanoBanana2, GeminiModelNanoBanana2_1, GeminiModelNanoBanana2Lite, GeminiModelNanoBanana3:
-		result, raw, err = geminiGenerateContentImages(ctx, token, geminiInput)
+		result, raw, err = geminiGenerateContentImages(ctx, httpClient, token, geminiInput)
 	default:
 		err = fmt.Errorf("%w: %s", errInvalidGeminiModel, geminiInput.Model)
 	}
@@ -180,6 +184,10 @@ func CreateImages(ctx context.Context, token, model, prompt string, count int, o
 }
 
 func EditImages(ctx context.Context, token, model, prompt string, images []InputImage, count int, options jsonmap.JSONMap) ([]byte, []byte, error) {
+	return EditImagesWithClient(ctx, nil, token, model, prompt, images, count, options)
+}
+
+func EditImagesWithClient(ctx context.Context, httpClient *http.Client, token, model, prompt string, images []InputImage, count int, options jsonmap.JSONMap) ([]byte, []byte, error) {
 	if model == "" {
 		model = GeminiModelNanoBanana2
 	}
@@ -195,7 +203,7 @@ func EditImages(ctx context.Context, token, model, prompt string, images []Input
 
 	switch geminiInput.Model {
 	case GeminiModelNanoBananaPro, GeminiModelNanoBanana2, GeminiModelNanoBanana2_1, GeminiModelNanoBanana2Lite, GeminiModelNanoBanana3:
-		result, raw, err := geminiGenerateContentImages(ctx, token, geminiInput)
+		result, raw, err := geminiGenerateContentImages(ctx, httpClient, token, geminiInput)
 		if err != nil {
 			return nil, raw, err
 		}
@@ -367,7 +375,7 @@ func normalizeResponseModalities(modalities []string) []string {
 	return out
 }
 
-func geminiPredictImagen(ctx context.Context, token string, geminiInput *GeminiCreateImagesInput) (*createImagesOutput, []byte, error) {
+func geminiPredictImagen(ctx context.Context, httpClient *http.Client, token string, geminiInput *GeminiCreateImagesInput) (*createImagesOutput, []byte, error) {
 	reqBody := map[string]any{
 		"instances": []map[string]any{{
 			"prompt": geminiInput.Prompt,
@@ -394,7 +402,7 @@ func geminiPredictImagen(ctx context.Context, token string, geminiInput *GeminiC
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("x-goog-api-key", token)
 
-	resp, err := httputil.ClientForContext(ctx).Do(req)
+	resp, err := httputil.ResolveClient(ctx, httpClient).Do(req)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to send request: %w", err)
 	}
@@ -439,7 +447,7 @@ func geminiPredictImagen(ctx context.Context, token string, geminiInput *GeminiC
 	return result, body, nil
 }
 
-func geminiGenerateContentImages(ctx context.Context, token string, geminiInput *GeminiCreateImagesInput) (*createImagesOutput, []byte, error) {
+func geminiGenerateContentImages(ctx context.Context, httpClient *http.Client, token string, geminiInput *GeminiCreateImagesInput) (*createImagesOutput, []byte, error) {
 	now := time.Now()
 	result := &createImagesOutput{
 		Created: int(now.Unix()),
@@ -452,7 +460,7 @@ func geminiGenerateContentImages(ctx context.Context, token string, geminiInput 
 	}
 
 	for i := 0; i < geminiInput.NumberOfImages; i++ {
-		resp, raw, err := geminiGenerateContentOnce(ctx, token, geminiInput.Model, geminiInput.Prompt, geminiInput.InputImages, modalities, geminiInput.AspectRatio, geminiInput.ImageSize)
+		resp, raw, err := geminiGenerateContentOnce(ctx, httpClient, token, geminiInput.Model, geminiInput.Prompt, geminiInput.InputImages, modalities, geminiInput.AspectRatio, geminiInput.ImageSize)
 		if err != nil {
 			return nil, raw, err
 		}
@@ -520,7 +528,7 @@ func geminiModalityTokens(details []geminiModalityTokenCount) (textTokens, image
 	return textTokens, imageTokens
 }
 
-func geminiGenerateContentOnce(ctx context.Context, token, model, prompt string, inputImages []InputImage, responseModalities []string, aspectRatio, imageSize string) (*geminiGenerateContentParsed, []byte, error) {
+func geminiGenerateContentOnce(ctx context.Context, httpClient *http.Client, token, model, prompt string, inputImages []InputImage, responseModalities []string, aspectRatio, imageSize string) (*geminiGenerateContentParsed, []byte, error) {
 	reqBody := buildGeminiGenerateContentRequestBody(prompt, inputImages, responseModalities, aspectRatio, imageSize)
 	jsonBody, err := json.Marshal(reqBody)
 	if err != nil {
@@ -539,7 +547,7 @@ func geminiGenerateContentOnce(ctx context.Context, token, model, prompt string,
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("x-goog-api-key", token)
 
-	resp, err := httputil.ClientForContext(ctx).Do(req)
+	resp, err := httputil.ResolveClient(ctx, httpClient).Do(req)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to send request: %w", err)
 	}
@@ -595,7 +603,7 @@ func geminiGenerateContentOnce(ctx context.Context, token, model, prompt string,
 				parsed.images = append(parsed.images, geminiGeneratedImage{data: part.InlineData.Data, mimeType: part.InlineData.MimeType})
 			}
 			if part.FileData.FileURI != "" {
-				img, mimeType, err := geminiDownloadImage(ctx, part.FileData.FileURI)
+				img, mimeType, err := geminiDownloadImage(ctx, httpClient, part.FileData.FileURI)
 				if err != nil {
 					return nil, body, err
 				}
@@ -653,13 +661,13 @@ func buildGeminiGenerateContentRequestBody(prompt string, inputImages []InputIma
 	}
 }
 
-func geminiDownloadImage(ctx context.Context, uri string) (string, string, error) {
+func geminiDownloadImage(ctx context.Context, httpClient *http.Client, uri string) (string, string, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", uri, nil)
 	if err != nil {
 		return "", "", err
 	}
 
-	resp, err := httputil.ClientForContext(ctx).Do(req)
+	resp, err := httputil.ResolveClient(ctx, httpClient).Do(req)
 	if err != nil {
 		return "", "", err
 	}

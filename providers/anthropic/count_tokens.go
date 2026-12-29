@@ -46,7 +46,7 @@ func (p *Provider) CountTokens(ctx context.Context, req *chat.Request) (*chat.To
 	headers.Set("x-api-key", p.cfg.APIKey)
 	headers.Set("anthropic-version", "2023-06-01")
 	httputil.ApplyHeaders(headers, p.cfg.Headers)
-	n, err := tokencount.Post(ctx, messagesURL(p.cfg.APIBase)+"/count_tokens", headers, payload, "input_tokens")
+	n, err := tokencount.Post(ctx, p.cfg.HTTPClient, messagesURL(p.cfg.APIBase)+"/count_tokens", headers, payload, "input_tokens")
 	if err != nil {
 		return nil, fmt.Errorf("anthropic CountTokens: %w", err)
 	}

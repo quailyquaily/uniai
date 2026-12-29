@@ -44,7 +44,7 @@ func (p *Provider) CountTokens(ctx context.Context, req *chat.Request) (*chat.To
 	headers := make(http.Header)
 	headers.Set("x-goog-api-key", p.cfg.APIKey)
 	httputil.ApplyHeaders(headers, p.cfg.Headers)
-	n, err := tokencount.Post(ctx, endpoint, headers, payload, "totalTokens")
+	n, err := tokencount.Post(ctx, p.cfg.HTTPClient, endpoint, headers, payload, "totalTokens")
 	if err != nil {
 		return nil, fmt.Errorf("gemini CountTokens: %w", err)
 	}

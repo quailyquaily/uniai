@@ -37,10 +37,7 @@ func (p *Provider) doSubscription(ctx context.Context, data []byte, debugFn chat
 		return nil, err
 	}
 	diag.LogText(p.cfg.Debug, debugFn, "claude_oauth.chat.request", string(data))
-	client := *httputil.ClientForContext(ctx)
-	if p.cfg.HTTPClient != nil {
-		client = *p.cfg.HTTPClient
-	}
+	client := *httputil.ResolveClient(ctx, p.cfg.HTTPClient)
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	for attempt := 0; attempt < 2; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, claudecode.MessagesURL, bytes.NewReader(data))

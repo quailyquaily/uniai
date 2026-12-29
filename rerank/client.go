@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/quailyquaily/uniai/internal/providers/jina"
@@ -12,6 +13,7 @@ import (
 type Config struct {
 	JinaAPIKey  string
 	JinaAPIBase string
+	HTTPClient  *http.Client
 }
 
 type Client struct {
@@ -38,7 +40,7 @@ func (c *Client) Rerank(ctx context.Context, opts ...Option) (*Result, error) {
 	)
 	switch provider {
 	case "jina":
-		respData, err = jina.Rerank(ctx, c.cfg.JinaAPIKey, c.cfg.JinaAPIBase, req.Model, req.Query, toJinaDocs(req.Documents), req.TopN, req.ReturnDocuments)
+		respData, err = jina.RerankWithClient(ctx, c.cfg.HTTPClient, c.cfg.JinaAPIKey, c.cfg.JinaAPIBase, req.Model, req.Query, toJinaDocs(req.Documents), req.TopN, req.ReturnDocuments)
 	default:
 		return nil, fmt.Errorf("unknown provider: %s", provider)
 	}

@@ -28,6 +28,10 @@ type jinaClassifyInput struct {
 }
 
 func Classify(ctx context.Context, token, base, model string, labels []string, inputs []ClassifyInput) ([]byte, error) {
+	return ClassifyWithClient(ctx, nil, token, base, model, labels, inputs)
+}
+
+func ClassifyWithClient(ctx context.Context, httpClient *http.Client, token, base, model string, labels []string, inputs []ClassifyInput) ([]byte, error) {
 	var (
 		data []byte
 		err  error
@@ -69,7 +73,7 @@ func Classify(ctx context.Context, token, base, model string, labels []string, i
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", token))
 
-	resp, err := httputil.ClientForContext(ctx).Do(req)
+	resp, err := httputil.ResolveClient(ctx, httpClient).Do(req)
 	if err != nil {
 		return nil, err
 	}

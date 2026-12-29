@@ -153,6 +153,8 @@ type SpeechParams struct {
 	Speed float64
 	// Options are deep-merged into the request body.
 	Options jsonmap.JSONMap
+	// HTTPClient overrides the default streaming HTTP client when non-nil.
+	HTTPClient *http.Client
 }
 
 // speechReservedOptions are body fields Speak sets from SpeechParams. ssml is
@@ -273,7 +275,11 @@ func Speak(ctx context.Context, apiKey, base string, params SpeechParams) (*Spee
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Request-Id", requestID)
 
-	resp, err := sameOriginClient(speechClient, req.URL).Do(req)
+	client := params.HTTPClient
+	if client == nil {
+		client = speechClient
+	}
+	resp, err := sameOriginClient(client, req.URL).Do(req)
 	if err != nil {
 		cancel()
 		if ctxErr := ctx.Err(); ctxErr != nil {

@@ -63,7 +63,7 @@ func main() {
 }
 ```
 
-TypeSafe 使用 `POST /v1/systemone` 和 Bearer API key。`TypeSafeAPIBase` 默认是 `https://api.typesafe.ai/v1`；客户端在 base 后追加 `/systemone`。可通过 `EvaluateHTTPClient` 指定原生请求的 HTTP client。[上游接口](https://docs.typesafe.ai/api)
+TypeSafe 使用 `POST /v1/systemone` 和 Bearer API key。`TypeSafeAPIBase` 默认是 `https://api.typesafe.ai/v1`；客户端在 base 后追加 `/systemone`。原生请求优先使用 `EvaluateHTTPClient`，未设置时回退到 `Config.HTTPClient`，再回退到默认 HTTP client。[上游接口](https://docs.typesafe.ai/api)
 
 ## 原生 OpenAI Decisions
 

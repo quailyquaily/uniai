@@ -26,22 +26,38 @@ type apiEnvelope struct {
 }
 
 func RunJSON(ctx context.Context, token, base, accountID, model string, payload any) (json.RawMessage, error) {
-	return RunJSONWithHeaders(ctx, token, base, accountID, model, nil, payload)
+	return RunJSONWithHeadersAndClient(ctx, nil, token, base, accountID, model, nil, payload)
+}
+
+func RunJSONWithClient(ctx context.Context, httpClient *http.Client, token, base, accountID, model string, payload any) (json.RawMessage, error) {
+	return RunJSONWithHeadersAndClient(ctx, httpClient, token, base, accountID, model, nil, payload)
 }
 
 func RunJSONWithHeaders(ctx context.Context, token, base, accountID, model string, headers map[string]string, payload any) (json.RawMessage, error) {
+	return RunJSONWithHeadersAndClient(ctx, nil, token, base, accountID, model, headers, payload)
+}
+
+func RunJSONWithHeadersAndClient(ctx context.Context, httpClient *http.Client, token, base, accountID, model string, headers map[string]string, payload any) (json.RawMessage, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
 	}
-	return RunWithHeaders(ctx, token, base, accountID, model, headers, "application/json", body)
+	return RunWithHeadersAndClient(ctx, httpClient, token, base, accountID, model, headers, "application/json", body)
 }
 
 func Run(ctx context.Context, token, base, accountID, model, contentType string, body []byte) (json.RawMessage, error) {
-	return RunWithHeaders(ctx, token, base, accountID, model, nil, contentType, body)
+	return RunWithHeadersAndClient(ctx, nil, token, base, accountID, model, nil, contentType, body)
+}
+
+func RunWithClient(ctx context.Context, httpClient *http.Client, token, base, accountID, model, contentType string, body []byte) (json.RawMessage, error) {
+	return RunWithHeadersAndClient(ctx, httpClient, token, base, accountID, model, nil, contentType, body)
 }
 
 func RunWithHeaders(ctx context.Context, token, base, accountID, model string, headers map[string]string, contentType string, body []byte) (json.RawMessage, error) {
+	return RunWithHeadersAndClient(ctx, nil, token, base, accountID, model, headers, contentType, body)
+}
+
+func RunWithHeadersAndClient(ctx context.Context, httpClient *http.Client, token, base, accountID, model string, headers map[string]string, contentType string, body []byte) (json.RawMessage, error) {
 	url, err := buildRunURL(base, accountID, model)
 	if err != nil {
 		return nil, err
@@ -59,7 +75,7 @@ func RunWithHeaders(ctx context.Context, token, base, accountID, model string, h
 	}
 	httputil.ApplyHeaders(req.Header, headers)
 
-	resp, err := httputil.ClientForContext(ctx).Do(req)
+	resp, err := httputil.ResolveClient(ctx, httpClient).Do(req)
 	if err != nil {
 		return nil, err
 	}

@@ -38,6 +38,10 @@ type jinaCreateEmbeddingsClipInput struct {
 }
 
 func CreateEmbeddings(ctx context.Context, token, base, model string, inputs []EmbeddingInput, options jsonmap.JSONMap) ([]byte, error) {
+	return CreateEmbeddingsWithClient(ctx, nil, token, base, model, inputs, options)
+}
+
+func CreateEmbeddingsWithClient(ctx context.Context, httpClient *http.Client, token, base, model string, inputs []EmbeddingInput, options jsonmap.JSONMap) ([]byte, error) {
 	var (
 		data []byte
 		err  error
@@ -68,7 +72,7 @@ func CreateEmbeddings(ctx context.Context, token, base, model string, inputs []E
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", token))
 
-	resp, err := httputil.ClientForContext(ctx).Do(req)
+	resp, err := httputil.ResolveClient(ctx, httpClient).Do(req)
 	if err != nil {
 		return nil, err
 	}

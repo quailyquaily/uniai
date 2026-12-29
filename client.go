@@ -3,6 +3,7 @@ package uniai
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/quailyquaily/uniai/audio"
@@ -56,6 +57,7 @@ func New(cfg Config) *Client {
 			CloudflareAccountID: cfg.CloudflareAccountID,
 			CloudflareAPIToken:  cfg.CloudflareAPIToken,
 			CloudflareAPIBase:   cfg.CloudflareAPIBase,
+			HTTPClient:          cfg.HTTPClient,
 		}),
 		imageClient: image.New(image.Config{
 			OpenAIAPIKey:        cfg.OpenAIAPIKey,
@@ -64,14 +66,17 @@ func New(cfg Config) *Client {
 			CloudflareAccountID: cfg.CloudflareAccountID,
 			CloudflareAPIToken:  cfg.CloudflareAPIToken,
 			CloudflareAPIBase:   cfg.CloudflareAPIBase,
+			HTTPClient:          cfg.HTTPClient,
 		}),
 		rerankClient: rerank.New(rerank.Config{
 			JinaAPIKey:  cfg.JinaAPIKey,
 			JinaAPIBase: cfg.JinaAPIBase,
+			HTTPClient:  cfg.HTTPClient,
 		}),
 		classifyClient: classify.New(classify.Config{
 			JinaAPIKey:  cfg.JinaAPIKey,
 			JinaAPIBase: cfg.JinaAPIBase,
+			HTTPClient:  cfg.HTTPClient,
 		}),
 		audioClient: audio.New(audio.Config{
 			OpenAIAPIKey:        cfg.OpenAIAPIKey,
@@ -83,6 +88,7 @@ func New(cfg Config) *Client {
 			DoubaoSpeechAPIBase: cfg.DoubaoSpeechAPIBase,
 			MiniMaxAPIKey:       cfg.MiniMaxAPIKey,
 			MiniMaxAPIBase:      cfg.MiniMaxAPIBase,
+			HTTPClient:          cfg.HTTPClient,
 			EstimateCost:        estimateAudioCost,
 		}),
 	}
@@ -273,6 +279,13 @@ func (c *Client) resolveChatRequestedModel(providerName string, req *chat.Reques
 	}
 }
 
+func (c *Client) subscriptionHTTPClient() *http.Client {
+	if c.cfg.SubscriptionHTTPClient != nil {
+		return c.cfg.SubscriptionHTTPClient
+	}
+	return c.cfg.HTTPClient
+}
+
 func (c *Client) chatOnce(ctx context.Context, providerName string, req *chat.Request) (*chat.Result, error) {
 	switch providerName {
 	case "openai", "deepseek", "deepseek_cn", "xai", "groq", "meta", "ark":
@@ -295,6 +308,8 @@ func (c *Client) chatOnce(ctx context.Context, providerName string, req *chat.Re
 			BaseURL:      base,
 			DefaultModel: c.cfg.OpenAIModel,
 			Headers:      c.cfg.ChatHeaders,
+			HTTPClient:   c.cfg.HTTPClient,
+			MaxRetries:   c.cfg.MaxRetries,
 			Debug:        c.cfg.Debug,
 			Ark:          providerName == "ark",
 		})
@@ -309,7 +324,8 @@ func (c *Client) chatOnce(ctx context.Context, providerName string, req *chat.Re
 				CredentialSource: c.cfg.CodexSubscription,
 				DefaultModel:     c.cfg.OpenAIModel,
 				Headers:          c.cfg.ChatHeaders,
-				HTTPClient:       c.cfg.SubscriptionHTTPClient,
+				HTTPClient:       c.subscriptionHTTPClient(),
+				MaxRetries:       c.cfg.MaxRetries,
 				Debug:            c.cfg.Debug,
 			})
 			if err != nil {
@@ -324,6 +340,8 @@ func (c *Client) chatOnce(ctx context.Context, providerName string, req *chat.Re
 			BaseURL:      c.cfg.OpenAIAPIBase,
 			DefaultModel: c.cfg.OpenAIModel,
 			Headers:      c.cfg.ChatHeaders,
+			HTTPClient:   c.cfg.HTTPClient,
+			MaxRetries:   c.cfg.MaxRetries,
 			Debug:        c.cfg.Debug,
 			OpenAICodex:  providerName == "openai_codex",
 		})
@@ -337,7 +355,8 @@ func (c *Client) chatOnce(ctx context.Context, providerName string, req *chat.Re
 			CredentialSource: c.cfg.XAISubscription,
 			DefaultModel:     c.cfg.OpenAIModel,
 			Headers:          c.cfg.ChatHeaders,
-			HTTPClient:       c.cfg.SubscriptionHTTPClient,
+			HTTPClient:       c.subscriptionHTTPClient(),
+			MaxRetries:       c.cfg.MaxRetries,
 			Debug:            c.cfg.Debug,
 		})
 		if err != nil {
@@ -351,6 +370,8 @@ func (c *Client) chatOnce(ctx context.Context, providerName string, req *chat.Re
 			BaseURL:      resolveSakanaAPIBase(c.cfg.OpenAIAPIBase),
 			DefaultModel: c.cfg.OpenAIModel,
 			Headers:      c.cfg.ChatHeaders,
+			HTTPClient:   c.cfg.HTTPClient,
+			MaxRetries:   c.cfg.MaxRetries,
 			Debug:        c.cfg.Debug,
 		})
 		if err != nil {
@@ -372,6 +393,7 @@ func (c *Client) chatOnce(ctx context.Context, providerName string, req *chat.Re
 			BaseURL:      c.cfg.GeminiAPIBase,
 			DefaultModel: geminiModel,
 			Headers:      c.cfg.ChatHeaders,
+			HTTPClient:   c.cfg.HTTPClient,
 			Debug:        c.cfg.Debug,
 		})
 		if err != nil {
@@ -386,6 +408,8 @@ func (c *Client) chatOnce(ctx context.Context, providerName string, req *chat.Re
 			Deployment: c.cfg.AzureOpenAIModel,
 			APIVersion: c.cfg.AzureOpenAIAPIVersion,
 			Headers:    c.cfg.ChatHeaders,
+			HTTPClient: c.cfg.HTTPClient,
+			MaxRetries: c.cfg.MaxRetries,
 			Debug:      c.cfg.Debug,
 		})
 		if err != nil {
@@ -401,7 +425,7 @@ func (c *Client) chatOnce(ctx context.Context, providerName string, req *chat.Re
 			CredentialSource: c.cfg.ClaudeSubscription,
 			DefaultModel:     c.cfg.AnthropicModel,
 			Headers:          c.cfg.ChatHeaders,
-			HTTPClient:       c.cfg.SubscriptionHTTPClient,
+			HTTPClient:       c.subscriptionHTTPClient(),
 			ClaudeCode:       c.cfg.ClaudeCode,
 			Debug:            c.cfg.Debug,
 		})
@@ -413,6 +437,7 @@ func (c *Client) chatOnce(ctx context.Context, providerName string, req *chat.Re
 			APIBase:      c.cfg.AnthropicAPIBase,
 			DefaultModel: c.cfg.AnthropicModel,
 			Headers:      c.cfg.ChatHeaders,
+			HTTPClient:   c.cfg.HTTPClient,
 			Debug:        c.cfg.Debug,
 		})
 		return p.Chat(ctx, req)
@@ -426,6 +451,7 @@ func (c *Client) chatOnce(ctx context.Context, providerName string, req *chat.Re
 			APIBase:      resolveMiniMaxAPIBase(c.cfg.MiniMaxAPIBase),
 			DefaultModel: c.cfg.MiniMaxModel,
 			Headers:      c.cfg.ChatHeaders,
+			HTTPClient:   c.cfg.HTTPClient,
 			Debug:        c.cfg.Debug,
 		})
 		return p.Chat(ctx, req)
@@ -438,17 +464,20 @@ func (c *Client) chatOnce(ctx context.Context, providerName string, req *chat.Re
 			AwsRegion:       c.cfg.AwsRegion,
 			ModelArn:        c.cfg.AwsBedrockModelArn,
 			Headers:         c.cfg.ChatHeaders,
+			HTTPClient:      c.cfg.HTTPClient,
+			MaxRetries:      c.cfg.MaxRetries,
 			Debug:           c.cfg.Debug,
 		})
 		return p.Chat(ctx, req)
 
 	case "cloudflare":
 		p, err := cloudflare.New(cloudflare.Config{
-			AccountID: c.cfg.CloudflareAccountID,
-			APIToken:  c.cfg.CloudflareAPIToken,
-			APIBase:   c.cfg.CloudflareAPIBase,
-			Headers:   c.cfg.ChatHeaders,
-			Debug:     c.cfg.Debug,
+			AccountID:  c.cfg.CloudflareAccountID,
+			APIToken:   c.cfg.CloudflareAPIToken,
+			APIBase:    c.cfg.CloudflareAPIBase,
+			Headers:    c.cfg.ChatHeaders,
+			HTTPClient: c.cfg.HTTPClient,
+			Debug:      c.cfg.Debug,
 		})
 		if err != nil {
 			return nil, err

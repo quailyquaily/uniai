@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -26,6 +27,8 @@ type Config struct {
 	AwsRegion       string
 	ModelArn        string
 	Headers         map[string]string
+	HTTPClient      *http.Client
+	MaxRetries      *int
 	Debug           bool
 }
 
@@ -76,6 +79,16 @@ func New(cfg Config) *Provider {
 	awsCfg := aws.Config{
 		Region:      region,
 		Credentials: credentials.NewStaticCredentialsProvider(cfg.AwsKey, cfg.AwsSecret, cfg.AwsSessionToken),
+	}
+	if cfg.HTTPClient != nil {
+		awsCfg.HTTPClient = cfg.HTTPClient
+	}
+	if cfg.MaxRetries != nil {
+		if *cfg.MaxRetries <= 0 {
+			awsCfg.Retryer = func() aws.Retryer { return aws.NopRetryer{} }
+		} else {
+			awsCfg.RetryMaxAttempts = *cfg.MaxRetries + 1
+		}
 	}
 	return &Provider{
 		client:   bedrockRuntimeClientAdapter{client: bedrockruntime.NewFromConfig(awsCfg)},

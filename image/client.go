@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/quailyquaily/uniai/internal/providers/cloudflare"
@@ -18,6 +19,7 @@ type Config struct {
 	CloudflareAccountID string
 	CloudflareAPIToken  string
 	CloudflareAPIBase   string
+	HTTPClient          *http.Client
 }
 
 type Client struct {
@@ -45,11 +47,11 @@ func (c *Client) Create(ctx context.Context, opts ...Option) (*Result, error) {
 	)
 	switch provider {
 	case "openai":
-		respData, rawData, err = openai.CreateImages(ctx, c.cfg.OpenAIAPIKey, c.cfg.OpenAIAPIBase, req.Model, req.Prompt, req.Count, req.Options.OpenAI)
+		respData, rawData, err = openai.CreateImagesWithClient(ctx, c.cfg.HTTPClient, c.cfg.OpenAIAPIKey, c.cfg.OpenAIAPIBase, req.Model, req.Prompt, req.Count, req.Options.OpenAI)
 	case "gemini":
-		respData, rawData, err = gemini.CreateImages(ctx, c.cfg.GeminiAPIKey, req.Model, req.Prompt, req.Count, req.Options.Gemini)
+		respData, rawData, err = gemini.CreateImagesWithClient(ctx, c.cfg.HTTPClient, c.cfg.GeminiAPIKey, req.Model, req.Prompt, req.Count, req.Options.Gemini)
 	case "cloudflare":
-		respData, rawData, err = cloudflare.CreateImages(ctx, c.cfg.CloudflareAPIToken, c.cfg.CloudflareAPIBase, c.cfg.CloudflareAccountID, req.Model, req.Prompt, req.Count, req.Options.Cloudflare)
+		respData, rawData, err = cloudflare.CreateImagesWithClient(ctx, c.cfg.HTTPClient, c.cfg.CloudflareAPIToken, c.cfg.CloudflareAPIBase, c.cfg.CloudflareAccountID, req.Model, req.Prompt, req.Count, req.Options.Cloudflare)
 	default:
 		return nil, fmt.Errorf("unknown provider: %s", provider)
 	}
@@ -85,9 +87,9 @@ func (c *Client) Edit(ctx context.Context, opts ...ImageEditOption) (*Result, er
 	)
 	switch provider {
 	case "openai":
-		respData, rawData, err = openai.EditImages(ctx, c.cfg.OpenAIAPIKey, c.cfg.OpenAIAPIBase, req.Model, req.Prompt, toOpenAIInputImages(req.Images), req.Count, req.Options.OpenAI)
+		respData, rawData, err = openai.EditImagesWithClient(ctx, c.cfg.HTTPClient, c.cfg.OpenAIAPIKey, c.cfg.OpenAIAPIBase, req.Model, req.Prompt, toOpenAIInputImages(req.Images), req.Count, req.Options.OpenAI)
 	case "gemini":
-		respData, rawData, err = gemini.EditImages(ctx, c.cfg.GeminiAPIKey, req.Model, req.Prompt, toGeminiInputImages(req.Images), req.Count, req.Options.Gemini)
+		respData, rawData, err = gemini.EditImagesWithClient(ctx, c.cfg.HTTPClient, c.cfg.GeminiAPIKey, req.Model, req.Prompt, toGeminiInputImages(req.Images), req.Count, req.Options.Gemini)
 	case "cloudflare":
 		return nil, fmt.Errorf("cloudflare image edit is not supported")
 	default:
