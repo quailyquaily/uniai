@@ -212,6 +212,74 @@ func TestHTTPErrorRedactsCredentialsInMessageAndCodeWithoutMutatingFields(t *tes
 			wantExact: "openai: HTTP 400 invalid_api_key: Unsupported parameter: 'max_completion_tokens' exceeds 128000 tokens; task-submission mask-based Basic authentication is required",
 		},
 		{
+			name: "go http.Header map with authorization bearer featureless token",
+			err: HTTPError{
+				Provider:   "openai",
+				StatusCode: 401,
+				Message:    "rejected map[Authorization:[Bearer opaque_gateway_key_123]]",
+			},
+			forbidden: []string{"opaque_gateway_key_123", "Bearer", "Authorization"},
+			wantExact: "openai: HTTP 401 rejected map[[redacted]]",
+		},
+		{
+			name: "go http.Header map with x-api-key and multiple headers and multi-value slices",
+			err: HTTPError{
+				Provider:   "openai_resp",
+				StatusCode: 401,
+				Code:       "unauthorized",
+				Param:      "model",
+				Message:    "rejected map[Accept:[application/json] Authorization:[Bearer opaque_tok_alpha Bearer opaque_tok_beta] Proxy-Authorization:[Basic opaque_proxy_gamma] X-Api-Key:[opaque_xkey_delta opaque_xkey_epsilon] Custom-Api-Key:[opaque_custom_zeta] User-Agent:[uniai-test/1.0]]",
+			},
+			forbidden: []string{
+				"opaque_tok_alpha", "opaque_tok_beta", "opaque_proxy_gamma",
+				"opaque_xkey_delta", "opaque_xkey_epsilon", "opaque_custom_zeta",
+				"Bearer", "Basic", "Authorization", "X-Api-Key", "Custom-Api-Key",
+			},
+			wantExact: "openai_resp: HTTP 401 unauthorized: rejected map[Accept:[application/json] [redacted] [redacted] [redacted] [redacted] User-Agent:[uniai-test/1.0]]",
+		},
+		{
+			name: "bracket-separated token lists and json/go-syntax header arrays",
+			err: HTTPError{
+				Provider:   "openai",
+				StatusCode: 403,
+				Message:    `bad headers http.Header{"Authorization":[]string{"Bearer goslice_opaque_1", "Bearer goslice_opaque_2"}, "X-Api-Key":[]string{"goslice_opaque_3"}} json={"Authorization": ["Bearer json_opaque_4"], "x-api-key": ["json]bracket_opaque_5", "json_opaque_6"]} tokens=[list_opaque_7, list_opaque_8] api_keys: [list_opaque_9, list_opaque_10] [Bearer slice_opaque_11, slice_opaque_12] [Bearer slice_opaque_13 slice_opaque_14] [Authorization][Bearer][adj_opaque_15] [X-Api-Key][adj_opaque_16] [Bearer][adj_opaque_17]`,
+			},
+			forbidden: []string{
+				"goslice_opaque_1", "goslice_opaque_2", "goslice_opaque_3",
+				"json_opaque_4", "json]bracket_opaque_5", "json_opaque_6",
+				"list_opaque_7", "list_opaque_8", "list_opaque_9", "list_opaque_10",
+				"slice_opaque_11", "slice_opaque_12", "slice_opaque_13", "slice_opaque_14",
+				"adj_opaque_15", "adj_opaque_16", "adj_opaque_17",
+				"Bearer", "Authorization", "X-Api-Key",
+			},
+		},
+		{
+			name: "authorization bearer without brackets and featureless opaque tokens after auth keywords",
+			err: HTTPError{
+				Provider:   "openai",
+				StatusCode: 401,
+				Message:    "Authorization: Bearer plainfeaturelessauth; X-Api-Key: Bearer xapikeybeareropaque; Bearer plainfeaturelessbearer; Bearer \"quotedopaque\"; Bearer 'singleopaque'; Bearer " + "`backtickopaque`" + "; Bearer <angleopaque>; Basic opaque_basic_cred; ApiKey opaque_apikey_cred; Api-Key opaque_hyphen_cred; Token opaque_tok_scheme_99; DPoP plainfeaturelessdpop; API key 'quoted_api_key_secret'; token \"quoted_tok_secret\"; https://gw.example/v1?key=query_opaque_secret&model=gpt-5",
+			},
+			forbidden: []string{
+				"plainfeaturelessauth", "xapikeybeareropaque", "plainfeaturelessbearer",
+				"quotedopaque", "singleopaque", "backtickopaque", "angleopaque",
+				"opaque_basic_cred", "opaque_apikey_cred", "opaque_hyphen_cred",
+				"opaque_tok_scheme_99", "plainfeaturelessdpop",
+				"quoted_api_key_secret", "quoted_tok_secret", "query_opaque_secret",
+			},
+		},
+		{
+			name: "secret split across code and bracketed featureless message",
+			err: HTTPError{
+				Provider:   "openai",
+				StatusCode: 401,
+				Code:       "X-Api-Key",
+				Message:    "[split_bracket_opaque_secret]",
+			},
+			forbidden: []string{"split_bracket_opaque_secret", "X-Api-Key"},
+			wantExact: "openai: HTTP 401 [redacted]",
+		},
+		{
 			name: "invalid_authorization code without echoed credential stays intact",
 			err: HTTPError{
 				Provider:   "openai",
@@ -316,6 +384,33 @@ func TestHTTPErrorBoundsOversizedMessageAndCodeOnRuneBoundaries(t *testing.T) {
 		}
 		if err.Message != origMsg {
 			t.Fatalf("Message field mutated")
+		}
+	})
+
+	t.Run("oversized echoed header map with featureless tokens stays redacted and bounded", func(t *testing.T) {
+		manyTokens := strings.Repeat("opaque_list_tok_98765 ", 300)
+		origMsg := "rejected map[Authorization:[Bearer " + manyTokens + "] X-Api-Key:[opaque_tail_key_54321]] " + strings.Repeat("pad", 400)
+		err := &HTTPError{
+			Provider:   "openai",
+			StatusCode: 401,
+			Code:       "auth_failed",
+			Param:      "headers",
+			Message:    origMsg,
+		}
+		got := err.Error()
+		if !utf8.ValidString(got) {
+			t.Fatalf("Error() produced invalid UTF-8: %q", got)
+		}
+		for _, forbidden := range []string{"opaque_list_tok_98765", "opaque_tail_key_54321", "Bearer", "Authorization", "X-Api-Key"} {
+			if strings.Contains(got, forbidden) {
+				t.Fatalf("Error() leaked %q in %q", forbidden, got)
+			}
+		}
+		if runes := utf8.RuneCountInString(got); runes > maxHTTPErrorProviderRunes+maxHTTPErrorDetailRunes+16 {
+			t.Fatalf("Error() rune count = %d exceeds bound", runes)
+		}
+		if err.Message != origMsg || err.Param != "headers" || err.Code != "auth_failed" {
+			t.Fatalf("structured fields mutated after Error()")
 		}
 	})
 }

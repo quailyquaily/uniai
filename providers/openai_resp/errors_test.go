@@ -2,12 +2,15 @@ package openairesp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	openai "github.com/openai/openai-go/v3"
 	"github.com/quailyquaily/uniai/chat"
@@ -65,6 +68,61 @@ func TestResponsesHTTPErrorContract(t *testing.T) {
 		var sdkErr *openai.Error
 		if !errors.As(err, &sdkErr) || sdkErr.StatusCode != http.StatusBadRequest || sdkErr.Param != "top_k" {
 			t.Fatalf("expected *openai.Error via errors.As, got %+v", sdkErr)
+		}
+	})
+
+	t.Run("gateway echoing Go http.Header map with featureless opaque keys", func(t *testing.T) {
+		longTail := strings.Repeat("Q", 1024)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			echoHeader := http.Header{
+				"Authorization": r.Header.Values("Authorization"),
+				"X-Api-Key":     r.Header.Values("X-Api-Key"),
+			}
+			msgBytes, _ := json.Marshal(fmt.Sprintf("rejected %v %s", echoHeader, longTail))
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"error":{"code":"gateway_header_rejected","message":`+string(msgBytes)+`,"param":"reasoning.effort","type":"authentication_error"}}`)
+		}))
+		t.Cleanup(srv.Close)
+
+		zero := 0
+		p, err := New(Config{
+			APIKey:       "opaque_gateway_key_123",
+			BaseURL:      srv.URL + "/v1",
+			DefaultModel: "gpt-5.4",
+			Headers:      map[string]string{"X-Api-Key": "opaque_x_api_key_456"},
+			HTTPClient:   srv.Client(),
+			MaxRetries:   &zero,
+		})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+
+		for _, streaming := range []bool{false, true} {
+			req := &chat.Request{Messages: []chat.Message{chat.User("hello")}}
+			if streaming {
+				req.Options.OnStream = func(chat.StreamEvent) error { return nil }
+			}
+			_, err := p.Chat(context.Background(), req)
+			if err == nil {
+				t.Fatalf("streaming=%t: expected error", streaming)
+			}
+			rendered := fmt.Sprintf("%v", err)
+			for _, forbidden := range []string{"opaque_gateway_key_123", "opaque_x_api_key_456", "Bearer", "Authorization", "X-Api-Key", longTail} {
+				if strings.Contains(rendered, forbidden) {
+					t.Fatalf("streaming=%t: %%v leaked %q: %q", streaming, forbidden, rendered)
+				}
+			}
+			if runes := utf8.RuneCountInString(rendered); runes > 600 {
+				t.Fatalf("streaming=%t: rendered length %d runes exceeds bound", streaming, runes)
+			}
+			var httpErr *chat.HTTPError
+			if !errors.As(err, &httpErr) {
+				t.Fatalf("streaming=%t: expected *chat.HTTPError, got %T", streaming, err)
+			}
+			if httpErr.Param != "reasoning.effort" || !strings.Contains(httpErr.Message, "opaque_gateway_key_123") || !strings.Contains(httpErr.Message, "opaque_x_api_key_456") {
+				t.Fatalf("streaming=%t: structured fields not preserved: %+v", streaming, httpErr)
+			}
 		}
 	})
 
