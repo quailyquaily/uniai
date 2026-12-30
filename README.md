@@ -1007,7 +1007,7 @@ Covered routes and transition behavior:
 
 Contract semantics:
 
-- `HTTPError.Error()` formats `<provider>: HTTP <status> [<code>: ]<message>` (safe on zero or `nil` values) and never includes `Body` or credentials.
+- `HTTPError.Error()` formats `<provider>: HTTP <status> [<code>: ]<message>` (safe on zero or `nil` values), redacts credential-shaped substrings echoed in `Code` or `Message`, caps the rendered `Code`/`Message` detail at 512 UTF-8 runes (`Code` at 128 runes) while keeping the struct fields intact for parameter recovery, and never includes `Body`.
 - `Body` is an independent copy capped at `uniai.MaxHTTPErrorBodyBytes` (`chat.MaxHTTPErrorBodyBytes`, `64 KiB`, no separate truncation flag; longer error bodies are truncated to 64 KiB, and `Body` is `nil` when unavailable). It prefers `sdkErr.RawJSON()` and falls back to a bounded non-draining read of `Response.Body` only when `RawJSON()` is empty (for example, HTML or plain-text gateway errors).
 - `Code`, `Param`, `Type`, and `Message` may be empty on non-JSON or non-standard upstream error payloads where only `StatusCode` and `Body` are populated.
 - `RetryAfter` preserves the `Retry-After` response header when present, falling back to `Retry-After-Ms` (normalized with an `ms` suffix when numeric).

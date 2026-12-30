@@ -72,6 +72,35 @@ func TestChatHTTPErrorContractBlockingAndStreaming(t *testing.T) {
 		}
 	})
 
+	t.Run("gateway echoing credential and oversized text in structured message", func(t *testing.T) {
+		longTail := strings.Repeat("Z", 2048)
+		p := newErrorTestProvider(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"error":{"code":"auth_rejected_sk-code-secret99","message":"Upstream rejected `+r.Header.Get("Authorization")+` with api_key=gw_raw_secret_42 `+longTail+`","param":"api_key","type":"authentication_error"}}`)
+		})
+
+		_, err := p.Chat(context.Background(), &chat.Request{
+			Messages: []chat.Message{chat.User("hello")},
+		})
+		if err == nil {
+			t.Fatal("expected error")
+		}
+		rendered := err.Error()
+		for _, forbidden := range []string{"sk-openai-secret-key", "sk-code-secret99", "gw_raw_secret_42", "Bearer", longTail} {
+			if strings.Contains(rendered, forbidden) {
+				t.Fatalf("Error() leaked %q: %q", forbidden, rendered)
+			}
+		}
+		var httpErr *chat.HTTPError
+		if !errors.As(err, &httpErr) {
+			t.Fatalf("expected *chat.HTTPError, got %T", err)
+		}
+		if !strings.Contains(httpErr.Message, "sk-openai-secret-key") || !strings.Contains(httpErr.Message, longTail) || !strings.Contains(httpErr.Code, "sk-code-secret99") {
+			t.Fatalf("structured fields must remain intact for recovery: Code=%q len(Message)=%d", httpErr.Code, len(httpErr.Message))
+		}
+	})
+
 	t.Run("blocking 429 Retry-After", func(t *testing.T) {
 		p := newErrorTestProvider(t, func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
