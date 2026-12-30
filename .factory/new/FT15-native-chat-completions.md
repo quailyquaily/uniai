@@ -15,3 +15,7 @@ Replace SDK request conversion, sending and accumulation in providers/openai, pr
 Define and document the replacement Raw representation for results and events. Update pricing_ark.go in the same change so nonstandard service tiers stay unpriced for both response modes. Check subscriptionproxy consumers. Compare captured requests, event order, finish reasons, usage, refusals and errors offline. Keep the public chat/openai adapter usable and leave Responses intact.
 
 Use offline fixtures only. Run go vet ./... and go test ./... from the module root. Preserve unrelated configuration and dependency changes.
+
+## factory · 2026-12-31 08:58
+
+The owner explicitly waived the downstream migration prerequisite above. Downstream consumers pin their uniai versions. Proceed with implementation and release independently of mistermorph FT411. The uniai prerequisites have shipped. Preserve the public chat.HTTPError contract and document Raw changes for consumers upgrading later.
