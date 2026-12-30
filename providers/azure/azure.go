@@ -4,9 +4,10 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
 
 	openai "github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/azure"
 	"github.com/openai/openai-go/v3/option"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/internal/diag"
@@ -45,9 +46,15 @@ func New(cfg Config) (*Provider, error) {
 	if apiVersion == "" {
 		apiVersion = azureAPIVersion
 	}
+	baseURL, routingMiddleware, err := buildAzureRouting(cfg.Endpoint, cfg.Deployment, apiVersion)
+	if err != nil {
+		return nil, err
+	}
 	opts := []option.RequestOption{
-		azure.WithEndpoint(cfg.Endpoint, apiVersion),
-		azure.WithAPIKey(cfg.APIKey),
+		option.WithBaseURL(baseURL),
+		option.WithHeaderDel("Authorization"),
+		option.WithHeader("Api-Key", cfg.APIKey),
+		option.WithMiddleware(routingMiddleware),
 	}
 	if cfg.HTTPClient != nil {
 		opts = append(opts, option.WithHTTPClient(cfg.HTTPClient))
@@ -64,6 +71,97 @@ func New(cfg Config) (*Provider, error) {
 		deployment: cfg.Deployment,
 		debug:      cfg.Debug,
 	}, nil
+}
+
+func buildAzureRouting(rawEndpoint, deployment, apiVersion string) (string, option.Middleware, error) {
+	parsed, err := url.Parse(rawEndpoint)
+	if err != nil {
+		return "", nil, fmt.Errorf("azure openai endpoint %q: %w", rawEndpoint, err)
+	}
+	if parsed.User != nil {
+		return "", nil, fmt.Errorf("azure openai endpoint: URL credentials are not allowed")
+	}
+	if parsed.Scheme == "" || parsed.Host == "" || parsed.Opaque != "" {
+		return "", nil, fmt.Errorf("azure openai endpoint %q: scheme and host are required", rawEndpoint)
+	}
+
+	endpointQuery := parsed.Query()
+	escapedPrefix := strings.TrimRight(parsed.EscapedPath(), "/")
+	basePath, baseRawPath, err := parseEscapedPath(escapedPrefix + "/")
+	if err != nil {
+		return "", nil, fmt.Errorf("azure openai endpoint %q: %w", rawEndpoint, err)
+	}
+	normalizedBase := &url.URL{
+		Scheme:  parsed.Scheme,
+		Host:    parsed.Host,
+		Path:    basePath,
+		RawPath: baseRawPath,
+	}
+
+	resolvedChat, err := normalizedBase.Parse("chat/completions")
+	if err != nil {
+		return "", nil, fmt.Errorf("azure openai endpoint %q: %w", rawEndpoint, err)
+	}
+	expectedChatPath := resolvedChat.EscapedPath()
+	normalizedPrefix := strings.TrimSuffix(expectedChatPath, "/chat/completions")
+	targetEscapedPath := normalizedPrefix + "/openai/deployments/" + escapePathSegment(deployment) + "/chat/completions"
+	targetPath, targetRawPath, err := parseEscapedPath(targetEscapedPath)
+	if err != nil {
+		return "", nil, fmt.Errorf("azure openai deployment %q: %w", deployment, err)
+	}
+
+	middleware := func(req *http.Request, next option.MiddlewareNext) (*http.Response, error) {
+		if req.URL == nil {
+			return nil, fmt.Errorf("azure openai request URL is nil")
+		}
+		if gotPath := req.URL.EscapedPath(); gotPath != expectedChatPath {
+			return nil, fmt.Errorf("azure openai unexpected request path %q (want %q)", gotPath, expectedChatPath)
+		}
+
+		clonedURL := *req.URL
+		clonedURL.Path = targetPath
+		clonedURL.RawPath = targetRawPath
+
+		q := clonedURL.Query()
+		for key, values := range endpointQuery {
+			if _, exists := q[key]; !exists {
+				q[key] = append([]string(nil), values...)
+			}
+		}
+		// An explicit non-empty api-version on the endpoint (or request) query
+		// wins over the configured version; otherwise set apiVersion. Normalize
+		// to a single value so duplicate api-version parameters are never sent.
+		if existing := q.Get("api-version"); existing != "" {
+			q.Set("api-version", existing)
+		} else {
+			q.Set("api-version", apiVersion)
+		}
+		clonedURL.RawQuery = q.Encode()
+		req.URL = &clonedURL
+
+		return next(req)
+	}
+
+	return normalizedBase.String(), middleware, nil
+}
+
+func escapePathSegment(segment string) string {
+	switch segment {
+	case ".":
+		return "%2E"
+	case "..":
+		return "%2E%2E"
+	default:
+		return url.PathEscape(segment)
+	}
+}
+
+func parseEscapedPath(escapedPath string) (string, string, error) {
+	parsed, err := url.Parse("https://example.invalid" + escapedPath)
+	if err != nil {
+		return "", "", err
+	}
+	return parsed.Path, parsed.RawPath, nil
 }
 
 func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, error) {
