@@ -9,12 +9,12 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/openai/openai-go/v3/packages/ssestream"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/internal/anthropicstream"
 	"github.com/quailyquaily/uniai/internal/diag"
 	"github.com/quailyquaily/uniai/internal/httputil"
 	"github.com/quailyquaily/uniai/internal/modelcompat"
+	"github.com/quailyquaily/uniai/internal/sse"
 	"github.com/quailyquaily/uniai/jsonmap"
 	"github.com/quailyquaily/uniai/subscription"
 	"github.com/quailyquaily/uniai/subscription/claude/claudecode"
@@ -820,7 +820,7 @@ type sseMessageDelta struct {
 }
 
 func (p *Provider) chatStream(body io.Reader, reasoningDetails bool, onStream chat.OnStreamFunc) (*chat.Result, error) {
-	decoder := ssestream.NewDecoder(&http.Response{Body: io.NopCloser(body)})
+	reader := sse.NewReader(body)
 
 	var (
 		id            string
@@ -868,8 +868,8 @@ func (p *Provider) chatStream(body io.Reader, reasoningDetails bool, onStream ch
 
 	stopped := false
 streamLoop:
-	for decoder.Next() {
-		event := decoder.Event()
+	for reader.Next() {
+		event := reader.Event()
 		data := bytes.TrimSpace(event.Data)
 		if len(data) == 0 {
 			continue
@@ -999,7 +999,7 @@ streamLoop:
 			break streamLoop
 		}
 	}
-	if err := decoder.Err(); err != nil {
+	if err := reader.Err(); err != nil {
 		return nil, err
 	}
 	if !stopped {
