@@ -3,38 +3,55 @@ package bedrock
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
-	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
 	"github.com/quailyquaily/uniai/chat"
 )
 
-type countingBedrockClient struct {
-	fakeBedrockRuntimeClient
-	input  *bedrockruntime.CountTokensInput
-	output *bedrockruntime.CountTokensOutput
-	err    error
-}
-
-func (c *countingBedrockClient) CountTokens(ctx context.Context, in *bedrockruntime.CountTokensInput, opts ...func(*bedrockruntime.Options)) (*bedrockruntime.CountTokensOutput, error) {
-	c.input = in
-	return c.output, c.err
-}
-
-// Existing inference-only fakes must never receive counting calls.
-func (c *fakeBedrockRuntimeClient) CountTokens(context.Context, *bedrockruntime.CountTokensInput, ...func(*bedrockruntime.Options)) (*bedrockruntime.CountTokensOutput, error) {
-	return nil, errors.New("unexpected CountTokens call")
-}
-
 func TestCountTokensUsesInferencePayload(t *testing.T) {
-	fake := &countingBedrockClient{output: &bedrockruntime.CountTokensOutput{InputTokens: aws.Int32(42)}}
-	fake.invokeModelOutput = &bedrockruntime.InvokeModelOutput{Body: []byte(`{"content":[],"usage":{},"stop_reason":"end_turn"}`)}
-	p := &Provider{client: fake, modelArn: "anthropic.claude-sonnet-4-6-v1:0"}
-	req := &chat.Request{Messages: []chat.Message{chat.System("system"), chat.UserParts(chat.WithPartCacheControl(chat.TextPart("prefix"), chat.CacheTTL5m()), chat.TextPart("tail"))}}
+	var chatBody []byte
+	var countWireBody []byte
+	var paths []string
+
+	p := New(Config{
+		AwsKey:    "AKIAEXAMPLE",
+		AwsSecret: "secret",
+		ModelArn:  "anthropic.claude-sonnet-4-6-v1:0",
+		HTTPClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			paths = append(paths, r.URL.RequestURI())
+			b, _ := io.ReadAll(r.Body)
+			_ = r.Body.Close()
+			if strings.HasSuffix(r.URL.Path, "/invoke") {
+				chatBody = b
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": {"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"content":[],"usage":{},"stop_reason":"end_turn"}`)),
+					Request:    r,
+				}, nil
+			}
+			countWireBody = b
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"inputTokens":42}`)),
+				Request:    r,
+			}, nil
+		})},
+	})
+
+	req := &chat.Request{
+		Messages: []chat.Message{
+			chat.System("system"),
+			chat.UserParts(chat.WithPartCacheControl(chat.TextPart("prefix"), chat.CacheTTL5m()), chat.TextPart("tail")),
+		},
+	}
 	if _, err := p.Chat(context.Background(), req); err != nil {
 		t.Fatal(err)
 	}
@@ -45,54 +62,107 @@ func TestCountTokensUsesInferencePayload(t *testing.T) {
 	if got.InputTokens != 42 || got.Model != p.modelArn {
 		t.Fatalf("unexpected count: %+v", got)
 	}
-	input, ok := fake.input.Input.(*types.CountTokensInputMemberInvokeModel)
-	if !ok {
-		t.Fatal("count did not use InvokeModel body")
+	if len(paths) != 2 ||
+		paths[0] != "/model/anthropic.claude-sonnet-4-6-v1%3A0/invoke" ||
+		paths[1] != "/model/anthropic.claude-sonnet-4-6-v1%3A0/count-tokens" {
+		t.Fatalf("unexpected request paths: %v", paths)
 	}
-	if !bytes.Equal(input.Value.Body, fake.invokeModelInput.Body) || *fake.input.ModelId != *fake.invokeModelInput.ModelId {
-		t.Fatalf("count payload differs from inference payload")
+
+	var countEnvelope countTokensRequest
+	if err := json.Unmarshal(countWireBody, &countEnvelope); err != nil {
+		t.Fatalf("unmarshal count request: %v", err)
+	}
+	decodedCountBody, err := base64.StdEncoding.DecodeString(countEnvelope.Input.InvokeModel.Body)
+	if err != nil {
+		t.Fatalf("decode base64 count body: %v", err)
+	}
+	if !bytes.Equal(decodedCountBody, chatBody) {
+		t.Fatalf("count payload differs from inference payload:\ncount=%s\nchat=%s", decodedCountBody, chatBody)
 	}
 }
+
 func TestCountTokensPartialAndFailures(t *testing.T) {
+	zero := 0
 	for _, tc := range []struct {
 		name        string
-		output      *bedrockruntime.CountTokensOutput
-		err         error
+		status      int
+		errType     string
+		respBody    string
+		wantOK      bool
 		unsupported bool
 	}{
-		{"valid empty", &bedrockruntime.CountTokensOutput{InputTokens: aws.Int32(0)}, nil, false},
-		{"missing count", &bedrockruntime.CountTokensOutput{}, nil, false},
-		{"negative", &bedrockruntime.CountTokensOutput{InputTokens: aws.Int32(-1)}, nil, false},
-		{"not supported", nil, &types.ValidationException{Message: aws.String("This model does not support counting tokens.")}, true},
-		{"invalid input", nil, &types.ValidationException{Message: aws.String("messages: invalid content")}, false},
-		{"access denied", nil, &types.AccessDeniedException{Message: aws.String("denied")}, false},
+		{"valid empty", http.StatusOK, "", `{"inputTokens":0}`, true, false},
+		{"missing count", http.StatusOK, "", `{}`, false, false},
+		{"null count", http.StatusOK, "", `{"inputTokens":null}`, false, false},
+		{"negative", http.StatusOK, "", `{"inputTokens":-1}`, false, false},
+		{"fractional", http.StatusOK, "", `{"inputTokens":1.5}`, false, false},
+		{"not supported", http.StatusBadRequest, "ValidationException", `{"message":"This model does not support counting tokens."}`, false, true},
+		{"not supported coral header", http.StatusBadRequest, "ValidationException:http://internal.amazon.com/coral/", `{"Message":"Token count is unsupported for this model"}`, false, true},
+		{"invalid input", http.StatusBadRequest, "ValidationException", `{"message":"messages: invalid content"}`, false, false},
+		{"access denied", http.StatusForbidden, "AccessDeniedException", `{"message":"denied"}`, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fake := &countingBedrockClient{output: tc.output, err: tc.err}
-			p := &Provider{client: fake, modelArn: "anthropic.claude-sonnet-4-6-v1:0"}
+			var capturedReq *http.Request
+			var capturedBody []byte
+			p := New(Config{
+				AwsKey:     "AKIAEXAMPLE",
+				AwsSecret:  "secret",
+				ModelArn:   "anthropic.claude-sonnet-4-6-v1:0",
+				MaxRetries: &zero,
+				HTTPClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					capturedReq = r
+					capturedBody, _ = io.ReadAll(r.Body)
+					_ = r.Body.Close()
+					h := http.Header{"Content-Type": {"application/json"}}
+					if tc.errType != "" {
+						h.Set("X-Amzn-ErrorType", tc.errType)
+					}
+					return &http.Response{
+						StatusCode: tc.status,
+						Header:     h,
+						Body:       io.NopCloser(strings.NewReader(tc.respBody)),
+						Request:    r,
+					}, nil
+				})},
+			})
+
 			got, err := p.CountTokens(context.Background(), &chat.Request{})
-			if tc.name == "valid empty" {
-				if err != nil || got.InputTokens != 0 {
-					t.Fatalf("%+v %v", got, err)
+			if tc.wantOK {
+				if err != nil || got == nil || got.InputTokens != 0 {
+					t.Fatalf("got=%+v err=%v", got, err)
 				}
-			} else if err == nil || got != nil {
-				t.Fatalf("%+v %v", got, err)
+			} else {
+				if err == nil || got != nil {
+					t.Fatalf("expected failure, got=%+v err=%v", got, err)
+				}
+				if errors.Is(err, chat.ErrTokenCountUnsupported) != tc.unsupported {
+					t.Fatalf("ErrTokenCountUnsupported mismatch: want %v, err=%v", tc.unsupported, err)
+				}
+				if tc.status >= 400 {
+					var apiErr *bedrockAPIError
+					if !errors.As(err, &apiErr) || apiErr.statusCode != tc.status {
+						t.Fatalf("lost underlying bedrockAPIError: %v", err)
+					}
+				}
 			}
-			if errors.Is(err, chat.ErrTokenCountUnsupported) != tc.unsupported {
-				t.Fatalf("incorrect error classification: %v", err)
+
+			if capturedReq == nil || !strings.HasSuffix(capturedReq.URL.Path, "/count-tokens") {
+				t.Fatalf("unexpected endpoint: %v", capturedReq)
 			}
-			if tc.err != nil && !errors.Is(err, tc.err) {
-				t.Fatalf("lost upstream error: %v", err)
+			var countEnvelope countTokensRequest
+			if err := json.Unmarshal(capturedBody, &countEnvelope); err != nil {
+				t.Fatal(err)
+			}
+			rawInner, err := base64.StdEncoding.DecodeString(countEnvelope.Input.InvokeModel.Body)
+			if err != nil {
+				t.Fatal(err)
 			}
 			var payload map[string]any
-			if err := json.Unmarshal(fake.input.Input.(*types.CountTokensInputMemberInvokeModel).Value.Body, &payload); err != nil {
+			if err := json.Unmarshal(rawInner, &payload); err != nil {
 				t.Fatal(err)
 			}
 			if len(payload["messages"].([]any)) != 0 {
 				t.Fatal("partial request was padded")
-			}
-			if fake.invokeModelInput != nil || fake.streamInput != nil {
-				t.Fatal("counting invoked inference")
 			}
 		})
 	}

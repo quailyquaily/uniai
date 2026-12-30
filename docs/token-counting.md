@@ -46,8 +46,8 @@ account, input, or proxy support. An empty provider selects the configured defau
 `Config.ChatHeaders` and `Config.HTTPClient` also apply to counting (`Config.MaxRetries`
 applies on `bedrock`, while `openai_resp` counting stays single-attempt).
 `ModelsHeaders` and `ModelsHTTPClient` apply only to listing models. No SDK upgrade is required.
-Native Anthropic and Gemini counting requests reject redirects to another
-scheme, host or port to keep credentials on the configured origin.
+Native Anthropic, Gemini, and Bedrock counting requests reject redirects to
+another scheme, host or port to keep credentials on the configured origin.
 
 Other providers return an error wrapping `ErrTokenCountUnsupported`. An
 OpenAI-compatible Chat Completions service is not assumed to implement the
