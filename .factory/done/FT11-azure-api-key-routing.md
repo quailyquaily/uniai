@@ -38,3 +38,7 @@ notes:
 - [P3] providers/azure/azure_test.go:617: the retry test does not read/compare request bodies per attempt, so it would not catch an empty/changed body on retry; current middleware does not read the body and the SDK rebuilds via GetBody, no actual retry defect found.
 - [P3] providers/azure/azure_test.go:337: routing tests lack cases for deployments containing `%`, multiple trailing slashes on the endpoint, and duplicate `api-version`; static check shows the current implementation handles them.
 - Manager verified: `go vet ./... && go test ./...` passes; `go list -deps ./...` shows no Azure SDK packages (only this repo's providers/azure); `go mod tidy -diff` clean. No installs. Not checked: live Azure acceptance (offline fixtures only, per item).
+
+## factory · 2026-12-31 08:01
+
+Shipped: merged into master as e35c280, tagged v0.1.95 and pushed. No linked issue/PR to close. factory/ branch retained (ship actions are merge/tag/push, no clean).

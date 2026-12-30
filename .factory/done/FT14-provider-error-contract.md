@@ -80,3 +80,7 @@ notes:
 ## factory · 2026-12-31 07:59
 
 Owner decision (2026-12-31): the remaining round-3 P1 in chat/errors.go (multiline/nested container credential echo in Error() text) is accepted and ignored — structured fields remain complete, and the Error() text leak is an accepted risk for this ship. Moving review/ → ready/ on the owner's word for ship.
+
+## factory · 2026-12-31 08:01
+
+Shipped: merged into master as 3d486e8, tagged v0.1.95 and pushed. No linked issue/PR to close. factory/ branch retained (ship actions are merge/tag/push, no clean).

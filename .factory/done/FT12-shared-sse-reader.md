@@ -41,3 +41,7 @@ head: 8b3e8c3c0fe055dc7525f0d8b282024d0159de9c
 verdict: pass
 notes:
 - [P3] internal/sse/sse_test.go:220: TestReaderOneByteFragmentedSplitCRLFAndSplitUTF8 covers byte-at-a-time reads, but its 5600-byte padding does not make CRLF straddle the 4096-byte internal buffer boundary; the test comment overstates coverage. The boundary case should still trim CRLF correctly.
+
+## factory · 2026-12-31 08:01
+
+Shipped: merged into master as dcbc849, tagged v0.1.95 and pushed. No linked issue/PR to close. factory/ branch retained (ship actions are merge/tag/push, no clean).

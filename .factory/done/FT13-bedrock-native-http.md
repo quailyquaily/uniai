@@ -58,3 +58,7 @@ verdict: pass
 notes:
 - [P2] providers/bedrock/http.go:112-138: the same-origin check runs before the caller's CheckRedirect; if that policy rewrites the target host, the request that is finally sent may leave the origin yet still be signed and sent with credentials, and if it replaces the body with an equal-length one the old payload hash is reused. The final sent request must satisfy the same-origin constraint and its signature must match the actual body.
 - [P3] providers/bedrock/sigv4.go:125-134: custom Authorization, date and session token are correctly overwritten, but a caller-supplied X-Amz-Content-Sha256 can remain and disagree with the payload hash actually signed.
+
+## factory · 2026-12-31 08:01
+
+Shipped: merged into master as eb63d3e, tagged v0.1.95 and pushed. No linked issue/PR to close. factory/ branch retained (ship actions are merge/tag/push, no clean).
