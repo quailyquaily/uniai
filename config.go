@@ -26,14 +26,15 @@ type Config struct {
 	// in place. When nil, each route keeps its default HTTP client.
 	HTTPClient *http.Client
 
-	// MaxRetries controls transport-level request retries on SDK-backed routes
-	// (OpenAI Chat Completions and compatible providers, OpenAI Responses and
-	// API-key Codex/Sakana, Azure OpenAI, subscription Codex and xAI OAuth,
-	// and AWS Bedrock). When nil, each SDK keeps its default retry policy.
-	// Values <= 0 disable retries (single attempt). Positive values retry up
-	// to *MaxRetries times (total attempts = *MaxRetries + 1). OpenAI
-	// Responses CountTokens stays pinned to a single attempt, and OAuth 401
-	// credential refresh still runs once.
+	// MaxRetries controls transport-level request retries on retry-enabled
+	// routes (OpenAI Chat Completions and compatible providers, OpenAI
+	// Responses and API-key Codex/Sakana, Azure OpenAI, subscription Codex
+	// and xAI OAuth, and AWS Bedrock). When nil, each route keeps its default
+	// retry policy (for example, 3 total attempts on Bedrock). Values <= 0
+	// disable retries (single attempt). Positive values retry up to
+	// *MaxRetries times (total attempts = *MaxRetries + 1). OpenAI Responses
+	// CountTokens stays pinned to a single attempt, and OAuth 401 credential
+	// refresh still runs once.
 	MaxRetries *int
 
 	// ChatHeaders are applied to chat provider HTTP requests only.

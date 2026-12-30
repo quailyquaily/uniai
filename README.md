@@ -522,11 +522,11 @@ Current model compatibility (Anthropic Claude 5.6 and OpenAI Daybreak Cyber chec
   and [model FAQ](https://platform.minimax.io/docs/faq/models.md). Passing local
   offline tests does not confirm live upstream API acceptance.
 
-The native Anthropic and Gemini providers use HTTP/JSON directly, without their
-vendor SDKs. Sonnet 5.5 uses the existing Messages API and version header;
-`between_tools` needs no beta header. Bedrock uses the existing `InvokeModel`
-and `InvokeModelWithResponseStream` methods. No Go dependency upgrade is needed
-for this update.
+The native Anthropic, Gemini, and Bedrock providers use HTTP directly, without
+their vendor SDKs. Sonnet 5.5 uses the existing Messages API and version header;
+`between_tools` needs no beta header. Bedrock uses the Runtime `InvokeModel`
+and `InvokeModelWithResponseStream` HTTP endpoints. No Go dependency upgrade is
+needed for this update.
 
 ### Ark (Doubao)
 
@@ -1593,7 +1593,7 @@ All configuration is provided via `uniai.Config`. Only the fields required for t
 
 - Transport and retries: `HTTPClient`, `MaxRetries`
   - `HTTPClient`: optional per-client `*http.Client` used across `Chat`, `CountTokens`, `ListModels`, `Evaluate`, `Embedding`, `Image`, `EditImage`, `Audio`, `AudioTask`, `Speech`, `Rerank`, and `Classify`. Route-specific clients take precedence when non-nil: `ListModels` uses `ModelsHTTPClient > HTTPClient > default`, native `Evaluate` uses `EvaluateHTTPClient > HTTPClient > default`, and subscription chat (`openai_codex` subscription, `xai_oauth`, `claude_oauth`) uses `SubscriptionHTTPClient > HTTPClient > default`. Leaving `HTTPClient` `nil` preserves each route's default client. `uniai` never mutates a caller-supplied `*http.Client` or `*http.Transport` in place.
-  - `MaxRetries`: optional `*int` controlling transport retries on SDK-backed routes (`openai` and OpenAI-compatible Chat Completions including `ark`, `openai_resp`, API-key `openai_codex`, `sakana`, `azure`, subscription `openai_codex` and `xai_oauth`, and `bedrock` `Chat`/`CountTokens`). `nil` preserves each SDK's default retry policy; `<= 0` disables retries (single attempt); `> 0` retries up to `*MaxRetries` times (`*MaxRetries + 1` total attempts). `openai_resp` `CountTokens` stays pinned to a single attempt, and OAuth `401` credential refresh still runs once even when `MaxRetries` is `0`.
+  - `MaxRetries`: optional `*int` controlling transport retries on retry-enabled routes (`openai` and OpenAI-compatible Chat Completions including `ark`, `openai_resp`, API-key `openai_codex`, `sakana`, `azure`, subscription `openai_codex` and `xai_oauth`, and `bedrock` `Chat`/`CountTokens`). `nil` preserves each route's default retry policy (3 total attempts on `bedrock`); `<= 0` disables retries (single attempt); `> 0` retries up to `*MaxRetries` times (`*MaxRetries + 1` total attempts). `openai_resp` `CountTokens` stays pinned to a single attempt, and OAuth `401` credential refresh still runs once even when `MaxRetries` is `0`.
 - Chat defaults: `Provider`, `Debug`, `ChatHeaders`, `Pricing` (`ChatHeaders` apply to chat provider HTTP requests only; `Pricing` overrides the embedded default pricing catalog used for `Usage.Cost`)
 - OpenAI/OpenAI-compatible: `OpenAIAPIKey`, `OpenAIAPIBase`, `OpenAIModel`
 - Meta Model API: use `Provider: "meta"` with `OpenAIAPIKey`, `OpenAIModel`, and optional `OpenAIAPIBase` override. The built-in base is `https://api.meta.ai/v1`.

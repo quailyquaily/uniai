@@ -3,15 +3,14 @@ package bedrock
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/credentials"
-	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
-	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
-	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/internal/anthropicstream"
 	"github.com/quailyquaily/uniai/internal/diag"
@@ -33,68 +32,39 @@ type Config struct {
 }
 
 type Provider struct {
-	client   bedrockRuntimeClient
-	modelArn string
-	headers  map[string]string
-	debug    bool
-}
-
-type bedrockRuntimeClient interface {
-	CountTokens(context.Context, *bedrockruntime.CountTokensInput, ...func(*bedrockruntime.Options)) (*bedrockruntime.CountTokensOutput, error)
-	InvokeModel(context.Context, *bedrockruntime.InvokeModelInput, ...func(*bedrockruntime.Options)) (*bedrockruntime.InvokeModelOutput, error)
-	InvokeModelWithResponseStream(context.Context, *bedrockruntime.InvokeModelWithResponseStreamInput, ...func(*bedrockruntime.Options)) (bedrockResponseStream, error)
-}
-
-type bedrockRuntimeClientAdapter struct {
-	client *bedrockruntime.Client
-}
-
-func (c bedrockRuntimeClientAdapter) CountTokens(ctx context.Context, input *bedrockruntime.CountTokensInput, opts ...func(*bedrockruntime.Options)) (*bedrockruntime.CountTokensOutput, error) {
-	return c.client.CountTokens(ctx, input, opts...)
-}
-
-func (c bedrockRuntimeClientAdapter) InvokeModel(ctx context.Context, input *bedrockruntime.InvokeModelInput, optFns ...func(*bedrockruntime.Options)) (*bedrockruntime.InvokeModelOutput, error) {
-	return c.client.InvokeModel(ctx, input, optFns...)
-}
-
-func (c bedrockRuntimeClientAdapter) InvokeModelWithResponseStream(ctx context.Context, input *bedrockruntime.InvokeModelWithResponseStreamInput, optFns ...func(*bedrockruntime.Options)) (bedrockResponseStream, error) {
-	out, err := c.client.InvokeModelWithResponseStream(ctx, input, optFns...)
-	if err != nil {
-		return nil, err
-	}
-	return out.GetStream(), nil
-}
-
-type bedrockResponseStream interface {
-	Events() <-chan types.ResponseStream
-	Close() error
-	Err() error
+	creds          awsCredentials
+	region         string
+	modelArn       string
+	headers        map[string]string
+	httpClient     *http.Client
+	maxRetries     *int
+	debug          bool
+	now            func() time.Time
+	baseRetryDelay time.Duration
 }
 
 func New(cfg Config) *Provider {
-	region := cfg.AwsRegion
+	region := strings.TrimSpace(cfg.AwsRegion)
 	if region == "" {
-		region = "us-east-1"
+		region = defaultBedrockRegion
 	}
-	awsCfg := aws.Config{
-		Region:      region,
-		Credentials: credentials.NewStaticCredentialsProvider(cfg.AwsKey, cfg.AwsSecret, cfg.AwsSessionToken),
-	}
-	if cfg.HTTPClient != nil {
-		awsCfg.HTTPClient = cfg.HTTPClient
-	}
+	var maxRetries *int
 	if cfg.MaxRetries != nil {
-		if *cfg.MaxRetries <= 0 {
-			awsCfg.Retryer = func() aws.Retryer { return aws.NopRetryer{} }
-		} else {
-			awsCfg.RetryMaxAttempts = *cfg.MaxRetries + 1
-		}
+		v := *cfg.MaxRetries
+		maxRetries = &v
 	}
 	return &Provider{
-		client:   bedrockRuntimeClientAdapter{client: bedrockruntime.NewFromConfig(awsCfg)},
-		modelArn: cfg.ModelArn,
-		headers:  httputil.CloneHeaders(cfg.Headers),
-		debug:    cfg.Debug,
+		creds: awsCredentials{
+			accessKey:    cfg.AwsKey,
+			secretKey:    cfg.AwsSecret,
+			sessionToken: cfg.AwsSessionToken,
+		},
+		region:     region,
+		modelArn:   cfg.ModelArn,
+		headers:    httputil.CloneHeaders(cfg.Headers),
+		httpClient: cfg.HTTPClient,
+		maxRetries: maxRetries,
+		debug:      cfg.Debug,
 	}
 }
 
@@ -134,6 +104,9 @@ type bedrockUsage struct {
 }
 
 func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, error) {
+	if req == nil {
+		return nil, fmt.Errorf("bedrock request is nil")
+	}
 	debugFn := req.Options.DebugFn
 	body, err := buildRequest(req, p.modelArn, false)
 	if err != nil {
@@ -151,20 +124,24 @@ func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, e
 		return result, nil
 	}
 
-	resp, err := p.client.InvokeModel(ctx, &bedrockruntime.InvokeModelInput{
-		ModelId:     aws.String(p.modelArn),
-		Body:        body,
-		Accept:      aws.String("application/json"),
-		ContentType: aws.String("application/json"),
-	}, p.requestOptions()...)
+	resp, err := p.doSignedPost(ctx, "invoke", body, map[string]string{
+		"Accept":       "application/json",
+		"Content-Type": "application/json",
+	})
 	if err != nil {
 		diag.LogError(p.debug, debugFn, "bedrock.chat.response", err)
 		return nil, err
 	}
-	diag.LogText(p.debug, debugFn, "bedrock.chat.response", string(resp.Body))
+
+	respBody, err := readBodyWithContext(ctx, resp.Body)
+	if err != nil {
+		diag.LogError(p.debug, debugFn, "bedrock.chat.response", err)
+		return nil, err
+	}
+	diag.LogText(p.debug, debugFn, "bedrock.chat.response", string(respBody))
 
 	var out bedrockResponse
-	if err := json.Unmarshal(resp.Body, &out); err != nil {
+	if err := json.Unmarshal(respBody, &out); err != nil {
 		return nil, err
 	}
 	usage := parseBedrockUsage(out.Usage)
@@ -299,7 +276,7 @@ func bedrockReasoningResult(content []bedrockMsgContent, enabled bool) *chat.Rea
 }
 
 // bedrockStreamEvent represents a single event from the Bedrock streaming response.
-// Each PayloadPart.Bytes contains a JSON object with a "type" field.
+// Each chunk frame's base64-decoded bytes contain a JSON object with a "type" field.
 type bedrockStreamEvent struct {
 	Type         string `json:"type"`
 	Index        int    `json:"index,omitempty"`
@@ -318,38 +295,96 @@ type bedrockStreamEvent struct {
 }
 
 func (p *Provider) chatStream(ctx context.Context, body []byte, reasoningDetails bool, onStream chat.OnStreamFunc, tools []chat.Tool) (*chat.Result, error) {
-	stream, err := p.client.InvokeModelWithResponseStream(ctx, &bedrockruntime.InvokeModelWithResponseStreamInput{
-		ModelId:     aws.String(p.modelArn),
-		Body:        body,
-		Accept:      aws.String("application/json"),
-		ContentType: aws.String("application/json"),
-	}, p.requestOptions()...)
+	var result *chat.Result
+	err := p.doSignedPostWithCallback(ctx, "invoke-with-response-stream", body, map[string]string{
+		"Accept":                "",
+		"Content-Type":          "application/json",
+		"X-Amzn-Bedrock-Accept": "application/json",
+	}, func(resp *http.Response) (bool, error) {
+		res, retryable, streamErr := consumeEventStream(ctx, resp.Body, reasoningDetails, onStream, tools)
+		if streamErr != nil {
+			return retryable, streamErr
+		}
+		result = res
+		return false, nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	defer stream.Close()
+	return result, nil
+}
+
+func consumeEventStream(ctx context.Context, respBody io.ReadCloser, reasoningDetails bool, onStream chat.OnStreamFunc, tools []chat.Tool) (*chat.Result, bool, error) {
+	closeBody := sync.OnceFunc(func() {
+		_ = respBody.Close()
+	})
+	defer closeBody()
+	if ctx != nil {
+		stop := context.AfterFunc(ctx, closeBody)
+		defer stop()
+	}
 
 	var (
 		textParts []string
 		model     string
 		usage     chat.Usage
 		reasoning anthropicstream.ReasoningState
+		decoder   = newEventStreamDecoder(respBody)
+		delivered bool
 	)
 
-	for event := range stream.Events() {
-		chunk, ok := event.(*types.ResponseStreamMemberChunk)
-		if !ok || len(chunk.Value.Bytes) == 0 {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		msg, err := decoder.Next()
+		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				if errors.Is(err, ctxErr) {
+					return nil, false, err
+				}
+				return nil, false, ctxErr
+			}
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			var readErr *eventStreamReadError
+			retryable := !delivered && errors.As(err, &readErr)
+			return nil, retryable, err
+		}
+
+		msgType := msg.HeaderString(":message-type")
+		eventType := msg.HeaderString(":event-type")
+		if strings.EqualFold(msgType, "exception") ||
+			strings.EqualFold(msgType, "error") ||
+			strings.EqualFold(eventType, "exception") ||
+			msg.HeaderString(":exception-type") != "" {
+			return nil, false, decodeStreamException(msg)
+		}
+		if msgType != "" && !strings.EqualFold(msgType, "event") {
+			continue
+		}
+		if !strings.EqualFold(eventType, "chunk") {
+			continue
+		}
+
+		chunkBytes, err := decodeStreamChunkPayload(msg.Payload)
+		if err != nil {
+			return nil, false, err
+		}
+		if len(chunkBytes) == 0 {
 			continue
 		}
 
 		var ev bedrockStreamEvent
-		if err := json.Unmarshal(chunk.Value.Bytes, &ev); err != nil {
+		if err := json.Unmarshal(chunkBytes, &ev); err != nil {
 			continue
 		}
-		if protocolEvent, err := anthropicstream.Decode(chunk.Value.Bytes); err == nil {
+		if protocolEvent, err := anthropicstream.Decode(chunkBytes); err == nil {
 			if reasoningEvent := reasoning.Apply(protocolEvent, reasoningDetails); reasoningEvent != nil {
+				delivered = true
 				if err := onStream(*reasoningEvent); err != nil {
-					return nil, err
+					return nil, false, err
 				}
 			}
 		}
@@ -365,11 +400,12 @@ func (p *Provider) chatStream(ctx context.Context, body []byte, reasoningDetails
 		case "content_block_delta":
 			if ev.Delta != nil && ev.Delta.Type == "text_delta" && ev.Delta.Text != "" {
 				textParts = append(textParts, ev.Delta.Text)
+				delivered = true
 				if err := onStream(chat.StreamEvent{
 					Delta: ev.Delta.Text,
-					Raw:   json.RawMessage(append([]byte(nil), chunk.Value.Bytes...)),
+					Raw:   json.RawMessage(append([]byte(nil), chunkBytes...)),
 				}); err != nil {
-					return nil, err
+					return nil, false, err
 				}
 			}
 		case "message_delta":
@@ -379,24 +415,25 @@ func (p *Provider) chatStream(ctx context.Context, body []byte, reasoningDetails
 		}
 	}
 
-	if err := stream.Err(); err != nil {
-		return nil, err
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
 	}
 
 	usage.InputTokens += usage.Cache.CachedInputTokens + usage.Cache.CacheCreationInputTokens
 	usage.TotalTokens = usage.InputTokens + usage.OutputTokens
+	delivered = true
 	if err := onStream(chat.StreamEvent{
 		Done:  true,
 		Usage: &usage,
 	}); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
+	text := strings.Join(textParts, "")
 	result := &chat.Result{
-		Text:  strings.Join(textParts, ""),
+		Text:  text,
 		Model: model,
 		Parts: func() []chat.Part {
-			text := strings.Join(textParts, "")
 			if text == "" {
 				return nil
 			}
@@ -408,7 +445,7 @@ func (p *Provider) chatStream(ctx context.Context, body []byte, reasoningDetails
 	if len(tools) > 0 {
 		result.Warnings = append(result.Warnings, "tools not supported for bedrock provider yet")
 	}
-	return result, nil
+	return result, false, nil
 }
 
 func applyBedrockReasoningOptions(payload map[string]any, model string, opts chat.Options) error {
@@ -505,20 +542,6 @@ func normalizeBedrockModel(model string) string {
 
 func isASCIIDigit(ch byte) bool {
 	return ch >= '0' && ch <= '9'
-}
-
-func (p *Provider) requestOptions() []func(*bedrockruntime.Options) {
-	if len(p.headers) == 0 {
-		return nil
-	}
-	headers := httputil.CloneHeaders(p.headers)
-	return []func(*bedrockruntime.Options){
-		func(opts *bedrockruntime.Options) {
-			for key, value := range headers {
-				opts.APIOptions = append(opts.APIOptions, smithyhttp.SetHeaderValue(key, value))
-			}
-		},
-	}
 }
 
 func validateBedrockCacheControl(req *chat.Request, modelArn string) error {
