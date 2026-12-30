@@ -9,8 +9,8 @@ require (
 	github.com/aws/smithy-go v1.27.6
 	github.com/coder/websocket v1.8.15
 	github.com/openai/openai-go/v3 v3.51.0
+	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/net v0.57.0
-	gopkg.in/yaml.v3 v3.0.1
 )
 
 require (

@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/quailyquaily/uniai"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 func loadConfig(path string) (*fileConfig, error) {

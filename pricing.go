@@ -7,7 +7,7 @@ import (
 
 	"github.com/quailyquaily/uniai/evaluate"
 	"github.com/quailyquaily/uniai/image"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // PricingCatalog is the price table used by uniai to derive Usage.Cost.
