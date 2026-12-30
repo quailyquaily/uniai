@@ -1,6 +1,6 @@
 ---
 branch: factory/FT14-provider-error-contract
-round: 2
+round: 3
 ---
 # Expose provider HTTP errors without requiring SDK types
 
@@ -61,3 +61,7 @@ notes:
 - [P2] internal/oaicompat/errors.go:104, providers/xaioauth/xaioauth.go:162: When both Retry-After: 2 and Retry-After-Ms: 1500 are present, xAI now returns 2s instead of the old 1.5s. Consistent with the new mapper priority, but it changes subscription behaviour; dual-header compatibility needs an explicit decision.
 - [P3] providers/openai/errors_test.go:35, providers/openai_resp/errors_test.go:114: Streaming HTTP-failure tests still cover only JSON 400; the planned streaming 429 and non-JSON cases are missing (blocking paths cover them, and reviewer spot-checked streaming 429/non-JSON mapping works offline).
 - Tests: go vet ./... && go test ./... pass (reviewer and manager, throwaway HOME/TMPDIR); gofmt -l . clean; git diff --check origin/master...HEAD clean; go list -deps ./chat has no openai-go; branch merges cleanly with origin/master (merge-tree). No installs. Live upstream, real subscription accounts/gateways and downstream mistermorph migration not checked (offline only, per item).
+
+## factory · 2026-12-31 00:38
+
+Fix round 3 built on `factory/FT14-provider-error-contract` at `1f689dc`: `chat.HTTPError.Error()` redaction now handles bracketed/container credential forms that leaked featureless opaque tokens (e.g. `map[Authorization:[Bearer opaque_gateway_key_123]]` from a Go `http.Header` echo) — container-aware matching for `[]string{...}`, `http.Header` bracket slices, nested/quoted containers, named and custom `X-*`/prefixed credential headers, URL query credential params, and standalone auth schemes with featureless tokens; unquoted token fallbacks no longer consume container delimiters, and truncated containers redact fully. Structured `HTTPError` fields remain intact for parameter recovery; length caps (64/128/512/4096 runes) unchanged. Diagnostic codes (`invalid_api_key`) and token-limit prose preserved. Added regression tests in `chat`, plus end-to-end offline gateway echo tests in `providers/openai` and `providers/openai_resp` (blocking + streaming). No replan: round-1 plan already required no credential leak in `Error()`; the remaining gap was header-map form handling. Installs: none. Tests: `gofmt -w .` clean, `go vet ./...` pass, `go test ./...` pass (manager re-ran full suite, throwaway HOME/TMPDIR; manager reproduced the reported header-map case offline — now renders `map[[redacted]]`). Not checked: live upstream/compatible gateways and subscription endpoints (offline only); downstream caller migration. Written outside dir: `/tmp/.ft14-tmpdir-note` (manager's own /tmp snapshot note, recorded); Go build cache under `~/.cache/go-build` is a shared cache.
