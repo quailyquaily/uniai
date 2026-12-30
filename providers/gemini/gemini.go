@@ -11,11 +11,11 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/openai/openai-go/v3/packages/ssestream"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/internal/diag"
 	"github.com/quailyquaily/uniai/internal/httputil"
 	"github.com/quailyquaily/uniai/internal/modelcompat"
+	"github.com/quailyquaily/uniai/internal/sse"
 	"github.com/quailyquaily/uniai/internal/toolschema"
 	"github.com/quailyquaily/uniai/jsonmap"
 )
@@ -247,7 +247,7 @@ func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, e
 }
 
 func (p *Provider) chatStream(body io.Reader, fallbackModel string, reasoningDetails bool, onStream chat.OnStreamFunc) (*chat.Result, error) {
-	decoder := ssestream.NewDecoder(&http.Response{Body: io.NopCloser(body)})
+	reader := sse.NewReader(body)
 
 	var (
 		parts                []geminiPart
@@ -262,8 +262,8 @@ func (p *Provider) chatStream(body io.Reader, fallbackModel string, reasoningDet
 		promptFeedback       *geminiPromptFeedback
 	)
 
-	for decoder.Next() {
-		data := bytes.TrimSpace(decoder.Event().Data)
+	for reader.Next() {
+		data := bytes.TrimSpace(reader.Event().Data)
 		if len(data) == 0 {
 			continue
 		}
@@ -353,7 +353,7 @@ func (p *Provider) chatStream(body io.Reader, fallbackModel string, reasoningDet
 			}
 		}
 	}
-	if err := decoder.Err(); err != nil {
+	if err := reader.Err(); err != nil {
 		return nil, err
 	}
 	accumulated := &geminiResponse{
