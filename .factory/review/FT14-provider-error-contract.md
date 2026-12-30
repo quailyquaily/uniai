@@ -1,6 +1,6 @@
 ---
 branch: factory/FT14-provider-error-contract
-round: 1
+round: 2
 ---
 # Expose provider HTTP errors without requiring SDK types
 
@@ -47,3 +47,6 @@ notes:
 - [P2] providers/xaioauth/xaioauth.go:159: When both `Retry-After: 2` and `Retry-After-Ms: 1500` are present, the old implementation returned `1.5s` and the new one returns `2s`. Consistent with the new mapper priority, but it changes subscription behaviour; dual-header compatibility needs an explicit decision.
 - [P3] providers/openai/errors_test.go:125, providers/openai_resp/errors_test.go:114: Streaming HTTP-failure tests cover only JSON 400; the planned streaming 429 and non-JSON cases are missing (blocking paths cover them).
 - Tests: `go vet ./... && go test ./...` pass (reviewer, throwaway HOME/TMPDIR); `gofmt -l .` and `git diff --check origin/master...HEAD` clean; `go list -deps ./chat` has no `openai-go`. No installs. Live upstream not checked (offline only, per item).
+## factory · 2026-12-31 00:15
+
+Fix round 2 built on `factory/FT14-provider-error-contract` at `e28793c` (new commits `b62faac`, `e28793c`): `chat.HTTPError.Error()` now redacts credential-shaped substrings echoed through `Code`/`Message` (Authorization/Bearer/Basic, sk-/provider key prefixes, JWTs, URL userinfo, api_key/token/password/secret assignments) and bounds rendered length (512-rune detail cap, 128-rune Code cap, 64-rune Provider cap, 4096-rune pre-redaction input bound), keeping structured fields intact for parameter recovery; `providers/codex` and `providers/xaioauth` `sanitizeResultError` now return a fresh non-wrapping generic error (`codex subscription inference failed` / `xAI subscription inference failed`) for status-0 `*chat.HTTPError`, so external callers cannot errors.As the upstream HTTPError/SDK error and no upstream Message/Code/Body leaks, with StatusCode>0 behaviour unchanged. Added offline tests in chat, providers/openai, providers/codex and providers/xaioauth; documented caps/redaction and status-0 sanitization in README.md. No new plan/replan: the round-1 plan already required no credential/upstream leak — the findings were isolated implementation gaps, so the design holds. Installs: none. Tests: `gofmt -w .` clean, `go vet ./... && go test ./...` pass (manager re-ran full suite, throwaway HOME/TMPDIR). Not checked: live upstream, Codex/xAI subscription and compatible-gateway endpoints (offline only); downstream caller migration. Written outside dir: /tmp/review_run.log appeared during the coder window (may be another program's; recorded in outside list, not deleted).
