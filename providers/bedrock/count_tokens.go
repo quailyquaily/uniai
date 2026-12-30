@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/quailyquaily/uniai/chat"
-	"github.com/quailyquaily/uniai/internal/httputil"
 )
 
 type countTokensRequest struct {
@@ -66,9 +65,7 @@ func (p *Provider) CountTokens(ctx context.Context, req *chat.Request) (*chat.To
 		}
 		return nil, err
 	}
-	defer resp.Body.Close()
-
-	respData, err := httputil.ReadBody(resp.Body)
+	respData, err := readBodyWithContext(ctx, resp.Body)
 	if err != nil {
 		return nil, err
 	}

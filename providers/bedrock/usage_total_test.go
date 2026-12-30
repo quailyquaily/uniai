@@ -34,7 +34,9 @@ func TestStreamUsageIncludesCacheOnce(t *testing.T) {
 		`{"type":"message_delta","usage":{"output_tokens":25}}`,
 	)
 	p := New(Config{
-		ModelArn: "anthropic.claude-sonnet-4-6-v1:0",
+		AwsKey:    "AKIAEXAMPLE",
+		AwsSecret: "secret",
+		ModelArn:  "anthropic.claude-sonnet-4-6-v1:0",
 		HTTPClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			return &http.Response{
 				StatusCode: http.StatusOK,

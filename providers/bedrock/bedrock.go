@@ -132,9 +132,8 @@ func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, e
 		diag.LogError(p.debug, debugFn, "bedrock.chat.response", err)
 		return nil, err
 	}
-	defer resp.Body.Close()
 
-	respBody, err := httputil.ReadBody(resp.Body)
+	respBody, err := readBodyWithContext(ctx, resp.Body)
 	if err != nil {
 		diag.LogError(p.debug, debugFn, "bedrock.chat.response", err)
 		return nil, err
@@ -296,51 +295,62 @@ type bedrockStreamEvent struct {
 }
 
 func (p *Provider) chatStream(ctx context.Context, body []byte, reasoningDetails bool, onStream chat.OnStreamFunc, tools []chat.Tool) (*chat.Result, error) {
-	resp, err := p.doSignedPost(ctx, "invoke-with-response-stream", body, map[string]string{
+	var result *chat.Result
+	err := p.doSignedPostWithCallback(ctx, "invoke-with-response-stream", body, map[string]string{
+		"Accept":                "",
 		"Content-Type":          "application/json",
 		"X-Amzn-Bedrock-Accept": "application/json",
+	}, func(resp *http.Response) (bool, error) {
+		res, retryable, streamErr := consumeEventStream(ctx, resp.Body, reasoningDetails, onStream, tools)
+		if streamErr != nil {
+			return retryable, streamErr
+		}
+		result = res
+		return false, nil
 	})
 	if err != nil {
 		return nil, err
 	}
+	return result, nil
+}
 
+func consumeEventStream(ctx context.Context, respBody io.ReadCloser, reasoningDetails bool, onStream chat.OnStreamFunc, tools []chat.Tool) (*chat.Result, bool, error) {
 	closeBody := sync.OnceFunc(func() {
-		_ = resp.Body.Close()
+		_ = respBody.Close()
 	})
-	streamDone := make(chan struct{})
-	go func() {
-		select {
-		case <-ctx.Done():
-			closeBody()
-		case <-streamDone:
-		}
-	}()
-	defer func() {
-		close(streamDone)
-		closeBody()
-	}()
+	defer closeBody()
+	if ctx != nil {
+		stop := context.AfterFunc(ctx, closeBody)
+		defer stop()
+	}
 
 	var (
 		textParts []string
 		model     string
 		usage     chat.Usage
 		reasoning anthropicstream.ReasoningState
-		decoder   = newEventStreamDecoder(resp.Body)
+		decoder   = newEventStreamDecoder(respBody)
+		delivered bool
 	)
 
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		msg, err := decoder.Next()
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				return nil, ctxErr
+				if errors.Is(err, ctxErr) {
+					return nil, false, err
+				}
+				return nil, false, ctxErr
 			}
 			if errors.Is(err, io.EOF) {
 				break
 			}
-			return nil, err
+			var readErr *eventStreamReadError
+			retryable := !delivered && errors.As(err, &readErr)
+			return nil, retryable, err
 		}
 
 		msgType := msg.HeaderString(":message-type")
@@ -349,7 +359,7 @@ func (p *Provider) chatStream(ctx context.Context, body []byte, reasoningDetails
 			strings.EqualFold(msgType, "error") ||
 			strings.EqualFold(eventType, "exception") ||
 			msg.HeaderString(":exception-type") != "" {
-			return nil, decodeStreamException(msg)
+			return nil, false, decodeStreamException(msg)
 		}
 		if msgType != "" && !strings.EqualFold(msgType, "event") {
 			continue
@@ -360,7 +370,7 @@ func (p *Provider) chatStream(ctx context.Context, body []byte, reasoningDetails
 
 		chunkBytes, err := decodeStreamChunkPayload(msg.Payload)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if len(chunkBytes) == 0 {
 			continue
@@ -372,8 +382,9 @@ func (p *Provider) chatStream(ctx context.Context, body []byte, reasoningDetails
 		}
 		if protocolEvent, err := anthropicstream.Decode(chunkBytes); err == nil {
 			if reasoningEvent := reasoning.Apply(protocolEvent, reasoningDetails); reasoningEvent != nil {
+				delivered = true
 				if err := onStream(*reasoningEvent); err != nil {
-					return nil, err
+					return nil, false, err
 				}
 			}
 		}
@@ -389,11 +400,12 @@ func (p *Provider) chatStream(ctx context.Context, body []byte, reasoningDetails
 		case "content_block_delta":
 			if ev.Delta != nil && ev.Delta.Type == "text_delta" && ev.Delta.Text != "" {
 				textParts = append(textParts, ev.Delta.Text)
+				delivered = true
 				if err := onStream(chat.StreamEvent{
 					Delta: ev.Delta.Text,
 					Raw:   json.RawMessage(append([]byte(nil), chunkBytes...)),
 				}); err != nil {
-					return nil, err
+					return nil, false, err
 				}
 			}
 		case "message_delta":
@@ -404,16 +416,17 @@ func (p *Provider) chatStream(ctx context.Context, body []byte, reasoningDetails
 	}
 
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	usage.InputTokens += usage.Cache.CachedInputTokens + usage.Cache.CacheCreationInputTokens
 	usage.TotalTokens = usage.InputTokens + usage.OutputTokens
+	delivered = true
 	if err := onStream(chat.StreamEvent{
 		Done:  true,
 		Usage: &usage,
 	}); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	text := strings.Join(textParts, "")
@@ -432,7 +445,7 @@ func (p *Provider) chatStream(ctx context.Context, body []byte, reasoningDetails
 	if len(tools) > 0 {
 		result.Warnings = append(result.Warnings, "tools not supported for bedrock provider yet")
 	}
-	return result, nil
+	return result, false, nil
 }
 
 func applyBedrockReasoningOptions(payload map[string]any, model string, opts chat.Options) error {

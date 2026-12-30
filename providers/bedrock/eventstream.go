@@ -67,6 +67,19 @@ type eventStreamDecoder struct {
 	r io.Reader
 }
 
+type eventStreamReadError struct {
+	op  string
+	err error
+}
+
+func (e *eventStreamReadError) Error() string {
+	return fmt.Sprintf("bedrock eventstream %s read: %v", e.op, e.err)
+}
+
+func (e *eventStreamReadError) Unwrap() error {
+	return e.err
+}
+
 func newEventStreamDecoder(r io.Reader) *eventStreamDecoder {
 	return &eventStreamDecoder{r: r}
 }
@@ -79,7 +92,7 @@ func (d *eventStreamDecoder) Next() (*eventStreamMessage, error) {
 		if errors.Is(err, io.EOF) {
 			return nil, io.EOF
 		}
-		return nil, fmt.Errorf("bedrock eventstream prelude read: %w", err)
+		return nil, &eventStreamReadError{op: "prelude", err: err}
 	}
 
 	totalLen := binary.BigEndian.Uint32(prelude[0:4])
@@ -106,7 +119,7 @@ func (d *eventStreamDecoder) Next() (*eventStreamMessage, error) {
 	if headersLen > 0 {
 		headersBuf = make([]byte, headersLen)
 		if err := readFullMidFrame(d.r, headersBuf); err != nil {
-			return nil, fmt.Errorf("bedrock eventstream headers read: %w", err)
+			return nil, &eventStreamReadError{op: "headers", err: err}
 		}
 	}
 
@@ -114,13 +127,13 @@ func (d *eventStreamDecoder) Next() (*eventStreamMessage, error) {
 	if payloadLen > 0 {
 		payloadBuf = make([]byte, payloadLen)
 		if err := readFullMidFrame(d.r, payloadBuf); err != nil {
-			return nil, fmt.Errorf("bedrock eventstream payload read: %w", err)
+			return nil, &eventStreamReadError{op: "payload", err: err}
 		}
 	}
 
 	var msgCRCBuf [eventStreamCRCLen]byte
 	if err := readFullMidFrame(d.r, msgCRCBuf[:]); err != nil {
-		return nil, fmt.Errorf("bedrock eventstream message crc read: %w", err)
+		return nil, &eventStreamReadError{op: "message crc", err: err}
 	}
 	wantMsgCRC := binary.BigEndian.Uint32(msgCRCBuf[:])
 

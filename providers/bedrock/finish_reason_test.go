@@ -22,7 +22,9 @@ func TestChatPreservesCompletionStateForEvaluate(t *testing.T) {
 		t.Run(tc.reason+tc.kind, func(t *testing.T) {
 			body := fmt.Sprintf(`{"content":[{"type":%q,"text":"{}"}],"stop_reason":%q}`, tc.kind, tc.reason)
 			p := New(Config{
-				ModelArn: "anthropic.claude-sonnet-4-20250514-v1:0",
+				AwsKey:    "AKIAEXAMPLE",
+				AwsSecret: "secret",
+				ModelArn:  "anthropic.claude-sonnet-4-20250514-v1:0",
 				HTTPClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 					return &http.Response{
 						StatusCode: http.StatusOK,
@@ -40,7 +42,9 @@ func TestChatPreservesCompletionStateForEvaluate(t *testing.T) {
 	}
 
 	p := New(Config{
-		ModelArn: "global.anthropic.claude-opus-5-6",
+		AwsKey:    "AKIAEXAMPLE",
+		AwsSecret: "secret",
+		ModelArn:  "global.anthropic.claude-opus-5-6",
 		HTTPClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			return &http.Response{
 				StatusCode: http.StatusOK,

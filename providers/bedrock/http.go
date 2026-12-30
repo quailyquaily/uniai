@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -27,7 +28,22 @@ const (
 	maxErrorMessageBytes      = 4096
 )
 
-var errCrossOriginRedirect = errors.New("bedrock redirect must stay on the configured origin")
+var (
+	errCrossOriginRedirect    = errors.New("bedrock redirect must stay on the configured origin")
+	errEmptyStaticCredentials = errors.New("bedrock: static credentials are empty")
+)
+
+type redirectError struct {
+	err error
+}
+
+func (e *redirectError) Error() string {
+	return e.err.Error()
+}
+
+func (e *redirectError) Unwrap() error {
+	return e.err
+}
 
 type bedrockAPIError struct {
 	statusCode int
@@ -80,57 +96,105 @@ func (p *Provider) maxAttempts() int {
 	return *p.maxRetries + 1
 }
 
-func (p *Provider) resolveHTTPClient(ctx context.Context, origin *url.URL) *http.Client {
-	baseClient := httputil.ResolveClient(ctx, p.httpClient)
-	client := *baseClient
-	policy := baseClient.CheckRedirect
+// resolveHTTPClient returns a shallow clone of p.httpClient when configured, or
+// a default client with Timeout=0 (matching the AWS SDK default where context
+// deadlines govern total duration so long streams are not cut off at 120s).
+// Same-origin redirects are re-signed for their final URL, method, headers, and
+// payload hash; cross-origin or unverifiable redirects are rejected.
+func (p *Provider) resolveHTTPClient(origin *url.URL, payloadHash string) *http.Client {
+	var client http.Client
+	var policy func(*http.Request, []*http.Request) error
+	if p.httpClient != nil {
+		client = *p.httpClient
+		policy = p.httpClient.CheckRedirect
+	}
 	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
 		if next.URL == nil || origin == nil ||
 			!strings.EqualFold(next.URL.Scheme, origin.Scheme) ||
 			!strings.EqualFold(next.URL.Host, origin.Host) ||
 			next.URL.User != nil {
-			return errCrossOriginRedirect
+			return &redirectError{err: errCrossOriginRedirect}
 		}
 		if policy != nil {
-			return policy(next, via)
+			if err := policy(next, via); err != nil {
+				if errors.Is(err, http.ErrUseLastResponse) {
+					return http.ErrUseLastResponse
+				}
+				return &redirectError{err: err}
+			}
+		} else if len(via) >= 10 {
+			return &redirectError{err: fmt.Errorf("stopped after 10 redirects")}
 		}
-		if len(via) >= 10 {
-			return fmt.Errorf("stopped after 10 redirects")
+
+		hopHash := payloadHash
+		if next.Body == nil {
+			if next.ContentLength > 0 {
+				return &redirectError{err: fmt.Errorf("bedrock redirect dropped request body")}
+			}
+			hopHash = sha256Hex(nil)
+		} else if len(via) > 0 && next.ContentLength != via[0].ContentLength {
+			return &redirectError{err: fmt.Errorf("bedrock redirect altered request body length")}
 		}
+		signRequest(next, hopHash, p.creds, p.region, p.nowUTC())
 		return nil
 	}
 	return &client
 }
 
 func (p *Provider) doSignedPost(ctx context.Context, operation string, body []byte, opHeaders map[string]string) (*http.Response, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	targetURL, err := buildBedrockURL(p.region, p.modelArn, operation)
+	var out *http.Response
+	err := p.doSignedPostWithCallback(ctx, operation, body, opHeaders, func(resp *http.Response) (bool, error) {
+		out = resp
+		return false, nil
+	})
 	if err != nil {
 		return nil, err
 	}
+	return out, nil
+}
+
+func (p *Provider) doSignedPostWithCallback(
+	ctx context.Context,
+	operation string,
+	body []byte,
+	opHeaders map[string]string,
+	handle2xx func(*http.Response) (retryable bool, err error),
+) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	targetURL, err := buildBedrockURL(p.region, p.modelArn, operation)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(p.creds.accessKey) == "" || strings.TrimSpace(p.creds.secretKey) == "" {
+		return errEmptyStaticCredentials
+	}
 
 	payloadHash := sha256Hex(body)
-	client := p.resolveHTTPClient(ctx, targetURL)
+	client := p.resolveHTTPClient(targetURL, payloadHash)
 	attempts := p.maxAttempts()
 
 	for attempt := 1; attempt <= attempts; attempt++ {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return err
 		}
 
 		uCopy := *targetURL
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, uCopy.String(), bytes.NewReader(body))
 		if err != nil {
-			return nil, err
+			return err
 		}
 		req.URL = &uCopy
 
-		for k, v := range opHeaders {
-			req.Header.Set(k, v)
-		}
 		httputil.ApplyHeaders(req.Header, p.headers)
+		for k, v := range opHeaders {
+			if v == "" {
+				req.Header.Del(k)
+			} else {
+				req.Header.Set(k, v)
+			}
+		}
 
 		now := p.nowUTC()
 		signRequest(req, payloadHash, p.creds, p.region, now)
@@ -139,39 +203,62 @@ func (p *Provider) doSignedPost(ctx context.Context, operation string, body []by
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				if errors.Is(err, ctxErr) {
-					return nil, err
+					return err
 				}
-				return nil, ctxErr
+				return ctxErr
 			}
-			if errors.Is(err, errCrossOriginRedirect) {
-				return nil, err
+			var redirErr *redirectError
+			if errors.As(err, &redirErr) {
+				return err
 			}
 			if attempt < attempts {
 				if sleepErr := sleepWithContext(ctx, p.retryDelay(attempt, nil, now)); sleepErr != nil {
-					return nil, sleepErr
+					return sleepErr
 				}
 				continue
 			}
-			return nil, err
+			return err
 		}
 
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			return resp, nil
+			retryable, handleErr := handle2xx(resp)
+			if handleErr == nil {
+				return nil
+			}
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				if errors.Is(handleErr, ctxErr) {
+					return handleErr
+				}
+				return ctxErr
+			}
+			if retryable && attempt < attempts {
+				if sleepErr := sleepWithContext(ctx, p.retryDelay(attempt, nil, now)); sleepErr != nil {
+					return sleepErr
+				}
+				continue
+			}
+			return handleErr
 		}
 
-		errBody := readAndCloseBoundedBody(resp.Body, maxErrorBodyBytes)
+		errBody, readErr := readAndCloseBoundedBody(ctx, resp.Body, maxErrorBodyBytes)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			if readErr != nil && errors.Is(readErr, ctxErr) {
+				return readErr
+			}
+			return ctxErr
+		}
 		apiErr := parseBedrockHTTPError(resp.StatusCode, resp.Header, errBody)
 
 		if isRetryableStatus(resp.StatusCode) && attempt < attempts {
 			if sleepErr := sleepWithContext(ctx, p.retryDelay(attempt, resp.Header, now)); sleepErr != nil {
-				return nil, sleepErr
+				return sleepErr
 			}
 			continue
 		}
-		return nil, apiErr
+		return apiErr
 	}
 
-	return nil, fmt.Errorf("bedrock request exhausted %d attempts", attempts)
+	return fmt.Errorf("bedrock request exhausted %d attempts", attempts)
 }
 
 func isRetryableStatus(status int) bool {
@@ -243,14 +330,49 @@ func sleepWithContext(ctx context.Context, d time.Duration) error {
 	}
 }
 
-func readAndCloseBoundedBody(body io.ReadCloser, limit int64) []byte {
+func readAndCloseBoundedBody(ctx context.Context, body io.ReadCloser, limit int64) ([]byte, error) {
 	if body == nil {
-		return nil
+		return nil, nil
 	}
-	defer body.Close()
-	data, _ := io.ReadAll(io.LimitReader(body, limit))
-	_, _ = io.Copy(io.Discard, io.LimitReader(body, limit))
-	return data
+	closeOnce := sync.OnceFunc(func() {
+		_ = body.Close()
+	})
+	defer closeOnce()
+	if ctx != nil {
+		stop := context.AfterFunc(ctx, closeOnce)
+		defer stop()
+	}
+	data, err := io.ReadAll(io.LimitReader(body, limit))
+	if err != nil {
+		return data, err
+	}
+	_, err = io.Copy(io.Discard, io.LimitReader(body, limit))
+	return data, err
+}
+
+func readBodyWithContext(ctx context.Context, body io.ReadCloser) ([]byte, error) {
+	if body == nil {
+		return nil, nil
+	}
+	closeOnce := sync.OnceFunc(func() {
+		_ = body.Close()
+	})
+	defer closeOnce()
+	if ctx != nil {
+		stop := context.AfterFunc(ctx, closeOnce)
+		defer stop()
+	}
+	data, err := httputil.ReadBody(body)
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil && !errors.Is(err, ctxErr) {
+			return nil, ctxErr
+		}
+		return nil, err
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
+	return data, nil
 }
 
 func parseBedrockHTTPError(statusCode int, header http.Header, body []byte) *bedrockAPIError {
