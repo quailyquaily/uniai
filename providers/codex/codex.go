@@ -211,7 +211,7 @@ func validateCredential(credential subscription.Credential) error {
 
 func isHTTPStatus(err error, status int) bool {
 	var httpErr *chat.HTTPError
-	return status > 0 && errors.As(err, &httpErr) && httpErr.StatusCode == status
+	return status > 0 && errors.As(err, &httpErr) && httpErr != nil && httpErr.StatusCode == status
 }
 
 func sanitizeResultError(result *chat.Result, err error) (*chat.Result, error) {
@@ -219,8 +219,11 @@ func sanitizeResultError(result *chat.Result, err error) (*chat.Result, error) {
 		return result, nil
 	}
 	var httpErr *chat.HTTPError
-	if errors.As(err, &httpErr) && httpErr.StatusCode > 0 {
-		return nil, fmt.Errorf("codex subscription inference failed with HTTP %d", httpErr.StatusCode)
+	if errors.As(err, &httpErr) {
+		if httpErr != nil && httpErr.StatusCode > 0 {
+			return nil, fmt.Errorf("codex subscription inference failed with HTTP %d", httpErr.StatusCode)
+		}
+		return nil, errors.New("codex subscription inference failed")
 	}
 	return nil, err
 }

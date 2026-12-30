@@ -147,8 +147,11 @@ func sanitizeResultError(result *chat.Result, err error, model string) (*chat.Re
 		return result, nil
 	}
 	var httpErr *chat.HTTPError
-	if !errors.As(err, &httpErr) || httpErr.StatusCode <= 0 {
+	if !errors.As(err, &httpErr) {
 		return nil, err
+	}
+	if httpErr == nil || httpErr.StatusCode <= 0 {
+		return nil, errors.New("xAI subscription inference failed")
 	}
 	switch httpErr.StatusCode {
 	case http.StatusUnauthorized:
@@ -212,5 +215,5 @@ func validateCredential(credential subscription.Credential) error {
 
 func isHTTPStatus(err error, status int) bool {
 	var httpErr *chat.HTTPError
-	return status > 0 && errors.As(err, &httpErr) && httpErr.StatusCode == status
+	return status > 0 && errors.As(err, &httpErr) && httpErr != nil && httpErr.StatusCode == status
 }

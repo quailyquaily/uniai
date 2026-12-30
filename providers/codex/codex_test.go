@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	openai "github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/responses"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/jsonmap"
@@ -326,6 +327,112 @@ func TestChatHTTPErrorDoesNotExposeCredentialOrResponseBody(t *testing.T) {
 	if strings.Contains(err.Error(), "access-secret") || strings.Contains(err.Error(), "private upstream detail") {
 		t.Fatalf("Chat() leaked upstream error detail: %v", err)
 	}
+	var httpErr *chat.HTTPError
+	var sdkErr *openai.Error
+	if errors.As(err, &httpErr) || errors.As(err, &sdkErr) {
+		t.Fatalf("Chat() exposed upstream structured error: %v", err)
+	}
+}
+
+func TestChatSanitizesStatusZeroHTTPErrorFromStreamErrorEvent(t *testing.T) {
+	for _, streaming := range []bool{false, true} {
+		t.Run(fmt.Sprintf("streaming=%t", streaming), func(t *testing.T) {
+			source := &fakeCredentialSource{credential: subscription.Credential{
+				AccessToken: "codex-access-secret", AccountID: "account-secret",
+			}}
+			provider, err := New(Config{
+				CredentialSource: source,
+				DefaultModel:     "gpt-5.4",
+				HTTPClient: testHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = fmt.Fprint(w, "data: {\"type\":\"error\",\"sequence_number\":1,\"code\":\"upstream_secret_code\",\"param\":\"input\",\"message\":\"codex-access-secret leaked in mid-stream event\"}\n\n")
+				})),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := &chat.Request{
+				Messages: []chat.Message{chat.System("rules"), chat.User("hello")},
+			}
+			if streaming {
+				req.Options.OnStream = func(chat.StreamEvent) error { return nil }
+			}
+			_, err = provider.Chat(context.Background(), req)
+			if err == nil {
+				t.Fatal("Chat() expected error")
+			}
+			if source.refreshCalls != 0 {
+				t.Fatalf("refreshCalls = %d, want 0", source.refreshCalls)
+			}
+			var httpErr *chat.HTTPError
+			var sdkErr *openai.Error
+			if errors.As(err, &httpErr) || errors.As(err, &sdkErr) {
+				t.Fatalf("status-0 error leaked structured error type: %T (%v)", err, err)
+			}
+			for _, forbidden := range []string{"codex-access-secret", "upstream_secret_code", "leaked in mid-stream event", "openai responses stream error"} {
+				if strings.Contains(err.Error(), forbidden) {
+					t.Fatalf("status-0 error leaked %q: %q", forbidden, err.Error())
+				}
+			}
+		})
+	}
+}
+
+func TestSanitizeResultErrorHandlesStatusZeroPositiveAndPassThrough(t *testing.T) {
+	t.Run("status zero and negative HTTPError do not wrap cause or leak fields", func(t *testing.T) {
+		for _, status := range []int{0, -1} {
+			wrapped := fmt.Errorf("stream error: %w", &chat.HTTPError{
+				Provider:   "openai_resp",
+				StatusCode: status,
+				Code:       "secret_code",
+				Param:      "secret_param",
+				Message:    "secret_message",
+				Body:       []byte("secret_body"),
+				Err:        &openai.Error{Message: "sdk_secret_message"},
+			})
+			res, got := sanitizeResultError(&chat.Result{Text: "partial"}, wrapped)
+			if res != nil || got == nil {
+				t.Fatalf("status=%d: res=%+v err=%v", status, res, got)
+			}
+			var httpErr *chat.HTTPError
+			var sdkErr *openai.Error
+			if errors.As(got, &httpErr) || errors.As(got, &sdkErr) {
+				t.Fatalf("status=%d: leaked wrapped error type: %v", status, got)
+			}
+			for _, forbidden := range []string{"secret_code", "secret_param", "secret_message", "secret_body", "sdk_secret_message"} {
+				if strings.Contains(got.Error(), forbidden) {
+					t.Fatalf("status=%d: leaked %q in %q", status, forbidden, got.Error())
+				}
+			}
+		}
+	})
+
+	t.Run("status positive preserves HTTP status format", func(t *testing.T) {
+		_, got := sanitizeResultError(nil, &chat.HTTPError{
+			Provider:   "openai_resp",
+			StatusCode: http.StatusBadGateway,
+			Code:       "upstream_code",
+			Message:    "upstream_msg",
+			Body:       []byte("upstream_body"),
+			Err:        &openai.Error{StatusCode: http.StatusBadGateway},
+		})
+		if got == nil || got.Error() != "codex subscription inference failed with HTTP 502" {
+			t.Fatalf("got = %v", got)
+		}
+		var httpErr *chat.HTTPError
+		var sdkErr *openai.Error
+		if errors.As(got, &httpErr) || errors.As(got, &sdkErr) {
+			t.Fatalf("status>0 leaked wrapped error type: %v", got)
+		}
+	})
+
+	t.Run("non-HTTPError passes through unchanged", func(t *testing.T) {
+		plain := fmt.Errorf("context failed: %w", context.Canceled)
+		_, got := sanitizeResultError(nil, plain)
+		if !errors.Is(got, context.Canceled) || got != plain {
+			t.Fatalf("got = %v, want %v", got, plain)
+		}
+	})
 }
 
 type fakeCredentialSource struct {
