@@ -76,3 +76,7 @@ notes:
 - [P2] internal/oaicompat/errors.go:104, providers/xaioauth/xaioauth.go:162: When both Retry-After: 2 and Retry-After-Ms: 1500 are present, xAI now returns 2s instead of the old 1.5s. Consistent with the new mapper priority, but it changes subscription behaviour; dual-header compatibility needs an explicit decision.
 - [P3] providers/openai/errors_test.go:162, providers/openai_resp/errors_test.go:129: Streaming HTTP-failure tests still cover only JSON 400; the planned streaming 429 and non-JSON cases are missing (blocking paths cover them, and reviewer spot-checked streaming 429/non-JSON mapping works offline).
 - Tests: go vet ./... && go test ./... pass (Codex reviewer and manager, throwaway HOME/TMPDIR, go test -count=1 ./... 40 packages pass); gofmt -l . clean; git diff --check origin/master...HEAD clean; go list -deps ./chat has no openai-go; branch merges cleanly with origin/master (merge-tree). No installs. Live upstream, real subscription accounts/gateways and downstream mistermorph migration not checked (offline only, per item). Written outside dir: /tmp/mt.txt (manager merge-tree snapshot, recorded in outside list, not deleted); Go build/module caches under HOME/.cache are shared caches.
+
+## factory · 2026-12-31 07:59
+
+Owner decision (2026-12-31): the remaining round-3 P1 in chat/errors.go (multiline/nested container credential echo in Error() text) is accepted and ignored — structured fields remain complete, and the Error() text leak is an accepted risk for this ship. Moving review/ → ready/ on the owner's word for ship.
