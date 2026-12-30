@@ -1,6 +1,6 @@
 ---
 branch: factory/FT13-bedrock-native-http
-round: 1
+round: 2
 ---
 # Replace the Bedrock runtime SDK with Go HTTP and EventStream
 
@@ -47,3 +47,7 @@ notes:
 - [P2] providers/bedrock/http.go:87: same-origin redirects reuse the original signature; a same-origin 307/308 to a changed path sends a URL whose CanonicalURI differs from the signed one. Every sent request must be signed for its final URL, or redirects that cannot be signed correctly must be rejected.
 - [P2] providers/bedrock/http.go:162: cancellation while reading a non-2xx body is dropped by readAndCloseBoundedBody (http.go:251); on a non-retryable status or the last attempt the caller may get only the API error and cannot detect cancellation via errors.Is. Preserve context-cancellation semantics.
 - [P2] providers/bedrock/http.go:133: custom headers are applied after operation headers; ChatHeaders["Accept"]="application/json" makes a streaming request send both Accept and X-Amzn-Bedrock-Accept, violating the plan constraint that streaming must not set Accept. Operation headers must win (or the conflict must be handled) for streaming.
+
+## factory · 2026-12-30 23:35
+
+Fix round 2 built on `factory/FT13-bedrock-native-http` at `5aee3b8`: fixed the review P1 by making Bedrock's default client a fresh `http.Client{Timeout: 0}` when `Config.HTTPClient` is nil (caller-set clients are cloned and their Timeout/Transport/CheckRedirect respected, never mutated; `httputil.ResolveClient` left unchanged for other providers), so streams longer than 120s are governed by ctx, not a total timeout. Also addressed the review P2 notes in the same provider: pre-first-chunk streaming transport errors now retry within the shared attempt budget (no retry after any event is delivered to `onStream`, fresh per-attempt accumulators); missing/blank AwsKey/AwsSecret is rejected at request stage before any HTTP is sent (construction stays lenient); same-origin redirects are re-signed for their final URL/method/headers/body hash and redirect rejections are non-retryable; ctx cancellation during non-2xx/2xx body reads is preserved (`errors.Is`); operation headers win over `ChatHeaders` and streaming explicitly clears `Accept` so `X-Amzn-Bedrock-Accept` is the only accept signal. Added offline tests for all six findings and static test credentials in existing mock tests. Decisions: Bedrock-local default-client resolution rather than changing `httputil` globally; delivery boundary is the first `onStream` call. Installs: none. Tests: `gofmt -w .` clean, `go vet ./...` pass, `go test ./...` pass (manager re-ran full suite with throwaway HOME/TMPDIR), `go test -race ./providers/bedrock` pass (coder). Not checked: live AWS Bedrock acceptance — all verification was offline fixtures/fake transports, so live behaviour was not exercised against the real service. Written outside dir: see `outside` list (concurrent /tmp entries during the run, none named after FT13 by the coder).
