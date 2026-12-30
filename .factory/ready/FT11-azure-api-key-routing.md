@@ -28,3 +28,13 @@ Checking: fake-transport tests for blocking/streaming URL, headers, prefix, quer
 
 ## factory · 2026-12-30 21:11
 Built on factory/FT11-azure-api-key-routing at dcab8ed: replaced azure.WithEndpoint/azure.WithAPIKey with explicit endpoint validation/normalization, base URL, Authorization deletion, Api-Key header and routing middleware in providers/azure (no body reading; deployment from Config). Added offline fake-transport tests covering blocking/streaming, prefixes, endpoint query and api-version precedence, escaped deployments, missing/invalid config (incl. userinfo rejection), header precedence, ambient OPENAI_* bearer suppression, and FT10 HTTPClient/MaxRetries behaviour with *openai.Error preserved. go mod tidy removed azcore/sdk-internal indirect requirements and 28 go.sum lines; no Azure SDK packages remain in go list -deps ./... (azcore/azidentity remain only in go list -m all via openai-go's own go.mod for its unimported azure subpackage). No installs. Tests: go vet ./... and go test ./... pass (verified by manager). Not checked: live Azure service acceptance (offline fixtures only). Written outside dir: /tmp/ft11-mt-check.txt (coder scratch check file).
+
+## factory · review · 2026-12-30 21:13
+head: dcab8ed98e537854744b09f8a226a125fd466550
+verdict: pass
+notes:
+- [P2] providers/azure/azure.go:79: when the endpoint contains both credentials and an invalid escape, e.g. `https://user:secret@azure.example/%zz`, the parse error echoes the raw URL including the password; parse failures must not expose credentials in the error.
+- [P2] providers/azure/azure.go:88: `parsed.Query()` silently drops unparseable query parts, e.g. `?tenant=a;b`; valid endpoint query parameters must be preserved and unparseable ones must error explicitly.
+- [P3] providers/azure/azure_test.go:617: the retry test does not read/compare request bodies per attempt, so it would not catch an empty/changed body on retry; current middleware does not read the body and the SDK rebuilds via GetBody, no actual retry defect found.
+- [P3] providers/azure/azure_test.go:337: routing tests lack cases for deployments containing `%`, multiple trailing slashes on the endpoint, and duplicate `api-version`; static check shows the current implementation handles them.
+- Manager verified: `go vet ./... && go test ./...` passes; `go list -deps ./...` shows no Azure SDK packages (only this repo's providers/azure); `go mod tidy -diff` clean. No installs. Not checked: live Azure acceptance (offline fixtures only, per item).
