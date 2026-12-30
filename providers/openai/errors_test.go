@@ -1,0 +1,180 @@
+package openai
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	openai "github.com/openai/openai-go/v3"
+	"github.com/quailyquaily/uniai/chat"
+)
+
+func newErrorTestProvider(t *testing.T, handler http.HandlerFunc) *Provider {
+	t.Helper()
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+
+	zero := 0
+	p, err := New(Config{
+		APIKey:       "sk-openai-secret-key",
+		BaseURL:      srv.URL + "/v1",
+		DefaultModel: "gpt-5.4",
+		HTTPClient:   srv.Client(),
+		MaxRetries:   &zero,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return p
+}
+
+func TestChatHTTPErrorContractBlockingAndStreaming(t *testing.T) {
+	t.Run("blocking 400 JSON", func(t *testing.T) {
+		p := newErrorTestProvider(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":{"code":"unsupported_parameter","message":"Unsupported parameter: 'temperature' is not supported.","param":"temperature","type":"invalid_request_error","auth_echo":"`+r.Header.Get("Authorization")+`"}}`)
+		})
+
+		_, err := p.Chat(context.Background(), &chat.Request{
+			Messages: []chat.Message{chat.User("hello")},
+		})
+		if err == nil {
+			t.Fatal("expected error")
+		}
+
+		var httpErr *chat.HTTPError
+		if !errors.As(err, &httpErr) {
+			t.Fatalf("expected *chat.HTTPError, got %T (%v)", err, err)
+		}
+		if httpErr.Provider != "openai" ||
+			httpErr.StatusCode != http.StatusBadRequest ||
+			httpErr.Code != "unsupported_parameter" ||
+			httpErr.Param != "temperature" ||
+			httpErr.Type != "invalid_request_error" ||
+			!strings.Contains(httpErr.Message, "Unsupported parameter") {
+			t.Fatalf("unexpected HTTPError: %+v", httpErr)
+		}
+		if !strings.Contains(string(httpErr.Body), `"param":"temperature"`) {
+			t.Fatalf("expected parameter recovery body, got %q", string(httpErr.Body))
+		}
+		if strings.Contains(err.Error(), "sk-openai-secret-key") || strings.Contains(err.Error(), "Bearer") {
+			t.Fatalf("Error() leaked credential from body: %q", err.Error())
+		}
+
+		var sdkErr *openai.Error
+		if !errors.As(err, &sdkErr) || sdkErr.StatusCode != http.StatusBadRequest || sdkErr.Param != "temperature" {
+			t.Fatalf("expected *openai.Error compatibility via errors.As, got %+v", sdkErr)
+		}
+	})
+
+	t.Run("blocking 429 Retry-After", func(t *testing.T) {
+		p := newErrorTestProvider(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Retry-After", "4")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"error":{"code":"rate_limit_exceeded","message":"Rate limit exceeded","type":"requests"}}`)
+		})
+
+		_, err := p.Chat(context.Background(), &chat.Request{
+			Messages: []chat.Message{chat.User("hello")},
+		})
+		var httpErr *chat.HTTPError
+		if !errors.As(err, &httpErr) {
+			t.Fatalf("expected *chat.HTTPError, got %v", err)
+		}
+		if httpErr.Provider != "openai" || httpErr.StatusCode != http.StatusTooManyRequests || httpErr.Code != "rate_limit_exceeded" || httpErr.RetryAfter != "4" {
+			t.Fatalf("unexpected 429 HTTPError: %+v", httpErr)
+		}
+		var sdkErr *openai.Error
+		if !errors.As(err, &sdkErr) || sdkErr.StatusCode != http.StatusTooManyRequests {
+			t.Fatalf("expected *openai.Error on 429, got %+v", sdkErr)
+		}
+	})
+
+	t.Run("blocking non-JSON 500", func(t *testing.T) {
+		const upstreamBody = "upstream bad gateway (Authorization: Bearer sk-openai-secret-key)"
+		p := newErrorTestProvider(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/plain")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(w, upstreamBody)
+		})
+
+		_, err := p.Chat(context.Background(), &chat.Request{
+			Messages: []chat.Message{chat.User("hello")},
+		})
+		var httpErr *chat.HTTPError
+		if !errors.As(err, &httpErr) {
+			t.Fatalf("expected *chat.HTTPError, got %v", err)
+		}
+		if httpErr.Provider != "openai" || httpErr.StatusCode != http.StatusInternalServerError || httpErr.Code != "" || httpErr.Param != "" {
+			t.Fatalf("unexpected non-JSON 500 HTTPError: %+v", httpErr)
+		}
+		if string(httpErr.Body) != upstreamBody {
+			t.Fatalf("Body = %q, want %q", string(httpErr.Body), upstreamBody)
+		}
+		if strings.Contains(err.Error(), "sk-openai-secret-key") || strings.Contains(err.Error(), "upstream bad gateway") {
+			t.Fatalf("Error() must not include raw Body or secret: %q", err.Error())
+		}
+	})
+
+	t.Run("streaming 400 JSON", func(t *testing.T) {
+		p := newErrorTestProvider(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":{"code":"invalid_value","message":"Invalid value for 'reasoning_effort'","param":"reasoning_effort","type":"invalid_request_error"}}`)
+		})
+
+		streamCalled := false
+		_, err := p.Chat(context.Background(), &chat.Request{
+			Messages: []chat.Message{chat.User("hello")},
+			Options: chat.Options{
+				OnStream: func(chat.StreamEvent) error {
+					streamCalled = true
+					return nil
+				},
+			},
+		})
+		if streamCalled {
+			t.Fatal("OnStream must not be invoked on HTTP 400")
+		}
+		var httpErr *chat.HTTPError
+		if !errors.As(err, &httpErr) {
+			t.Fatalf("expected *chat.HTTPError, got %v", err)
+		}
+		if httpErr.Provider != "openai" ||
+			httpErr.StatusCode != http.StatusBadRequest ||
+			httpErr.Code != "invalid_value" ||
+			httpErr.Param != "reasoning_effort" ||
+			httpErr.Type != "invalid_request_error" {
+			t.Fatalf("unexpected streaming HTTPError: %+v", httpErr)
+		}
+		var sdkErr *openai.Error
+		if !errors.As(err, &sdkErr) || sdkErr.StatusCode != http.StatusBadRequest {
+			t.Fatalf("expected *openai.Error on streaming 400, got %+v", sdkErr)
+		}
+	})
+
+	t.Run("context canceled is not HTTPError", func(t *testing.T) {
+		p := newErrorTestProvider(t, func(w http.ResponseWriter, r *http.Request) {
+			<-r.Context().Done()
+		})
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, err := p.Chat(ctx, &chat.Request{
+			Messages: []chat.Message{chat.User("hello")},
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+		var httpErr *chat.HTTPError
+		if errors.As(err, &httpErr) {
+			t.Fatalf("context.Canceled must not match *chat.HTTPError: %+v", httpErr)
+		}
+	})
+}

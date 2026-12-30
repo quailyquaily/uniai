@@ -8,9 +8,9 @@ import (
 	"maps"
 	"net/http"
 
-	openai "github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/internal/oaicompat"
 )
 
 // CountTokens uses the Responses input mapping and the input_tokens endpoint.
@@ -56,8 +56,9 @@ func (p *Provider) CountTokens(ctx context.Context, req *chat.Request) (*chat.To
 	}
 	err = p.client.Execute(ctx, http.MethodPost, "responses/input_tokens", payload, &out, option.WithMaxRetries(0))
 	if err != nil {
-		var apiErr *openai.Error
-		if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusMethodNotAllowed || apiErr.StatusCode == http.StatusNotImplemented) {
+		err = oaicompat.WrapHTTPError("openai_resp", err)
+		var httpErr *chat.HTTPError
+		if errors.As(err, &httpErr) && (httpErr.StatusCode == http.StatusMethodNotAllowed || httpErr.StatusCode == http.StatusNotImplemented) {
 			return nil, fmt.Errorf("%w: %w", chat.ErrTokenCountUnsupported, err)
 		}
 		return nil, err

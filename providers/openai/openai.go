@@ -144,7 +144,7 @@ func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, e
 		if err != nil {
 			streamDebug.Emit(err)
 			diag.LogError(p.debug, debugFn, "openai.chat.response", err)
-			return nil, err
+			return nil, oaicompat.WrapHTTPError("openai", err)
 		}
 		return result, nil
 	}
@@ -152,7 +152,7 @@ func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, e
 	result, raw, err := p.chatCompletion(ctx, params)
 	if err != nil {
 		diag.LogError(p.debug, debugFn, "openai.chat.response", err)
-		return nil, err
+		return nil, oaicompat.WrapHTTPError("openai", err)
 	}
 	if req.Options.ReasoningDetails {
 		oaicompat.ApplyReasoningDetails(result)

@@ -138,23 +138,31 @@ func TestChatReusesUpstreamClientForUnchangedCredential(t *testing.T) {
 
 func TestChatDoesNotRefreshNonUnauthorizedErrors(t *testing.T) {
 	tests := []struct {
-		name   string
-		status int
-		want   error
+		name         string
+		status       int
+		retryAfter   string
+		retryAfterMs string
+		want         error
+		wantSubstr   string
 	}{
 		{name: "forbidden", status: http.StatusForbidden, want: ErrEntitlement},
 		{name: "not found", status: http.StatusNotFound, want: ErrModelUnavailable},
-		{name: "rate limited", status: http.StatusTooManyRequests, want: ErrRateLimited},
+		{name: "rate limited seconds", status: http.StatusTooManyRequests, retryAfter: "2", want: ErrRateLimited, wantSubstr: "2s"},
+		{name: "rate limited milliseconds", status: http.StatusTooManyRequests, retryAfterMs: "1500", want: ErrRateLimited, wantSubstr: "1.5s"},
+		{name: "bad gateway sanitized", status: http.StatusBadGateway, wantSubstr: "xAI subscription inference failed with HTTP 502"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			source := &fakeCredentialSource{credential: subscription.Credential{AccessToken: "access"}}
+			source := &fakeCredentialSource{credential: subscription.Credential{AccessToken: "access-secret"}}
 			provider, err := New(Config{
 				CredentialSource: source,
 				DefaultModel:     "grok-4.5",
 				HTTPClient: testHTTPClient(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-					if tt.status == http.StatusTooManyRequests {
-						w.Header().Set("Retry-After", "2")
+					if tt.retryAfter != "" {
+						w.Header().Set("Retry-After", tt.retryAfter)
+					}
+					if tt.retryAfterMs != "" {
+						w.Header().Set("Retry-After-Ms", tt.retryAfterMs)
 					}
 					writeAPIError(w, tt.status)
 				})),
@@ -163,14 +171,21 @@ func TestChatDoesNotRefreshNonUnauthorizedErrors(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err = provider.Chat(context.Background(), &chat.Request{Messages: []chat.Message{chat.User("hello")}})
-			if !errors.Is(err, tt.want) {
+			if err == nil {
+				t.Fatal("Chat() expected error")
+			}
+			if tt.want != nil && !errors.Is(err, tt.want) {
 				t.Fatalf("Chat() error = %v, want %v", err, tt.want)
 			}
 			if source.refreshCalls != 0 {
 				t.Fatalf("refresh calls = %d", source.refreshCalls)
 			}
-			if tt.status == http.StatusTooManyRequests && !strings.Contains(err.Error(), "2s") {
-				t.Fatalf("rate-limit error = %v", err)
+			if tt.wantSubstr != "" && !strings.Contains(err.Error(), tt.wantSubstr) {
+				t.Fatalf("error = %v, want substring %q", err, tt.wantSubstr)
+			}
+			var httpErr *chat.HTTPError
+			if errors.As(err, &httpErr) || strings.Contains(err.Error(), "rejected") || strings.Contains(err.Error(), "access-secret") {
+				t.Fatalf("subscription error leaked upstream detail: %v", err)
 			}
 		})
 	}

@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	openai "github.com/openai/openai-go/v3"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/internal/httputil"
 	openairesp "github.com/quailyquaily/uniai/providers/openai_resp"
@@ -147,17 +146,17 @@ func sanitizeResultError(result *chat.Result, err error, model string) (*chat.Re
 	if err == nil {
 		return result, nil
 	}
-	var apiErr *openai.Error
-	if !errors.As(err, &apiErr) {
+	var httpErr *chat.HTTPError
+	if !errors.As(err, &httpErr) || httpErr.StatusCode <= 0 {
 		return nil, err
 	}
-	switch apiErr.StatusCode {
+	switch httpErr.StatusCode {
 	case http.StatusUnauthorized:
 		return nil, ErrUnauthorized
 	case http.StatusForbidden:
 		return nil, ErrEntitlement
 	case http.StatusTooManyRequests:
-		if retryAfter := formatRetryAfter(apiErr.Response); retryAfter != "" {
+		if retryAfter := formatRetryAfter(httpErr.RetryAfter); retryAfter != "" {
 			return nil, fmt.Errorf("%w; retry after %s", ErrRateLimited, retryAfter)
 		}
 		return nil, ErrRateLimited
@@ -167,20 +166,21 @@ func sanitizeResultError(result *chat.Result, err error, model string) (*chat.Re
 		}
 		return nil, ErrModelUnavailable
 	default:
-		return nil, fmt.Errorf("xAI subscription inference failed with HTTP %d", apiErr.StatusCode)
+		return nil, fmt.Errorf("xAI subscription inference failed with HTTP %d", httpErr.StatusCode)
 	}
 }
 
-func formatRetryAfter(response *http.Response) string {
-	if response == nil {
+func formatRetryAfter(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
 		return ""
 	}
-	if raw := strings.TrimSpace(response.Header.Get("Retry-After-Ms")); raw != "" {
-		if milliseconds, err := strconv.ParseFloat(raw, 64); err == nil && milliseconds > 0 {
-			return time.Duration(milliseconds * float64(time.Millisecond)).String()
+	if d, err := time.ParseDuration(raw); err == nil {
+		if d > 0 {
+			return d.String()
 		}
+		return ""
 	}
-	raw := strings.TrimSpace(response.Header.Get("Retry-After"))
 	if seconds, err := strconv.ParseFloat(raw, 64); err == nil && seconds > 0 {
 		return time.Duration(seconds * float64(time.Second)).String()
 	}
@@ -211,6 +211,6 @@ func validateCredential(credential subscription.Credential) error {
 }
 
 func isHTTPStatus(err error, status int) bool {
-	var apiErr *openai.Error
-	return errors.As(err, &apiErr) && apiErr.StatusCode == status
+	var httpErr *chat.HTTPError
+	return status > 0 && errors.As(err, &httpErr) && httpErr.StatusCode == status
 }
