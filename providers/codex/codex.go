@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 
-	openai "github.com/openai/openai-go/v3"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/internal/httputil"
 	"github.com/quailyquaily/uniai/jsonmap"
@@ -211,17 +210,20 @@ func validateCredential(credential subscription.Credential) error {
 }
 
 func isHTTPStatus(err error, status int) bool {
-	var apiErr *openai.Error
-	return errors.As(err, &apiErr) && apiErr.StatusCode == status
+	var httpErr *chat.HTTPError
+	return status > 0 && errors.As(err, &httpErr) && httpErr != nil && httpErr.StatusCode == status
 }
 
 func sanitizeResultError(result *chat.Result, err error) (*chat.Result, error) {
 	if err == nil {
 		return result, nil
 	}
-	var apiErr *openai.Error
-	if errors.As(err, &apiErr) {
-		return nil, fmt.Errorf("codex subscription inference failed with HTTP %d", apiErr.StatusCode)
+	var httpErr *chat.HTTPError
+	if errors.As(err, &httpErr) {
+		if httpErr != nil && httpErr.StatusCode > 0 {
+			return nil, fmt.Errorf("codex subscription inference failed with HTTP %d", httpErr.StatusCode)
+		}
+		return nil, errors.New("codex subscription inference failed")
 	}
 	return nil, err
 }

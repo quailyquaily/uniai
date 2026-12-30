@@ -46,7 +46,10 @@ type (
 	ReasoningDelta     = chat.ReasoningDelta
 	ReasoningDeltaType = chat.ReasoningDeltaType
 	ToolCallDelta      = chat.ToolCallDelta
+	HTTPError          = chat.HTTPError
 )
+
+const MaxHTTPErrorBodyBytes = chat.MaxHTTPErrorBodyBytes
 
 const (
 	RoleSystem    = chat.RoleSystem

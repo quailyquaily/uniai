@@ -94,7 +94,7 @@ func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, e
 		result, err := streamChat(ctx, &p.client, params, req.Options.ReasoningDetails, req.Options.OnStream, requestOpts...)
 		if err != nil {
 			diag.LogError(p.debug, debugFn, "openai.responses.response", err)
-			return nil, err
+			return nil, oaicompat.WrapHTTPError("openai_resp", err)
 		}
 		return result, nil
 	}
@@ -102,7 +102,7 @@ func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, e
 	result, raw, err := p.response(ctx, params, req.Options.ReasoningDetails, requestOpts...)
 	if err != nil {
 		diag.LogError(p.debug, debugFn, "openai.responses.response", err)
-		return nil, err
+		return nil, oaicompat.WrapHTTPError("openai_resp", err)
 	}
 	if raw != "" {
 		diag.LogText(p.debug, debugFn, "openai.responses.response", raw)
@@ -1563,7 +1563,12 @@ func processStreamEvent(ev responses.ResponseStreamEventUnion, state *responseSt
 	}
 	switch event := ev.AsAny().(type) {
 	case responses.ResponseErrorEvent:
-		return fmt.Errorf("openai responses stream error: %s", event.Message)
+		return fmt.Errorf("openai responses stream error: %w", &chat.HTTPError{
+			Provider: "openai_resp",
+			Code:     event.Code,
+			Param:    event.Param,
+			Message:  event.Message,
+		})
 	case responses.ResponseOutputItemAddedEvent:
 		registerStreamOutputItem(event.Item, int(event.OutputIndex), state)
 		return emitRaw()
