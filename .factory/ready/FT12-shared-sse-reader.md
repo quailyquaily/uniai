@@ -35,3 +35,9 @@ Checking: reader unit tests (CRLF/LF, comments, empty fields, multiline, fragmen
 ## factory · 2026-12-30 21:31
 
 Built on `factory/FT12-shared-sse-reader` at `8b3e8c3`: added `internal/sse` (synchronous `bufio.Reader`-based reader, no Scanner ceiling, fresh Data copy per event, drop-undispatched-at-EOF, read errors via Err()) and switched Anthropic and Gemini streaming to it, removing their `openai-go/packages/ssestream` imports. OpenAI routes unchanged. Decisions: blank-line blocks without data dispatch nothing and reset the event name; empty `data:` lines do dispatch; `NewReader(nil)` is clean EOF; no README/docs change (internal only). Installs: none. Tests: `go vet ./...` pass, `go test ./...` pass (37 packages per coder, 41 ok lines on manager re-run), `-race` on sse/anthropic/gemini pass. Not checked: live Anthropic/Gemini endpoints (offline fixtures only, per repo rules). Written outside the worktree: `/tmp/ft12-coder-task.md` (manager's coder task file; also recorded in the build dir's `outside` list).
+
+## factory · review · 2026-12-30 21:33
+head: 8b3e8c3c0fe055dc7525f0d8b282024d0159de9c
+verdict: pass
+notes:
+- [P3] internal/sse/sse_test.go:220: TestReaderOneByteFragmentedSplitCRLFAndSplitUTF8 covers byte-at-a-time reads, but its 5600-byte padding does not make CRLF straddle the 4096-byte internal buffer boundary; the test comment overstates coverage. The boundary case should still trim CRLF correctly.
