@@ -28,14 +28,14 @@ func TestKimi31Parameters(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if params.Temperature.Valid() || params.TopP.Valid() || params.N.Valid() || params.PresencePenalty.Valid() || params.FrequencyPenalty.Valid() || params.MaxTokens.Valid() {
+				if params.Temperature != nil || params.TopP != nil || params.N != nil || params.PresencePenalty != nil || params.FrequencyPenalty != nil || params.MaxTokens != nil {
 					t.Fatal("unsupported Kimi parameters retained")
 				}
 				wantEffort := string(effort)
 				if effort == "xhigh" {
 					wantEffort = "max"
 				}
-				if string(params.ReasoningEffort) != wantEffort || params.MaxCompletionTokens.Value != int64(maxTokens) || params.PromptCacheOptions.Ttl != ttl {
+				if params.ReasoningEffort != wantEffort || params.MaxCompletionTokens == nil || *params.MaxCompletionTokens != int64(maxTokens) || params.PromptCacheOptions == nil || params.PromptCacheOptions.TTL != ttl {
 					t.Fatalf("wrong Kimi parameter mapping: %#v", params)
 				}
 				req.Options.OpenAI["prompt_cache_options"] = map[string]any{"mode": "explicit", "ttl": ttl}

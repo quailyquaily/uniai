@@ -3,38 +3,51 @@ package oaicompat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
-	openai "github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
 	"github.com/quailyquaily/uniai/chat"
 )
 
+func newTestClient(baseURL string) *Client {
+	headers := make(http.Header)
+	headers.Set("Authorization", "Bearer test-key")
+	return &Client{
+		BaseURL:    baseURL,
+		Headers:    headers,
+		HTTPClient: DefaultHTTPClient(),
+		MaxRetries: DefaultMaxRetries,
+	}
+}
+
 func TestEnsureChatCompletionStreamIncludesUsage(t *testing.T) {
-	params := openai.ChatCompletionNewParams{
-		StreamOptions: openai.ChatCompletionStreamOptionsParam{
-			IncludeObfuscation: openai.Bool(false),
-			IncludeUsage:       openai.Bool(false),
+	params := ChatParams{
+		StreamOptions: &StreamOptionsParam{
+			IncludeObfuscation: Bool(false),
+			IncludeUsage:       Bool(false),
 		},
 	}
 
 	ensureChatCompletionStreamIncludesUsage(&params)
 
-	if !params.StreamOptions.IncludeUsage.Valid() || !params.StreamOptions.IncludeUsage.Value {
-		t.Fatalf("expected include_usage=true, got %#v", params.StreamOptions.IncludeUsage)
+	if params.StreamOptions == nil || params.StreamOptions.IncludeUsage == nil || !*params.StreamOptions.IncludeUsage {
+		t.Fatalf("expected include_usage=true, got %#v", params.StreamOptions)
 	}
-	if !params.StreamOptions.IncludeObfuscation.Valid() || params.StreamOptions.IncludeObfuscation.Value {
-		t.Fatalf("expected include_obfuscation to stay false, got %#v", params.StreamOptions.IncludeObfuscation)
+	if params.StreamOptions.IncludeObfuscation == nil || *params.StreamOptions.IncludeObfuscation {
+		t.Fatalf("expected include_obfuscation to stay false, got %#v", params.StreamOptions)
 	}
 }
 
 func TestChatCompletionToResultReadsTopLevelCachedTokensFallback(t *testing.T) {
-	var resp openai.ChatCompletion
+	var resp ChatCompletion
 	if err := json.Unmarshal([]byte(`{
 		"model": "kimi-k2.6",
 		"choices": [
@@ -59,6 +72,10 @@ func TestChatCompletionToResultReadsTopLevelCachedTokensFallback(t *testing.T) {
 	if result.Usage.Cache.CachedInputTokens != 7 {
 		t.Fatalf("unexpected cache usage: %#v", result.Usage.Cache)
 	}
+	raw, ok := result.Raw.(json.RawMessage)
+	if !ok || !json.Valid(raw) {
+		t.Fatalf("expected valid json.RawMessage on blocking result, got %T (%q)", result.Raw, raw)
+	}
 }
 
 func TestChatStreamExposesRawChunks(t *testing.T) {
@@ -66,8 +83,19 @@ func TestChatStreamExposesRawChunks(t *testing.T) {
 		if r.URL.Path != "/v1/chat/completions" {
 			t.Fatalf("unexpected path: %s", r.URL.Path)
 		}
+		var reqBody map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&reqBody); err != nil {
+			t.Fatalf("decode stream request: %v", err)
+		}
+		if reqBody["stream"] != true {
+			t.Fatalf("expected stream=true, got %#v", reqBody["stream"])
+		}
+		streamOpts, _ := reqBody["stream_options"].(map[string]any)
+		if streamOpts["include_usage"] != true {
+			t.Fatalf("expected stream_options.include_usage=true, got %#v", reqBody["stream_options"])
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		writeSSE(t, w, `{"id":"chatcmpl_test","object":"chat.completion.chunk","created":0,"model":"gpt-test","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"think "},"finish_reason":null}]}`)
+		writeSSE(t, w, `{"id":"chatcmpl_test","object":"chat.completion.chunk","created":0,"model":"gpt-test","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"think "},"finish_reason":null}],"usage":null}`)
 		writeSSE(t, w, `{"id":"chatcmpl_test","object":"chat.completion.chunk","created":0,"model":"gpt-test","choices":[{"index":0,"delta":{"reasoning_content":"first","content":"hello"},"finish_reason":null}]}`)
 		writeSSE(t, w, `{"id":"chatcmpl_test","object":"chat.completion.chunk","created":0,"model":"gpt-test","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`)
 		writeSSE(t, w, `{"id":"chatcmpl_test","object":"chat.completion.chunk","created":0,"model":"gpt-test","choices":[],"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3,"custom_usage_tokens":99}}`)
@@ -77,29 +105,26 @@ func TestChatStreamExposesRawChunks(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := openai.NewClient(
-		option.WithAPIKey("test-key"),
-		option.WithBaseURL(server.URL+"/v1"),
-	)
+	client := newTestClient(server.URL + "/v1")
 	messages, err := ToMessages([]chat.Message{chat.User("hello")}, "gpt-test")
 	if err != nil {
 		t.Fatalf("messages: %v", err)
 	}
-	params := openai.ChatCompletionNewParams{
-		Model:    openai.ChatModel("gpt-test"),
+	params := ChatParams{
+		Model:    "gpt-test",
 		Messages: messages,
 	}
 
-	var deltaRaw openai.ChatCompletionChunk
+	var deltaRaw json.RawMessage
 	var doneEvent chat.StreamEvent
 	var contentEvents []string
-	result, err := ChatStream(context.Background(), &client, params, true, func(ev chat.StreamEvent) error {
+	result, err := ChatStream(context.Background(), client, params, true, func(ev chat.StreamEvent) error {
 		if ev.ReasoningDelta != nil {
 			contentEvents = append(contentEvents, "reasoning:"+ev.ReasoningDelta.Delta)
 		}
 		if ev.Delta == "hello" {
 			contentEvents = append(contentEvents, "text:"+ev.Delta)
-			chunk, ok := ev.Raw.(openai.ChatCompletionChunk)
+			chunk, ok := ev.Raw.(json.RawMessage)
 			if !ok {
 				t.Fatalf("delta raw type = %T", ev.Raw)
 			}
@@ -114,8 +139,11 @@ func TestChatStreamExposesRawChunks(t *testing.T) {
 		t.Fatalf("chat stream: %v", err)
 	}
 
-	if !strings.Contains(deltaRaw.RawJSON(), `"content":"hello"`) {
-		t.Fatalf("expected raw delta chunk, got %q", deltaRaw.RawJSON())
+	if !json.Valid(deltaRaw) || !strings.Contains(string(deltaRaw), `"content":"hello"`) {
+		t.Fatalf("expected raw delta chunk JSON, got %q", string(deltaRaw))
+	}
+	if strings.HasPrefix(string(deltaRaw), "data:") || strings.HasSuffix(string(deltaRaw), "\n") {
+		t.Fatalf("expected trimmed SSE JSON payload without data: prefix or trailing newline, got %q", string(deltaRaw))
 	}
 	if len(result.Messages) != 1 || result.Messages[0].ReasoningContent != "think first" {
 		t.Fatalf("unexpected replay messages: %#v", result.Messages)
@@ -123,7 +151,7 @@ func TestChatStreamExposesRawChunks(t *testing.T) {
 	if len(result.Reasoning.Blocks) != 1 || result.Reasoning.Blocks[0].Type != "thinking" || result.Reasoning.Blocks[0].Text != "think first" {
 		t.Fatalf("unexpected normalized reasoning: %#v", result.Reasoning)
 	}
-	var blocking openai.ChatCompletion
+	var blocking ChatCompletion
 	if err := json.Unmarshal([]byte(`{
 		"model":"gpt-test",
 		"choices":[{"message":{"role":"assistant","reasoning_content":"think first","content":"hello"}}]
@@ -144,11 +172,11 @@ func TestChatStreamExposesRawChunks(t *testing.T) {
 			t.Fatalf("content event %d = %q, want %q", i, contentEvents[i], wantContentEvents[i])
 		}
 	}
-	doneChunks, ok := doneEvent.Raw.([]openai.ChatCompletionChunk)
+	doneChunks, ok := doneEvent.Raw.([]json.RawMessage)
 	if !ok {
 		t.Fatalf("done raw type = %T", doneEvent.Raw)
 	}
-	resultChunks, ok := result.Raw.([]openai.ChatCompletionChunk)
+	resultChunks, ok := result.Raw.([]json.RawMessage)
 	if !ok {
 		t.Fatalf("result raw type = %T", result.Raw)
 	}
@@ -156,11 +184,8 @@ func TestChatStreamExposesRawChunks(t *testing.T) {
 		t.Fatalf("expected 4 raw chunks, got done=%d result=%d", len(doneChunks), len(resultChunks))
 	}
 	last := doneChunks[len(doneChunks)-1]
-	if !strings.Contains(last.RawJSON(), `"custom_usage_tokens":99`) {
-		t.Fatalf("expected final raw usage chunk to keep extension fields, got %q", last.RawJSON())
-	}
-	if !strings.Contains(last.Usage.RawJSON(), `"custom_usage_tokens":99`) {
-		t.Fatalf("expected raw usage to keep extension fields, got %q", last.Usage.RawJSON())
+	if !json.Valid(last) || !strings.Contains(string(last), `"custom_usage_tokens":99`) {
+		t.Fatalf("expected final raw usage chunk to keep extension fields, got %q", string(last))
 	}
 	if result.Usage.TotalTokens != 3 || doneEvent.Usage == nil || doneEvent.Usage.TotalTokens != 3 {
 		t.Fatalf("unexpected usage: result=%#v done=%#v", result.Usage, doneEvent.Usage)
@@ -178,21 +203,18 @@ func TestChatStreamPreservesReasoningWithoutEmittingDetailsWhenDisabled(t *testi
 	}))
 	defer server.Close()
 
-	client := openai.NewClient(
-		option.WithAPIKey("test-key"),
-		option.WithBaseURL(server.URL+"/v1"),
-	)
+	client := newTestClient(server.URL + "/v1")
 	messages, err := ToMessages([]chat.Message{chat.User("hello")}, "gpt-test")
 	if err != nil {
 		t.Fatalf("messages: %v", err)
 	}
-	params := openai.ChatCompletionNewParams{
-		Model:    openai.ChatModel("gpt-test"),
+	params := ChatParams{
+		Model:    "gpt-test",
 		Messages: messages,
 	}
 
 	var reasoningEvents int
-	result, err := ChatStream(context.Background(), &client, params, false, func(ev chat.StreamEvent) error {
+	result, err := ChatStream(context.Background(), client, params, false, func(ev chat.StreamEvent) error {
 		if ev.ReasoningDelta != nil {
 			reasoningEvents++
 		}
@@ -272,21 +294,18 @@ func TestChatStreamNormalizesRepeatedFullToolCallNameDeltas(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := openai.NewClient(
-		option.WithAPIKey("test-key"),
-		option.WithBaseURL(server.URL+"/v1"),
-	)
+	client := newTestClient(server.URL + "/v1")
 	messages, err := ToMessages([]chat.Message{chat.User("read README")}, "gpt-test")
 	if err != nil {
 		t.Fatalf("messages: %v", err)
 	}
-	params := openai.ChatCompletionNewParams{
-		Model:    openai.ChatModel("gpt-test"),
+	params := ChatParams{
+		Model:    "gpt-test",
 		Messages: messages,
 	}
 
 	var toolDeltas []chat.ToolCallDelta
-	result, err := ChatStream(context.Background(), &client, params, false, func(ev chat.StreamEvent) error {
+	result, err := ChatStream(context.Background(), client, params, false, func(ev chat.StreamEvent) error {
 		if ev.ToolCallDelta != nil {
 			toolDeltas = append(toolDeltas, *ev.ToolCallDelta)
 		}
@@ -336,21 +355,18 @@ func TestChatStreamNormalizesNegativeToolCallIndexes(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := openai.NewClient(
-		option.WithAPIKey("test-key"),
-		option.WithBaseURL(server.URL+"/v1"),
-	)
+	client := newTestClient(server.URL + "/v1")
 	messages, err := ToMessages([]chat.Message{chat.User("read README")}, "gpt-test")
 	if err != nil {
 		t.Fatalf("messages: %v", err)
 	}
-	params := openai.ChatCompletionNewParams{
-		Model:    openai.ChatModel("gpt-test"),
+	params := ChatParams{
+		Model:    "gpt-test",
 		Messages: messages,
 	}
 
 	var toolDeltas []chat.ToolCallDelta
-	result, err := ChatStream(context.Background(), &client, params, false, func(ev chat.StreamEvent) error {
+	result, err := ChatStream(context.Background(), client, params, false, func(ev chat.StreamEvent) error {
 		if ev.ToolCallDelta != nil {
 			toolDeltas = append(toolDeltas, *ev.ToolCallDelta)
 		}
@@ -408,10 +424,10 @@ func TestChatStreamKeepsInterleavedChoicesApart(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := openai.NewClient(option.WithAPIKey("test-key"), option.WithBaseURL(server.URL+"/v1"))
+	client := newTestClient(server.URL + "/v1")
 	var deltas, reasoning []string
 	var toolDeltas []chat.ToolCallDelta
-	result, err := ChatStream(context.Background(), &client, openai.ChatCompletionNewParams{Model: "seed-test"}, true, func(ev chat.StreamEvent) error {
+	result, err := ChatStream(context.Background(), client, ChatParams{Model: "seed-test"}, true, func(ev chat.StreamEvent) error {
 		if ev.Delta != "" {
 			deltas = append(deltas, ev.Delta)
 		}
@@ -468,9 +484,8 @@ func TestChatStreamKeepsInterleavedChoicesApart(t *testing.T) {
 	}
 }
 
-// The SDK accumulator rejects a frame whose id changed; the stream parser's
-// state for a choice it never recorded is still returned.
-func TestChatStreamKeepsChoiceStateTheAccumulatorDropped(t *testing.T) {
+// Frames whose chunk id changes mid-stream still preserve every choice's state.
+func TestChatStreamKeepsChoiceStateAcrossChangedChunkIDs(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		writeSSE(t, w, `{"id":"a","object":"chat.completion.chunk","created":0,"model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"hi"},"finish_reason":"stop"}]}`)
@@ -479,8 +494,8 @@ func TestChatStreamKeepsChoiceStateTheAccumulatorDropped(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := openai.NewClient(option.WithAPIKey("k"), option.WithBaseURL(server.URL+"/v1"))
-	result, err := ChatStream(context.Background(), &client, openai.ChatCompletionNewParams{Model: "m"}, false, nil)
+	client := newTestClient(server.URL + "/v1")
+	result, err := ChatStream(context.Background(), client, ChatParams{Model: "m"}, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -488,17 +503,14 @@ func TestChatStreamKeepsChoiceStateTheAccumulatorDropped(t *testing.T) {
 		t.Fatalf("messages: %#v", result.Messages)
 	}
 	if msg := result.Messages[1]; msg.EncryptedContent != "enc-1" || len(msg.ToolCalls) != 1 || msg.ToolCalls[0].ID != "call_1" {
-		t.Fatalf("dropped choice state lost: %#v", msg)
+		t.Fatalf("choice 1 state lost: %#v", msg)
 	}
 	if len(result.ToolCalls) != 1 || result.ToolCalls[0].ID != "call_1" {
 		t.Fatalf("tool calls: %#v", result.ToolCalls)
 	}
 }
 
-// A choice restored from a frame the SDK accumulator dropped keeps its own
-// text with its ciphertext, and an appended content frame for a choice the
-// accumulator did record is kept too.
-func TestChatStreamKeepsContentTheAccumulatorDropped(t *testing.T) {
+func TestChatStreamKeepsContentAcrossChangedChunkIDs(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		writeSSE(t, w, `{"id":"a","object":"chat.completion.chunk","created":0,"model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"A"},"finish_reason":null}]}`)
@@ -508,8 +520,8 @@ func TestChatStreamKeepsContentTheAccumulatorDropped(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := openai.NewClient(option.WithAPIKey("k"), option.WithBaseURL(server.URL+"/v1"))
-	result, err := ChatStream(context.Background(), &client, openai.ChatCompletionNewParams{Model: "m"}, false, nil)
+	client := newTestClient(server.URL + "/v1")
+	result, err := ChatStream(context.Background(), client, ChatParams{Model: "m"}, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -517,50 +529,17 @@ func TestChatStreamKeepsContentTheAccumulatorDropped(t *testing.T) {
 		t.Fatalf("messages: %#v", result.Messages)
 	}
 	if msg := result.Messages[0]; msg.Content != "A2" {
-		t.Fatalf("choice 0 lost a dropped frame's text: %#v", msg)
+		t.Fatalf("choice 0 lost text: %#v", msg)
 	}
 	if msg := result.Messages[1]; msg.Content != "B" || msg.EncryptedContent != "eB" {
-		t.Fatalf("restored choice lost its text: %#v", msg)
+		t.Fatalf("choice 1 lost text: %#v", msg)
 	}
 	if result.Text != "A2B" || result.FinishReason != "length" {
 		t.Fatalf("text = %q, finish = %q", result.Text, result.FinishReason)
 	}
 }
 
-// The SDK accumulator drops frame 2 (its id changed), so choice 1 exists only
-// in the stream parser's state. The restored message keeps its text with its
-// ciphertext rather than carrying eB with empty content.
-func TestChatStreamRestoresDroppedChoiceText(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		writeSSE(t, w, `{"id":"a","object":"chat.completion.chunk","created":0,"model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"A"},"finish_reason":"stop"}]}`)
-		writeSSE(t, w, `{"id":"b","object":"chat.completion.chunk","created":0,"model":"m","choices":[{"index":1,"delta":{"role":"assistant","content":"B","encrypted_content":"eB"},"finish_reason":"stop"}]}`)
-		fmt.Fprint(w, "data: [DONE]\n\n")
-	}))
-	defer server.Close()
-
-	client := openai.NewClient(option.WithAPIKey("k"), option.WithBaseURL(server.URL+"/v1"))
-	result, err := ChatStream(context.Background(), &client, openai.ChatCompletionNewParams{Model: "m"}, false, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(result.Messages) != 2 {
-		t.Fatalf("messages: %#v", result.Messages)
-	}
-	if msg := result.Messages[0]; msg.Content != "A" || msg.EncryptedContent != "" {
-		t.Errorf("choice 0: %#v", msg)
-	}
-	if msg := result.Messages[1]; msg.Content != "B" || msg.EncryptedContent != "eB" {
-		t.Errorf("restored choice 1 = content %q, ciphertext %q; want B, eB", msg.Content, msg.EncryptedContent)
-	}
-	if result.Text != "AB" {
-		t.Errorf("text = %q, want AB", result.Text)
-	}
-}
-
-// A tool call carried only by a frame the SDK accumulator drops is merged in
-// by its tool-call index; the calls the accumulator kept stay in place.
-func TestChatStreamKeepsToolCallTheAccumulatorDropped(t *testing.T) {
+func TestChatStreamKeepsToolCallsByIndexAcrossChangedChunkIDs(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		writeSSE(t, w, `{"id":"a","object":"chat.completion.chunk","created":0,"model":"m","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"c0","type":"function","function":{"name":"f0","arguments":"{}"}}]},"finish_reason":null}]}`)
@@ -569,8 +548,8 @@ func TestChatStreamKeepsToolCallTheAccumulatorDropped(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := openai.NewClient(option.WithAPIKey("k"), option.WithBaseURL(server.URL+"/v1"))
-	result, err := ChatStream(context.Background(), &client, openai.ChatCompletionNewParams{Model: "m"}, false, nil)
+	client := newTestClient(server.URL + "/v1")
+	result, err := ChatStream(context.Background(), client, ChatParams{Model: "m"}, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -586,34 +565,8 @@ func TestChatStreamKeepsToolCallTheAccumulatorDropped(t *testing.T) {
 	}
 }
 
-func TestMergeStreamToolCallsByIndex(t *testing.T) {
-	sdk := []openai.ChatCompletionMessageToolCallUnion{
-		{ID: "c0", Type: "function", Function: openai.ChatCompletionMessageFunctionToolCallFunction{Name: "f0f0", Arguments: "{}"}},
-		{},
-		{ID: "c2", Type: "function", Function: openai.ChatCompletionMessageFunctionToolCallFunction{Name: "f2", Arguments: "{}"}},
-	}
-	local := []streamToolCallState{
-		{ID: "c0", Type: "function", Name: "f0", Arguments: "{}"},
-		{ID: "c1", Name: "f1", Arguments: "{}"},
-	}
-	got := mergeStreamToolCalls(sdk, local)
-	var ids, names []string
-	for _, call := range got {
-		ids = append(ids, call.ID)
-		names = append(names, call.Function.Name)
-	}
-	if !reflect.DeepEqual(ids, []string{"c0", "c1", "c2"}) || !reflect.DeepEqual(names, []string{"f0", "f1", "f2"}) {
-		t.Fatalf("merged = %#v", got)
-	}
-}
-
-// A multi-choice result lists each choice with its own message and finish
-// reason; a single-choice result has no Choices.
-
-// A multi-choice result lists each choice with its own message and finish
-// reason; a single-choice result has no Choices.
 func TestChatCompletionToResultListsChoices(t *testing.T) {
-	var resp openai.ChatCompletion
+	var resp ChatCompletion
 	if err := json.Unmarshal([]byte(`{"id":"x","object":"chat.completion","created":0,"model":"m","choices":[
 		{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"A"}},
 		{"index":1,"finish_reason":"tool_calls","message":{"role":"assistant","content":"","encrypted_content":"eB",
@@ -635,4 +588,211 @@ func TestChatCompletionToResultListsChoices(t *testing.T) {
 	if result := ChatCompletionToResult(&resp); result.Choices != nil {
 		t.Fatalf("single choice listed: %#v", result.Choices)
 	}
+}
+
+type tinyChunkReader struct {
+	data []byte
+	pos  int
+	step int
+}
+
+func (r *tinyChunkReader) Read(p []byte) (int, error) {
+	if r.pos >= len(r.data) {
+		return 0, io.EOF
+	}
+	n := min(len(p), r.step, len(r.data)-r.pos)
+	copy(p, r.data[r.pos:r.pos+n])
+	r.pos += n
+	return n, nil
+}
+
+func TestChatStreamFragmentedSSEAndRefusal(t *testing.T) {
+	rawSSE := strings.Join([]string{
+		": keepalive comment",
+		"",
+		"event: message",
+		`data: {"id":"c1","model":"m","choices":[{"index":0,"delta":{"role":"assistant","refusal":"cannot "},"finish_reason":null}]}`,
+		"",
+		"data:",
+		"",
+		`data: {"id":"c1","model":"m","choices":[{"index":0,"delta":{"refusal":"assist"},"finish_reason":"stop"}]}`,
+		"",
+		"data: [DONE]",
+		"",
+	}, "\r\n")
+
+	body := io.NopCloser(&tinyChunkReader{data: []byte(rawSSE), step: 3})
+	result, err := ChatStreamFromResponse(&http.Response{StatusCode: 200, Body: body}, false, nil)
+	if err != nil {
+		t.Fatalf("fragmented stream failed: %v", err)
+	}
+	if result.FinishReason != "content_filter" {
+		t.Fatalf("FinishReason = %q, want content_filter", result.FinishReason)
+	}
+	chunks, ok := result.Raw.([]json.RawMessage)
+	if !ok || len(chunks) != 2 {
+		t.Fatalf("expected 2 raw chunks, got %T len=%d", result.Raw, len(chunks))
+	}
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestChatStreamRetriesBeforeFirstChunkButNeverAfterFirstChunk(t *testing.T) {
+	t.Run("retries 429 and transport error before first chunk", func(t *testing.T) {
+		var attempts atomic.Int32
+		httpClient := &http.Client{
+			Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+				n := attempts.Add(1)
+				switch n {
+				case 1:
+					return nil, errors.New("temporary dial error")
+				case 2:
+					return &http.Response{
+						StatusCode: http.StatusTooManyRequests,
+						Header:     http.Header{"Content-Type": {"application/json"}, "Retry-After-Ms": {"1"}},
+						Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"rate_limit","message":"slow down"}}`)),
+						Request:    req,
+					}, nil
+				default:
+					ssePayload := "data: {\"id\":\"1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": {"text/event-stream"}},
+						Body:       io.NopCloser(strings.NewReader(ssePayload)),
+						Request:    req,
+					}, nil
+				}
+			}),
+		}
+
+		client := &Client{
+			BaseURL:    "https://example.invalid/v1",
+			HTTPClient: httpClient,
+			MaxRetries: 2,
+		}
+		var deltas []string
+		res, err := ChatStream(context.Background(), client, ChatParams{Model: "m"}, false, func(ev chat.StreamEvent) error {
+			if ev.Delta != "" {
+				deltas = append(deltas, ev.Delta)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("expected retry recovery, got %v", err)
+		}
+		if attempts.Load() != 3 || res.Text != "ok" || strings.Join(deltas, "") != "ok" {
+			t.Fatalf("attempts=%d text=%q deltas=%v", attempts.Load(), res.Text, deltas)
+		}
+	})
+
+	t.Run("does not retry after first stream chunk delivered", func(t *testing.T) {
+		var attempts atomic.Int32
+		httpClient := &http.Client{
+			Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+				attempts.Add(1)
+				pr, pw := io.Pipe()
+				go func() {
+					_, _ = io.WriteString(pw, "data: {\"id\":\"1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"first\"},\"finish_reason\":null}]}\n\n")
+					_ = pw.CloseWithError(errors.New("mid-stream connection reset"))
+				}()
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": {"text/event-stream"}},
+					Body:       pr,
+					Request:    req,
+				}, nil
+			}),
+		}
+
+		client := &Client{
+			BaseURL:    "https://example.invalid/v1",
+			HTTPClient: httpClient,
+			MaxRetries: 2,
+		}
+		var deltas []string
+		var sawDone bool
+		_, err := ChatStream(context.Background(), client, ChatParams{Model: "m"}, false, func(ev chat.StreamEvent) error {
+			if ev.Delta != "" {
+				deltas = append(deltas, ev.Delta)
+			}
+			if ev.Done {
+				sawDone = true
+			}
+			return nil
+		})
+		if err == nil || !strings.Contains(err.Error(), "mid-stream connection reset") {
+			t.Fatalf("expected mid-stream error, got %v", err)
+		}
+		if attempts.Load() != 1 {
+			t.Fatalf("attempts = %d, want 1 (must not retry after first chunk)", attempts.Load())
+		}
+		if len(deltas) != 1 || deltas[0] != "first" || sawDone {
+			t.Fatalf("deltas=%v sawDone=%t", deltas, sawDone)
+		}
+	})
+
+	t.Run("context cancel aborts retry wait and mid-stream read", func(t *testing.T) {
+		// 1. Cancel during long Retry-After sleep.
+		var retryAttempts atomic.Int32
+		ctxRetry, cancelRetry := context.WithCancel(context.Background())
+		retryClient := &Client{
+			BaseURL: "https://example.invalid/v1",
+			HTTPClient: &http.Client{
+				Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+					retryAttempts.Add(1)
+					go func() {
+						time.Sleep(10 * time.Millisecond)
+						cancelRetry()
+					}()
+					return &http.Response{
+						StatusCode: http.StatusTooManyRequests,
+						Header:     http.Header{"Retry-After": {"60"}},
+						Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"wait"}}`)),
+						Request:    req,
+					}, nil
+				}),
+			},
+			MaxRetries: 2,
+		}
+		_, err := retryClient.PostJSON(ctxRetry, map[string]any{"model": "m"})
+		if !errors.Is(err, context.Canceled) || retryAttempts.Load() != 1 {
+			t.Fatalf("retry cancel: attempts=%d err=%v", retryAttempts.Load(), err)
+		}
+
+		// 2. Cancel during mid-stream SSE read.
+		ctxStream, cancelStream := context.WithCancel(context.Background())
+		streamClient := &Client{
+			BaseURL: "https://example.invalid/v1",
+			HTTPClient: &http.Client{
+				Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+					pr, pw := io.Pipe()
+					go func() {
+						_, _ = io.WriteString(pw, "data: {\"id\":\"1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"part\"},\"finish_reason\":null}]}\n\n")
+					}()
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": {"text/event-stream"}},
+						Body:       pr,
+						Request:    req,
+					}, nil
+				}),
+			},
+			MaxRetries: 0,
+		}
+		var sawDone bool
+		_, err = ChatStream(ctxStream, streamClient, ChatParams{Model: "m"}, false, func(ev chat.StreamEvent) error {
+			if ev.Delta == "part" {
+				cancelStream()
+			}
+			if ev.Done {
+				sawDone = true
+			}
+			return nil
+		})
+		if !errors.Is(err, context.Canceled) || sawDone {
+			t.Fatalf("stream cancel: sawDone=%t err=%v", sawDone, err)
+		}
+	})
 }

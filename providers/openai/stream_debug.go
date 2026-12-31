@@ -8,8 +8,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/openai/openai-go/v3/option"
 	"github.com/quailyquaily/uniai/internal/diag"
+	"github.com/quailyquaily/uniai/internal/oaicompat"
 )
 
 const maxStreamRawErrorBytes = 64 * 1024
@@ -72,11 +72,11 @@ func newStreamRawErrorDebug(enabled bool, debugFn func(label, payload string), l
 	}
 }
 
-func (d *streamRawErrorDebug) Option() option.RequestOption {
+func (d *streamRawErrorDebug) Middleware() oaicompat.Middleware {
 	if d == nil {
 		return nil
 	}
-	return option.WithMiddleware(func(req *http.Request, next option.MiddlewareNext) (*http.Response, error) {
+	return func(req *http.Request, next func(*http.Request) (*http.Response, error)) (*http.Response, error) {
 		d.attempts++
 		d.request = summarizeStreamRawRequest(req)
 		d.response = nil
@@ -98,7 +98,7 @@ func (d *streamRawErrorDebug) Option() option.RequestOption {
 			}
 		}
 		return resp, nil
-	})
+	}
 }
 
 func (d *streamRawErrorDebug) Emit(err error) {

@@ -358,3 +358,38 @@ func TestClientChatArkEmulationSkipsEstimateOffStandardTier(t *testing.T) {
 		})
 	}
 }
+
+func TestArkServiceTierUnpricedRawMessageModes(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  any
+		want bool
+	}{
+		{"blocking empty tier", json.RawMessage(`{"service_tier":""}`), false},
+		{"blocking omitted tier", json.RawMessage(`{"id":"1"}`), false},
+		{"blocking null tier", json.RawMessage(`{"service_tier":null}`), false},
+		{"blocking default", json.RawMessage(`{"service_tier":"default"}`), false},
+		{"blocking auto", json.RawMessage(`{"service_tier":"AUTO"}`), false},
+		{"blocking fast", json.RawMessage(`{"service_tier":"fast"}`), true},
+		{"blocking flex", json.RawMessage(`{"service_tier":"flex"}`), true},
+		{"streaming all standard", []json.RawMessage{
+			json.RawMessage(`{"id":"1","service_tier":"default"}`),
+			json.RawMessage(`{"id":"1","service_tier":"auto"}`),
+		}, false},
+		{"streaming nonstandard on later chunk", []json.RawMessage{
+			json.RawMessage(`{"id":"1"}`),
+			json.RawMessage(`{"id":"1","service_tier":"scale"}`),
+		}, true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := arkServiceTierUnpriced("ark", nil, tc.raw); got != tc.want {
+				t.Fatalf("arkServiceTierUnpriced(%s) = %v, want %v", tc.name, got, tc.want)
+			}
+			if got := arkServiceTierUnpriced("openai", nil, tc.raw); got {
+				t.Fatalf("non-ark provider should never be marked unpriced")
+			}
+		})
+	}
+}

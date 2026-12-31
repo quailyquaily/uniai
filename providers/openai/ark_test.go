@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	openai "github.com/openai/openai-go/v3"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/internal/oaicompat"
 	"github.com/quailyquaily/uniai/jsonmap"
 )
 
@@ -102,7 +102,7 @@ func TestArkSeedUsesMaxTokens(t *testing.T) {
 // An Ark-shaped tool-call turn: the assistant returns reasoning_content with a
 // tool call, and the caller replays the turn with the tool result.
 func TestArkToolCallTurnRoundTripsReasoningContent(t *testing.T) {
-	var resp openai.ChatCompletion
+	var resp oaicompat.ChatCompletion
 	if err := json.Unmarshal([]byte(`{
 		"id": "0217650000000000000000000000000000000000000000",
 		"object": "chat.completion",
@@ -167,7 +167,7 @@ func TestArkToolCallTurnRoundTripsReasoningContent(t *testing.T) {
 }
 
 func TestArkCachedTokenUsage(t *testing.T) {
-	var resp openai.ChatCompletion
+	var resp oaicompat.ChatCompletion
 	if err := json.Unmarshal([]byte(`{
 		"model": "doubao-seed-2-1-lite-260915",
 		"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "ok"}}],
@@ -252,7 +252,7 @@ func assertArkEncryptedReplay(t *testing.T, result *chat.Result) {
 }
 
 func TestArkToolCallTurnRoundTripsEncryptedContent(t *testing.T) {
-	var resp openai.ChatCompletion
+	var resp oaicompat.ChatCompletion
 	if err := json.Unmarshal([]byte(`{
 		"id": "021",
 		"object": "chat.completion",
@@ -277,7 +277,7 @@ func TestArkToolCallTurnRoundTripsEncryptedContent(t *testing.T) {
 
 // Encrypted-only messages (no content, tool calls, or summary) are kept too.
 func TestArkEncryptedContentOnlyMessageIsKept(t *testing.T) {
-	var resp openai.ChatCompletion
+	var resp oaicompat.ChatCompletion
 	if err := json.Unmarshal([]byte(`{"model":"seed-2-0-lite-260428","choices":[{"index":0,"finish_reason":"stop",
 		"message":{"role":"assistant","content":"","encrypted_content":"opaque"}}]}`), &resp); err != nil {
 		t.Fatal(err)

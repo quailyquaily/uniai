@@ -1,5 +1,5 @@
-// Package oaicompat provides shared conversion helpers for providers
-// that use the OpenAI-compatible API (openai, azure).
+// Package oaicompat provides shared conversion and transport helpers for
+// providers that use the OpenAI-compatible Chat Completions API (openai, azure).
 package oaicompat
 
 import (
@@ -9,8 +9,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	openai "github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/shared"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/internal/modelcompat"
 	"github.com/quailyquaily/uniai/internal/toolschema"
@@ -22,8 +20,8 @@ const maxPromptCacheKeyCharacters = 64
 
 // PromptCacheOptions holds normalized OpenAI prompt caching options.
 type PromptCacheOptions struct {
-	Mode string `json:"mode"`
-	TTL  string `json:"ttl"`
+	Mode string `json:"mode,omitempty"`
+	TTL  string `json:"ttl,omitempty"`
 }
 
 // ValidatePromptCacheKey checks the OpenAI prompt cache key length limit.
@@ -39,9 +37,9 @@ func ValidatePromptCacheKey(value string) error {
 	return nil
 }
 
-// ToMessages converts chat.Message slice to OpenAI SDK message params.
-func ToMessages(input []chat.Message, model string) ([]openai.ChatCompletionMessageParamUnion, error) {
-	out := make([]openai.ChatCompletionMessageParamUnion, 0, len(input))
+// ToMessages converts chat.Message slice to native Chat Completions message params.
+func ToMessages(input []chat.Message, model string) ([]MessageParam, error) {
+	out := make([]MessageParam, 0, len(input))
 	for _, m := range input {
 		switch m.Role {
 		case chat.RoleSystem:
@@ -49,57 +47,47 @@ func ToMessages(input []chat.Message, model string) ([]openai.ChatCompletionMess
 			if err != nil {
 				return nil, fmt.Errorf("role %q: %w", m.Role, err)
 			}
-			msg := openai.ChatCompletionSystemMessageParam{
-				Content: openai.ChatCompletionSystemMessageParamContentUnion{OfArrayOfContentParts: parts},
+			msg := MessageParam{
+				Role: chat.RoleSystem,
+				Name: m.Name,
 			}
-			if parts == nil {
-				msg.Content.OfString = openai.String(text)
+			if parts != nil {
+				msg.Content = PartsContent(parts)
+			} else {
+				msg.Content = StringContent(text)
 			}
-			if m.Name != "" {
-				msg.Name = openai.String(m.Name)
-			}
-			out = append(out, openai.ChatCompletionMessageParamUnion{OfSystem: &msg})
+			out = append(out, msg)
 		case chat.RoleUser:
 			content, err := toUserContent(m)
 			if err != nil {
 				return nil, fmt.Errorf("role %q: %w", m.Role, err)
 			}
-			msg := openai.ChatCompletionUserMessageParam{Content: content}
-			if m.Name != "" {
-				msg.Name = openai.String(m.Name)
-			}
-			out = append(out, openai.ChatCompletionMessageParamUnion{OfUser: &msg})
+			out = append(out, MessageParam{
+				Role:    chat.RoleUser,
+				Content: content,
+				Name:    m.Name,
+			})
 		case chat.RoleAssistant:
 			text, parts, err := toTextContent(m)
 			if err != nil {
 				return nil, fmt.Errorf("role %q: %w", m.Role, err)
 			}
-			msg := openai.ChatCompletionAssistantMessageParam{}
-			if text != "" {
-				msg.Content = openai.ChatCompletionAssistantMessageParamContentUnion{OfString: openai.String(text)}
+			msg := MessageParam{
+				Role:             chat.RoleAssistant,
+				Name:             m.Name,
+				ReasoningContent: m.ReasoningContent,
+				// Replayed verbatim; Ark degrades or cannot restore tampered values.
+				EncryptedContent: m.EncryptedContent,
 			}
-			for _, part := range parts {
-				msg.Content.OfArrayOfContentParts = append(msg.Content.OfArrayOfContentParts,
-					openai.ChatCompletionAssistantMessageParamContentArrayOfContentPartUnion{OfText: &part})
-			}
-			if m.Name != "" {
-				msg.Name = openai.String(m.Name)
+			if len(parts) > 0 {
+				msg.Content = PartsContent(parts)
+			} else if text != "" {
+				msg.Content = StringContent(text)
 			}
 			if len(m.ToolCalls) > 0 {
 				msg.ToolCalls = ToToolCallParams(m.ToolCalls, model)
 			}
-			extra := map[string]any{}
-			if m.ReasoningContent != "" {
-				extra["reasoning_content"] = m.ReasoningContent
-			}
-			if m.EncryptedContent != "" {
-				// Replayed verbatim; Ark degrades or cannot restore tampered values.
-				extra["encrypted_content"] = m.EncryptedContent
-			}
-			if len(extra) > 0 {
-				msg.SetExtraFields(extra)
-			}
-			out = append(out, openai.ChatCompletionMessageParamUnion{OfAssistant: &msg})
+			out = append(out, msg)
 		case chat.RoleTool:
 			if m.ToolCallID == "" {
 				return nil, fmt.Errorf("tool_call_id is required for tool messages")
@@ -108,19 +96,26 @@ func ToMessages(input []chat.Message, model string) ([]openai.ChatCompletionMess
 			if err != nil {
 				return nil, fmt.Errorf("role %q: %w", m.Role, err)
 			}
-			out = append(out, openai.ToolMessage(text, m.ToolCallID))
+			out = append(out, MessageParam{
+				Role:       chat.RoleTool,
+				Content:    StringContent(text),
+				ToolCallID: m.ToolCallID,
+			})
 		default:
 			text, err := chat.MessageText(m)
 			if err != nil {
 				return nil, fmt.Errorf("role %q: %w", m.Role, err)
 			}
-			out = append(out, openai.UserMessage(text))
+			out = append(out, MessageParam{
+				Role:    chat.RoleUser,
+				Content: StringContent(text),
+			})
 		}
 	}
 	return out, nil
 }
 
-func toTextContent(m chat.Message) (string, []openai.ChatCompletionContentPartTextParam, error) {
+func toTextContent(m chat.Message) (string, []ContentPartParam, error) {
 	parts := chat.NormalizeMessageParts(m)
 	hasCacheControl := false
 	for _, part := range parts {
@@ -134,7 +129,7 @@ func toTextContent(m chat.Message) (string, []openai.ChatCompletionContentPartTe
 		return text, nil, err
 	}
 
-	content := make([]openai.ChatCompletionContentPartTextParam, 0, len(parts))
+	content := make([]ContentPartParam, 0, len(parts))
 	for i, part := range parts {
 		if err := chat.ValidatePart(part); err != nil {
 			return "", nil, fmt.Errorf("part[%d]: %w", i, err)
@@ -142,78 +137,90 @@ func toTextContent(m chat.Message) (string, []openai.ChatCompletionContentPartTe
 		if part.Type != chat.PartTypeText {
 			return "", nil, fmt.Errorf("part[%d]: unsupported part type %q", i, part.Type)
 		}
-		item := openai.ChatCompletionContentPartTextParam{Text: part.Text}
+		item := ContentPartParam{
+			Type: "text",
+			Text: String(part.Text),
+		}
 		if part.CacheControl != nil {
-			item.PromptCacheBreakpoint = openai.NewChatCompletionContentPartTextPromptCacheBreakpointParam()
+			item.PromptCacheBreakpoint = NewExplicitPromptCacheBreakpoint()
 		}
 		content = append(content, item)
 	}
 	return "", content, nil
 }
 
-func toUserContent(m chat.Message) (openai.ChatCompletionUserMessageParamContentUnion, error) {
+func toUserContent(m chat.Message) (*MessageContent, error) {
 	parts := chat.NormalizeMessageParts(m)
 	if len(parts) == 0 {
-		return openai.ChatCompletionUserMessageParamContentUnion{OfString: openai.String("")}, nil
+		return StringContent(""), nil
 	}
 	if len(parts) == 1 && parts[0].Type == chat.PartTypeText && parts[0].CacheControl == nil {
-		return openai.ChatCompletionUserMessageParamContentUnion{OfString: openai.String(parts[0].Text)}, nil
+		return StringContent(parts[0].Text), nil
 	}
-	out := make([]openai.ChatCompletionContentPartUnionParam, 0, len(parts))
+	out := make([]ContentPartParam, 0, len(parts))
 	for i, part := range parts {
 		item, err := toUserPart(part)
 		if err != nil {
-			return openai.ChatCompletionUserMessageParamContentUnion{}, fmt.Errorf("part[%d]: %w", i, err)
+			return nil, fmt.Errorf("part[%d]: %w", i, err)
 		}
 		out = append(out, item)
 	}
-	return openai.ChatCompletionUserMessageParamContentUnion{OfArrayOfContentParts: out}, nil
+	return PartsContent(out), nil
 }
 
-func toUserPart(part chat.Part) (openai.ChatCompletionContentPartUnionParam, error) {
+func toUserPart(part chat.Part) (ContentPartParam, error) {
 	if err := chat.ValidatePart(part); err != nil {
-		return openai.ChatCompletionContentPartUnionParam{}, err
+		return ContentPartParam{}, err
 	}
 	switch part.Type {
 	case chat.PartTypeText:
-		item := openai.TextContentPart(part.Text)
+		item := ContentPartParam{
+			Type: "text",
+			Text: String(part.Text),
+		}
 		if part.CacheControl != nil {
-			item.OfText.PromptCacheBreakpoint = openai.NewChatCompletionContentPartTextPromptCacheBreakpointParam()
+			item.PromptCacheBreakpoint = NewExplicitPromptCacheBreakpoint()
 		}
 		return item, nil
 	case chat.PartTypeImageURL:
-		return openai.ImageContentPart(openai.ChatCompletionContentPartImageImageURLParam{
-			URL: strings.TrimSpace(part.URL),
-		}), nil
+		return ContentPartParam{
+			Type: "image_url",
+			ImageURL: &ImageURLParam{
+				URL: strings.TrimSpace(part.URL),
+			},
+		}, nil
 	case chat.PartTypeImageBase64:
 		mimeType := strings.TrimSpace(part.MIMEType)
 		if mimeType == "" {
 			mimeType = "image/png"
 		}
 		dataURL := fmt.Sprintf("data:%s;base64,%s", mimeType, strings.TrimSpace(part.DataBase64))
-		return openai.ImageContentPart(openai.ChatCompletionContentPartImageImageURLParam{
-			URL: dataURL,
-		}), nil
+		return ContentPartParam{
+			Type: "image_url",
+			ImageURL: &ImageURLParam{
+				URL: dataURL,
+			},
+		}, nil
 	default:
-		return openai.ChatCompletionContentPartUnionParam{}, fmt.Errorf("unsupported part type %q", part.Type)
+		return ContentPartParam{}, fmt.Errorf("unsupported part type %q", part.Type)
 	}
 }
 
-// ToToolParams converts chat.Tool slice to OpenAI SDK tool params.
-func ToToolParams(tools []chat.Tool) ([]openai.ChatCompletionToolUnionParam, error) {
-	out := make([]openai.ChatCompletionToolUnionParam, 0, len(tools))
+// ToToolParams converts chat.Tool slice to native Chat Completions tool params.
+func ToToolParams(tools []chat.Tool) ([]ToolParam, error) {
+	out := make([]ToolParam, 0, len(tools))
 	for _, tool := range tools {
 		if tool.Type != "function" {
 			continue
 		}
-		fn := shared.FunctionDefinitionParam{
+		fn := FunctionDefinitionParam{
 			Name: tool.Function.Name,
 		}
 		if tool.Function.Description != "" {
-			fn.Description = openai.String(tool.Function.Description)
+			fn.Description = String(tool.Function.Description)
 		}
 		if tool.Function.Strict != nil {
-			fn.Strict = openai.Bool(*tool.Function.Strict)
+			fn.Strict = Bool(*tool.Function.Strict)
 		}
 		if len(tool.Function.ParametersJSONSchema) > 0 {
 			var params map[string]any
@@ -221,38 +228,39 @@ func ToToolParams(tools []chat.Tool) ([]openai.ChatCompletionToolUnionParam, err
 				return nil, err
 			}
 			toolschema.Normalize(params)
-			fn.Parameters = shared.FunctionParameters(params)
+			fn.Parameters = params
 		}
-		out = append(out, openai.ChatCompletionFunctionTool(fn))
+		out = append(out, ToolParam{
+			Type:     "function",
+			Function: fn,
+		})
 	}
 	return out, nil
 }
 
-// ToToolChoice converts chat.ToolChoice to OpenAI SDK tool choice param.
-func ToToolChoice(choice *chat.ToolChoice) openai.ChatCompletionToolChoiceOptionUnionParam {
+// ToToolChoice converts chat.ToolChoice to native Chat Completions tool choice param.
+func ToToolChoice(choice *chat.ToolChoice) *ToolChoiceParam {
+	if choice == nil {
+		return nil
+	}
 	switch choice.Mode {
 	case "none":
-		return openai.ChatCompletionToolChoiceOptionUnionParam{
-			OfAuto: openai.String(string(openai.ChatCompletionToolChoiceOptionAutoNone)),
-		}
+		return &ToolChoiceParam{Mode: "none"}
 	case "required":
-		return openai.ChatCompletionToolChoiceOptionUnionParam{
-			OfAuto: openai.String(string(openai.ChatCompletionToolChoiceOptionAutoRequired)),
-		}
+		return &ToolChoiceParam{Mode: "required"}
 	case "function":
-		return openai.ToolChoiceOptionFunctionToolChoice(openai.ChatCompletionNamedToolChoiceFunctionParam{
-			Name: choice.FunctionName,
-		})
-	default:
-		return openai.ChatCompletionToolChoiceOptionUnionParam{
-			OfAuto: openai.String(string(openai.ChatCompletionToolChoiceOptionAutoAuto)),
+		return &ToolChoiceParam{
+			Mode:         "function",
+			FunctionName: choice.FunctionName,
 		}
+	default:
+		return &ToolChoiceParam{Mode: "auto"}
 	}
 }
 
-// ToToolCallParams converts chat.ToolCall slice to OpenAI SDK tool call params.
-func ToToolCallParams(calls []chat.ToolCall, model string) []openai.ChatCompletionMessageToolCallUnionParam {
-	out := make([]openai.ChatCompletionMessageToolCallUnionParam, 0, len(calls))
+// ToToolCallParams converts chat.ToolCall slice to native Chat Completions tool call params.
+func ToToolCallParams(calls []chat.ToolCall, model string) []ToolCallParam {
+	out := make([]ToolCallParam, 0, len(calls))
 	attachGeminiThoughtSignature := isGeminiOpenAIModel(model)
 	for _, call := range calls {
 		if call.Type != "" && call.Type != "function" {
@@ -261,32 +269,29 @@ func ToToolCallParams(calls []chat.ToolCall, model string) []openai.ChatCompleti
 		if call.ID == "" || call.Function.Name == "" {
 			continue
 		}
-		toolCall := openai.ChatCompletionMessageFunctionToolCallParam{
-			ID: call.ID,
-			Function: openai.ChatCompletionMessageFunctionToolCallFunctionParam{
+		toolCall := ToolCallParam{
+			ID:   call.ID,
+			Type: "function",
+			Function: ToolCallFunctionParam{
 				Name:      call.Function.Name,
 				Arguments: call.Function.Arguments,
 			},
 		}
 		if attachGeminiThoughtSignature {
 			signature := resolveGeminiThoughtSignature(call)
-			toolCall.SetExtraFields(map[string]any{
-				"extra_content": map[string]any{
-					"google": map[string]any{
-						"thought_signature": signature,
-					},
+			toolCall.ExtraContent = &ToolCallExtraContent{
+				Google: &GoogleExtraContent{
+					ThoughtSignature: signature,
 				},
-			})
+			}
 		}
-		out = append(out, openai.ChatCompletionMessageToolCallUnionParam{
-			OfFunction: &toolCall,
-		})
+		out = append(out, toolCall)
 	}
 	return out
 }
 
-// ToToolCalls converts OpenAI SDK tool call unions to chat.ToolCall slice.
-func ToToolCalls(calls []openai.ChatCompletionMessageToolCallUnion) []chat.ToolCall {
+// ToToolCalls converts response tool calls to chat.ToolCall slice.
+func ToToolCalls(calls []ChatCompletionToolCall) []chat.ToolCall {
 	out := make([]chat.ToolCall, 0, len(calls))
 	for _, call := range calls {
 		if call.Type != "function" {
@@ -364,74 +369,74 @@ func ParsePromptCacheOptions(value any, model string) (PromptCacheOptions, error
 }
 
 // ApplyOptions applies shared OpenAI-compatible option fields to params.
-func ApplyOptions(params *openai.ChatCompletionNewParams, opts jsonmap.JSONMap) error {
+func ApplyOptions(params *ChatParams, opts jsonmap.JSONMap) error {
 	if params == nil || len(opts) == 0 {
 		return nil
 	}
 	opt := &opts
 	if opt.HasKey("n") {
 		if n := opt.GetInt64("n"); n > 0 {
-			params.N = openai.Int(n)
+			params.N = Int64(n)
 		}
 	}
 	if opt.HasKey("seed") {
-		params.Seed = openai.Int(opt.GetInt64("seed"))
+		params.Seed = Int64(opt.GetInt64("seed"))
 	}
 	if opt.HasKey("logprobs") {
-		params.Logprobs = openai.Bool(opt.GetBool("logprobs"))
+		params.Logprobs = Bool(opt.GetBool("logprobs"))
 	}
 	if opt.HasKey("top_logprobs") {
-		if top := opt.GetInt64("top_logprobs"); top > 0 {
-			params.TopLogprobs = openai.Int(top)
+		if top, ok := ToInt64((*opt)["top_logprobs"]); ok && top >= 0 {
+			params.TopLogprobs = Int64(top)
 		}
 	}
 	if opt.HasKey("parallel_tool_calls") {
-		params.ParallelToolCalls = openai.Bool(opt.GetBool("parallel_tool_calls"))
+		params.ParallelToolCalls = Bool(opt.GetBool("parallel_tool_calls"))
 	}
 	if opt.HasKey("store") {
-		params.Store = openai.Bool(opt.GetBool("store"))
+		params.Store = Bool(opt.GetBool("store"))
 	}
 	if opt.HasKey("prompt_cache_key") {
 		if val := strings.TrimSpace(opt.GetString("prompt_cache_key")); val != "" {
 			if err := ValidatePromptCacheKey(val); err != nil {
 				return err
 			}
-			params.PromptCacheKey = openai.String(val)
+			params.PromptCacheKey = String(val)
 		}
 	}
 	if opt.HasKey("prompt_cache_retention") {
 		if val := strings.TrimSpace(opt.GetString("prompt_cache_retention")); val != "" {
-			params.PromptCacheRetention = openai.ChatCompletionNewParamsPromptCacheRetention(val)
+			params.PromptCacheRetention = val
 		}
 	}
 	if opt.HasKey("prompt_cache_options") {
-		options, err := ParsePromptCacheOptions((*opt)["prompt_cache_options"], string(params.Model))
+		options, err := ParsePromptCacheOptions((*opt)["prompt_cache_options"], params.Model)
 		if err != nil {
 			return err
 		}
-		params.PromptCacheOptions = openai.ChatCompletionNewParamsPromptCacheOptions{
+		params.PromptCacheOptions = &PromptCacheOptions{
 			Mode: options.Mode,
-			Ttl:  options.TTL,
+			TTL:  options.TTL,
 		}
 	}
 	if opt.HasKey("safety_identifier") {
 		if val := strings.TrimSpace(opt.GetString("safety_identifier")); val != "" {
-			params.SafetyIdentifier = openai.String(val)
+			params.SafetyIdentifier = String(val)
 		}
 	}
 	if opt.HasKey("reasoning_effort") {
 		if val := strings.TrimSpace(opt.GetString("reasoning_effort")); val != "" {
-			params.ReasoningEffort = shared.ReasoningEffort(val)
+			params.ReasoningEffort = val
 		}
 	}
 	if opt.HasKey("verbosity") {
 		if val := strings.TrimSpace(opt.GetString("verbosity")); val != "" {
-			params.Verbosity = openai.ChatCompletionNewParamsVerbosity(val)
+			params.Verbosity = val
 		}
 	}
 	if opt.HasKey("service_tier") {
 		if val := strings.TrimSpace(opt.GetString("service_tier")); val != "" {
-			params.ServiceTier = openai.ChatCompletionNewParamsServiceTier(val)
+			params.ServiceTier = val
 		}
 	}
 	if opt.HasKey("modalities") {
@@ -446,7 +451,7 @@ func ApplyOptions(params *openai.ChatCompletionNewParams, opts jsonmap.JSONMap) 
 	}
 	if opt.HasKey("metadata") {
 		if meta := ParseStringMap((*opt)["metadata"]); len(meta) > 0 {
-			params.Metadata = shared.Metadata(meta)
+			params.Metadata = meta
 		}
 	}
 	if opt.HasKey("response_format") {
@@ -456,7 +461,7 @@ func ApplyOptions(params *openai.ChatCompletionNewParams, opts jsonmap.JSONMap) 
 }
 
 // ApplyResponseFormat sets the response format on params from a raw option value.
-func ApplyResponseFormat(params *openai.ChatCompletionNewParams, value any) {
+func ApplyResponseFormat(params *ChatParams, value any) {
 	switch v := value.(type) {
 	case string:
 		SetResponseFormatByType(params, v, nil)
@@ -468,7 +473,7 @@ func ApplyResponseFormat(params *openai.ChatCompletionNewParams, value any) {
 }
 
 // SetResponseFormatByType sets the response format on params from a type name and optional payload.
-func SetResponseFormatByType(params *openai.ChatCompletionNewParams, typeName string, payload map[string]any) {
+func SetResponseFormatByType(params *ChatParams, typeName string, payload map[string]any) {
 	if params == nil {
 		return
 	}
@@ -482,13 +487,9 @@ func SetResponseFormatByType(params *openai.ChatCompletionNewParams, typeName st
 	}
 	switch typ {
 	case "text":
-		params.ResponseFormat = openai.ChatCompletionNewParamsResponseFormatUnion{
-			OfText: &shared.ResponseFormatTextParam{Type: "text"},
-		}
+		params.ResponseFormat = &ResponseFormatParam{Type: "text"}
 	case "json_object":
-		params.ResponseFormat = openai.ChatCompletionNewParamsResponseFormatUnion{
-			OfJSONObject: &shared.ResponseFormatJSONObjectParam{Type: "json_object"},
-		}
+		params.ResponseFormat = &ResponseFormatParam{Type: "json_object"}
 	case "json_schema":
 		schemaPayload := payload
 		if payload != nil {
@@ -509,24 +510,25 @@ func SetResponseFormatByType(params *openai.ChatCompletionNewParams, typeName st
 		if name == "" {
 			return
 		}
-		jsonSchema := shared.ResponseFormatJSONSchemaJSONSchemaParam{
+		jsonSchema := &ResponseFormatJSONSchemaParam{
 			Name: name,
 		}
 		if raw, ok := schemaPayload["strict"]; ok {
 			if strict, ok := raw.(bool); ok {
-				jsonSchema.Strict = openai.Bool(strict)
+				jsonSchema.Strict = Bool(strict)
 			}
 		}
 		if raw, ok := schemaPayload["description"]; ok {
 			if desc, ok := raw.(string); ok && strings.TrimSpace(desc) != "" {
-				jsonSchema.Description = openai.String(desc)
+				jsonSchema.Description = String(desc)
 			}
 		}
 		if raw, ok := schemaPayload["schema"]; ok {
 			jsonSchema.Schema = raw
 		}
-		params.ResponseFormat = openai.ChatCompletionNewParamsResponseFormatUnion{
-			OfJSONSchema: &shared.ResponseFormatJSONSchemaParam{JSONSchema: jsonSchema},
+		params.ResponseFormat = &ResponseFormatParam{
+			Type:       "json_schema",
+			JSONSchema: jsonSchema,
 		}
 	}
 }

@@ -962,7 +962,7 @@ For OpenAI Chat Completions, Responses, Anthropic, and Gemini, stream errors and
 
 The bundled live reasoning test contains cases for DeepSeek V4 Pro, Kimi K3, Claude Sonnet 5, and GPT-5.6 Luna. A case passes only when its callback receives a non-empty `ReasoningDelta` and a final `Done` event.
 
-For OpenAI Chat Completions streaming providers (`openai`, OpenAI-compatible providers, and Azure), `StreamEvent.Raw` is the current SDK chunk on delta events. On the final `Done` event, `StreamEvent.Raw` and the returned `Result.Raw` contain the complete `[]openai.ChatCompletionChunk` stream.
+For OpenAI Chat Completions streaming providers (`openai`, OpenAI-compatible providers, and Azure), `StreamEvent.Raw` is a `json.RawMessage` containing the current SSE event's trimmed JSON payload on delta events (with the `data:` prefix and surrounding whitespace/newlines stripped). On the final `Done` event, `StreamEvent.Raw` and the returned `Result.Raw` contain the complete `[]json.RawMessage` slice of chunk payloads in arrival order. Non-streaming Chat Completions calls set `Result.Raw` to a `json.RawMessage` containing the exact HTTP response body JSON bytes (or `[]json.RawMessage` if an upstream endpoint responds with `Content-Type: text/event-stream`).
 
 When combined with tool emulation (`WithToolsEmulationMode`), only the final text response streams. The final `Usage` / `Usage.Cost` values reflect the whole `Client.Chat()` call, including internal tool-emulation requests.
 
@@ -1000,19 +1000,53 @@ if errors.As(err, &httpErr) {
 
 Covered routes and transition behavior:
 
-- `providers/openai` (`Provider: "openai"`, plus OpenAI-compatible Chat Completions routes `deepseek`, `deepseek_cn`, `xai`, `groq`, `meta`, and `ark` / `doubao`) maps HTTP failures to `*chat.HTTPError` with `Provider: "openai"` on both blocking and streaming `Chat` calls.
+- `providers/openai` (`Provider: "openai"`, plus OpenAI-compatible Chat Completions routes `deepseek`, `deepseek_cn`, `xai`, `groq`, `meta`, and `ark` / `doubao`) and `providers/azure` (`Provider: "azure"`) send Chat Completions requests over native `net/http` and `internal/sse` without `github.com/openai/openai-go/v3`, mapping HTTP failures to `*chat.HTTPError` (`Provider: "openai"` or `"azure"`) on both blocking and streaming `Chat` calls.
 - `providers/openai_resp` (`Provider: "openai_resp"`, API-key `openai_codex`, and `sakana`) maps HTTP failures to `*chat.HTTPError` with `Provider: "openai_resp"` on blocking and streaming `Chat` calls and on `CountTokens` (HTTP `405`/`501` still match `errors.Is(err, uniai.ErrTokenCountUnsupported)` while keeping `*uniai.HTTPError` in the error chain).
 - Subscription routes (`providers/codex` for subscription-backed `openai_codex`, and `providers/xaioauth` for `xai_oauth`) consume `*chat.HTTPError` internally for status and `Retry-After` handling and continue to surface sanitized sentinel, status-only, or generic inference errors (including for mid-stream status-0 SSE `error` events) externally without exposing `*chat.HTTPError` / `*openai.Error` or leaking upstream error messages, codes, response bodies, or credentials (`cmd/subscriptionproxy` likewise translates backend errors into OpenAI-shaped proxy error responses without exposing `*openai.Error`).
-- During the SDK transition, the original `*openai.Error` remains wrapped via `HTTPError.Unwrap()`, so existing `errors.As(err, &sdkErr)` callers keep working alongside `errors.As(err, &httpErr)`. Non-SDK failures (`context.Canceled`, `context.DeadlineExceeded`, transport errors, and local validation errors) are returned unchanged and do not match `*uniai.HTTPError`.
+- On `providers/openai_resp` (which still uses `openai-go`), the original `*openai.Error` remains wrapped via `HTTPError.Unwrap()`, so `errors.As(err, &sdkErr)` continues to work alongside `errors.As(err, &httpErr)`. Native Chat Completions routes (`providers/openai` and `providers/azure`) no longer construct `*openai.Error`; match `*uniai.HTTPError` / `*chat.HTTPError` instead. Non-HTTP failures (`context.Canceled`, `context.DeadlineExceeded`, transport errors, and local validation errors) are returned unchanged and do not match `*uniai.HTTPError`.
 
 Contract semantics:
 
 - `HTTPError.Error()` formats `<provider>: HTTP <status> [<code>: ]<message>` (safe on zero or `nil` values), redacts credential-shaped substrings echoed in `Code` or `Message`, caps the rendered `Code`/`Message` detail at 512 UTF-8 runes (`Code` at 128 runes) while keeping the struct fields intact for parameter recovery, and never includes `Body`.
-- `Body` is an independent copy capped at `uniai.MaxHTTPErrorBodyBytes` (`chat.MaxHTTPErrorBodyBytes`, `64 KiB`, no separate truncation flag; longer error bodies are truncated to 64 KiB, and `Body` is `nil` when unavailable). It prefers `sdkErr.RawJSON()` and falls back to a bounded non-draining read of `Response.Body` only when `RawJSON()` is empty (for example, HTML or plain-text gateway errors).
+- `Body` is an independent copy capped at `uniai.MaxHTTPErrorBodyBytes` (`chat.MaxHTTPErrorBodyBytes`, `64 KiB`, no separate truncation flag; longer error bodies are truncated to 64 KiB, and `Body` is `nil` when unavailable). When the upstream response is a JSON envelope with a top-level `"error"` object, `Body` holds the unwrapped `"error"` JSON object (matching previous `sdkErr.RawJSON()`); otherwise (such as HTML, plain-text, or non-envelope gateway errors) `Body` holds the raw response body bytes up to 64 KiB.
 - `Code`, `Param`, `Type`, and `Message` may be empty on non-JSON or non-standard upstream error payloads where only `StatusCode` and `Body` are populated.
 - `RetryAfter` preserves the `Retry-After` response header when present, falling back to `Retry-After-Ms` (normalized with an `ms` suffix when numeric).
 - Mid-stream OpenAI Responses SSE `error` events (`ResponseErrorEvent`, emitted after a `200 OK` stream has started) map to `*chat.HTTPError` with `Provider: "openai_resp"`, `StatusCode: 0`, and `Code` / `Param` / `Message` from the event while preserving the `"openai responses stream error"` message prefix. `200 OK` `response.failed` and `response.incomplete` payloads remain unchanged and do not match `*uniai.HTTPError`.
-- `Result.Raw` and `StreamEvent.Raw` are unchanged in this step and still carry `github.com/openai/openai-go/v3` values on OpenAI Chat and Responses routes. In particular, `pricing_ark.go` still inspects `*openai.ChatCompletion` and `[]openai.ChatCompletionChunk` in `Raw` to suppress `Usage.Cost` when Ark reports a non-standard `service_tier` (which would stop suppressing non-standard response tiers if `Raw` changed without updating `pricing_ark.go`), and `cmd/subscriptionproxy` serializes Responses `Raw` values via `RawJSON()` / `json.Marshal` while decoding `/v1/chat/completions` requests with `chat/openai` and SDK parameter types.
+
+### Chat Completions `Raw` representation and migrating off SDK response types
+
+On OpenAI Chat Completions (`openai`), OpenAI-compatible Chat Completions (`deepseek`, `deepseek_cn`, `xai`, `groq`, `meta`, `ark` / `doubao`), and Azure (`azure`) routes, `Result.Raw` and `StreamEvent.Raw` use standard-library `encoding/json` types instead of `github.com/openai/openai-go/v3` structs:
+
+- **Blocking `Result.Raw`**: `json.RawMessage` containing the exact HTTP response body bytes (validated as JSON; previously `*openai.ChatCompletion`). If an upstream endpoint responds to a blocking request with `Content-Type: text/event-stream`, the SSE fallback returns `[]json.RawMessage` as in streaming mode.
+- **Streaming delta `StreamEvent.Raw`**: `json.RawMessage` containing that SSE event's JSON payload with the `data:` prefix (and optional single leading space) removed by the SSE reader and surrounding ASCII whitespace / trailing newlines trimmed via `bytes.TrimSpace` (previously `openai.ChatCompletionChunk`). Terminal `[DONE]` markers are not included.
+- **Streaming `Done` `StreamEvent.Raw` and `Result.Raw`**: `[]json.RawMessage` containing all parsed chunk JSON payloads in arrival order (previously `[]openai.ChatCompletionChunk`).
+
+Migration notes for downstream consumers:
+
+- **Type switches on SDK types break**: downstream code matching `result.Raw.(*openai.ChatCompletion)`, `ev.Raw.(openai.ChatCompletionChunk)`, or `result.Raw.([]openai.ChatCompletionChunk)` will no longer match on Chat Completions routes. Match `json.RawMessage` and `[]json.RawMessage` instead, and decode with `json.Unmarshal` into your own struct or `map[string]any`:
+
+```go
+// Blocking Raw inspection without github.com/openai/openai-go/v3
+if raw, ok := result.Raw.(json.RawMessage); ok {
+    var payload struct {
+        SystemFingerprint string `json:"system_fingerprint"`
+        ServiceTier       string `json:"service_tier"`
+    }
+    _ = json.Unmarshal(raw, &payload)
+}
+
+// Streaming Raw inspection (per-delta and final Done / Result.Raw)
+switch raw := ev.Raw.(type) {
+case json.RawMessage:
+    // Exact JSON bytes of this SSE chunk (equivalent to old chunk.RawJSON())
+case []json.RawMessage:
+    // All SSE chunk JSON payloads in order on the final Done event
+    _ = raw
+}
+```
+
+- **`RawJSON()` and `json.Marshal` equivalence**: `string(raw)` / `[]byte(raw)` on `json.RawMessage` provides the exact raw JSON string/bytes previously returned by `sdkResp.RawJSON()` / `chunk.RawJSON()`, and `json.Marshal` serializes `json.RawMessage` and `[]json.RawMessage` directly as raw JSON.
+- **Unchanged routes and adapters**: `pricing_ark.go` parses `service_tier` directly from `json.RawMessage` and `[]json.RawMessage` so non-standard Ark tiers stay unpriced in both blocking and streaming modes. `providers/openai_resp` (Responses API) still carries `github.com/openai/openai-go/v3/responses` values in `Raw`, and the optional `chat/openai` adapter continues to accept `openai.ChatCompletionNewParams` and return `openai.ChatCompletion`.
 
 ## Evaluate
 

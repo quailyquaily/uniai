@@ -7,8 +7,6 @@ import (
 	"net/url"
 	"strings"
 
-	openai "github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/internal/diag"
 	"github.com/quailyquaily/uniai/internal/httputil"
@@ -28,7 +26,7 @@ type Config struct {
 }
 
 type Provider struct {
-	client     openai.Client
+	client     oaicompat.Client
 	deployment string
 	debug      bool
 }
@@ -46,50 +44,49 @@ func New(cfg Config) (*Provider, error) {
 	if apiVersion == "" {
 		apiVersion = azureAPIVersion
 	}
-	baseURL, routingMiddleware, err := buildAzureRouting(cfg.Endpoint, cfg.Deployment, apiVersion)
+	targetURL, err := buildAzureRouting(cfg.Endpoint, cfg.Deployment, apiVersion)
 	if err != nil {
 		return nil, err
 	}
-	opts := []option.RequestOption{
-		option.WithBaseURL(baseURL),
-		option.WithHeaderDel("Authorization"),
-		option.WithHeader("Api-Key", cfg.APIKey),
-		option.WithMiddleware(routingMiddleware),
+
+	headers := make(http.Header)
+	headers.Set("Api-Key", cfg.APIKey)
+	httputil.ApplyHeaders(headers, httputil.CloneHeaders(cfg.Headers))
+
+	httpClient := cfg.HTTPClient
+	if httpClient == nil {
+		httpClient = oaicompat.DefaultHTTPClient()
 	}
-	if cfg.HTTPClient != nil {
-		opts = append(opts, option.WithHTTPClient(cfg.HTTPClient))
-	}
-	if cfg.MaxRetries != nil {
-		opts = append(opts, option.WithMaxRetries(max(*cfg.MaxRetries, 0)))
-	}
-	for key, value := range httputil.CloneHeaders(cfg.Headers) {
-		opts = append(opts, option.WithHeader(key, value))
-	}
-	client := openai.NewClient(opts...)
+
 	return &Provider{
-		client:     client,
+		client: oaicompat.Client{
+			EndpointURL: targetURL,
+			Headers:     headers,
+			HTTPClient:  httpClient,
+			MaxRetries:  oaicompat.ResolveRetries(cfg.MaxRetries),
+		},
 		deployment: cfg.Deployment,
 		debug:      cfg.Debug,
 	}, nil
 }
 
-func buildAzureRouting(rawEndpoint, deployment, apiVersion string) (string, option.Middleware, error) {
+func buildAzureRouting(rawEndpoint, deployment, apiVersion string) (*url.URL, error) {
 	parsed, err := url.Parse(rawEndpoint)
 	if err != nil {
-		return "", nil, fmt.Errorf("azure openai endpoint %q: %w", rawEndpoint, err)
+		return nil, fmt.Errorf("azure openai endpoint %q: %w", rawEndpoint, err)
 	}
 	if parsed.User != nil {
-		return "", nil, fmt.Errorf("azure openai endpoint: URL credentials are not allowed")
+		return nil, fmt.Errorf("azure openai endpoint: URL credentials are not allowed")
 	}
 	if parsed.Scheme == "" || parsed.Host == "" || parsed.Opaque != "" {
-		return "", nil, fmt.Errorf("azure openai endpoint %q: scheme and host are required", rawEndpoint)
+		return nil, fmt.Errorf("azure openai endpoint %q: scheme and host are required", rawEndpoint)
 	}
 
 	endpointQuery := parsed.Query()
 	escapedPrefix := strings.TrimRight(parsed.EscapedPath(), "/")
 	basePath, baseRawPath, err := parseEscapedPath(escapedPrefix + "/")
 	if err != nil {
-		return "", nil, fmt.Errorf("azure openai endpoint %q: %w", rawEndpoint, err)
+		return nil, fmt.Errorf("azure openai endpoint %q: %w", rawEndpoint, err)
 	}
 	normalizedBase := &url.URL{
 		Scheme:  parsed.Scheme,
@@ -100,49 +97,36 @@ func buildAzureRouting(rawEndpoint, deployment, apiVersion string) (string, opti
 
 	resolvedChat, err := normalizedBase.Parse("chat/completions")
 	if err != nil {
-		return "", nil, fmt.Errorf("azure openai endpoint %q: %w", rawEndpoint, err)
+		return nil, fmt.Errorf("azure openai endpoint %q: %w", rawEndpoint, err)
 	}
 	expectedChatPath := resolvedChat.EscapedPath()
 	normalizedPrefix := strings.TrimSuffix(expectedChatPath, "/chat/completions")
 	targetEscapedPath := normalizedPrefix + "/openai/deployments/" + escapePathSegment(deployment) + "/chat/completions"
 	targetPath, targetRawPath, err := parseEscapedPath(targetEscapedPath)
 	if err != nil {
-		return "", nil, fmt.Errorf("azure openai deployment %q: %w", deployment, err)
+		return nil, fmt.Errorf("azure openai deployment %q: %w", deployment, err)
 	}
 
-	middleware := func(req *http.Request, next option.MiddlewareNext) (*http.Response, error) {
-		if req.URL == nil {
-			return nil, fmt.Errorf("azure openai request URL is nil")
-		}
-		if gotPath := req.URL.EscapedPath(); gotPath != expectedChatPath {
-			return nil, fmt.Errorf("azure openai unexpected request path %q (want %q)", gotPath, expectedChatPath)
-		}
-
-		clonedURL := *req.URL
-		clonedURL.Path = targetPath
-		clonedURL.RawPath = targetRawPath
-
-		q := clonedURL.Query()
-		for key, values := range endpointQuery {
-			if _, exists := q[key]; !exists {
-				q[key] = append([]string(nil), values...)
-			}
-		}
-		// An explicit non-empty api-version on the endpoint (or request) query
-		// wins over the configured version; otherwise set apiVersion. Normalize
-		// to a single value so duplicate api-version parameters are never sent.
-		if existing := q.Get("api-version"); existing != "" {
-			q.Set("api-version", existing)
-		} else {
-			q.Set("api-version", apiVersion)
-		}
-		clonedURL.RawQuery = q.Encode()
-		req.URL = &clonedURL
-
-		return next(req)
+	q := make(url.Values, len(endpointQuery)+1)
+	for key, values := range endpointQuery {
+		q[key] = append([]string(nil), values...)
+	}
+	// An explicit non-empty api-version on the endpoint query wins over the
+	// configured version; otherwise set apiVersion. Normalize to a single value
+	// so duplicate api-version parameters are never sent.
+	if existing := q.Get("api-version"); existing != "" {
+		q.Set("api-version", existing)
+	} else {
+		q.Set("api-version", apiVersion)
 	}
 
-	return normalizedBase.String(), middleware, nil
+	return &url.URL{
+		Scheme:   parsed.Scheme,
+		Host:     parsed.Host,
+		Path:     targetPath,
+		RawPath:  targetRawPath,
+		RawQuery: q.Encode(),
+	}, nil
 }
 
 func escapePathSegment(segment string) string {
@@ -174,31 +158,31 @@ func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, e
 		return nil, fmt.Errorf("azure provider model %q: %w", p.deployment, err)
 	}
 
-	params := openai.ChatCompletionNewParams{
-		Model:    openai.ChatModel(p.deployment),
+	params := oaicompat.ChatParams{
+		Model:    p.deployment,
 		Messages: messages,
 	}
 
 	if req.Options.Temperature != nil {
-		params.Temperature = openai.Float(*req.Options.Temperature)
+		params.Temperature = oaicompat.Float64(*req.Options.Temperature)
 	}
 	if req.Options.TopP != nil {
-		params.TopP = openai.Float(*req.Options.TopP)
+		params.TopP = oaicompat.Float64(*req.Options.TopP)
 	}
 	if req.Options.MaxTokens != nil {
-		params.MaxTokens = openai.Int(int64(*req.Options.MaxTokens))
+		params.MaxTokens = oaicompat.Int64(int64(*req.Options.MaxTokens))
 	}
 	if len(req.Options.Stop) > 0 {
-		params.Stop = openai.ChatCompletionNewParamsStopUnion{OfStringArray: append([]string{}, req.Options.Stop...)}
+		params.Stop = append([]string{}, req.Options.Stop...)
 	}
 	if req.Options.PresencePenalty != nil {
-		params.PresencePenalty = openai.Float(*req.Options.PresencePenalty)
+		params.PresencePenalty = oaicompat.Float64(*req.Options.PresencePenalty)
 	}
 	if req.Options.FrequencyPenalty != nil {
-		params.FrequencyPenalty = openai.Float(*req.Options.FrequencyPenalty)
+		params.FrequencyPenalty = oaicompat.Float64(*req.Options.FrequencyPenalty)
 	}
 	if req.Options.User != nil {
-		params.User = openai.String(*req.Options.User)
+		params.User = oaicompat.String(*req.Options.User)
 	}
 
 	if len(req.Tools) > 0 {
@@ -224,29 +208,28 @@ func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, e
 		result, err := oaicompat.ChatStream(ctx, &p.client, params, req.Options.ReasoningDetails, req.Options.OnStream)
 		if err != nil {
 			diag.LogError(p.debug, debugFn, "azure.chat.response", err)
-			return nil, err
+			return nil, oaicompat.WrapHTTPError("azure", err)
 		}
 		return result, nil
 	}
 
-	resp, err := p.client.Chat.Completions.New(ctx, params)
+	result, raw, err := p.client.ChatCompletion(ctx, params)
 	if err != nil {
 		diag.LogError(p.debug, debugFn, "azure.chat.response", err)
-		return nil, err
+		return nil, oaicompat.WrapHTTPError("azure", err)
 	}
-	if raw := resp.RawJSON(); raw != "" {
+	if raw != "" {
 		diag.LogText(p.debug, debugFn, "azure.chat.response", raw)
 	} else {
-		diag.LogJSON(p.debug, debugFn, "azure.chat.response", resp)
+		diag.LogJSON(p.debug, debugFn, "azure.chat.response", result.Raw)
 	}
-	result := toResult(resp)
 	if req.Options.ReasoningDetails {
 		oaicompat.ApplyReasoningDetails(result)
 	}
 	return result, nil
 }
 
-func applyAzureOptions(params *openai.ChatCompletionNewParams, azureOpts, openaiOpts jsonmap.JSONMap) error {
+func applyAzureOptions(params *oaicompat.ChatParams, azureOpts, openaiOpts jsonmap.JSONMap) error {
 	opts := azureOpts
 	if len(opts) == 0 && len(openaiOpts) > 0 {
 		opts = openaiOpts
@@ -254,6 +237,6 @@ func applyAzureOptions(params *openai.ChatCompletionNewParams, azureOpts, openai
 	return oaicompat.ApplyOptions(params, opts)
 }
 
-func toResult(resp *openai.ChatCompletion) *chat.Result {
+func toResult(resp *oaicompat.ChatCompletion) *chat.Result {
 	return oaicompat.ChatCompletionToResult(resp)
 }

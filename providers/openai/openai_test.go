@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	openai "github.com/openai/openai-go/v3"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/internal/oaicompat"
 	"github.com/quailyquaily/uniai/jsonmap"
 )
 
@@ -48,34 +48,34 @@ func TestBuildRequestMapping(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if string(params.Model) != "gpt-4.1-mini" {
+	if params.Model != "gpt-4.1-mini" {
 		t.Fatalf("model mismatch")
 	}
-	if !params.Temperature.Valid() || params.Temperature.Value != temp {
+	if params.Temperature == nil || *params.Temperature != temp {
 		t.Fatalf("temperature mismatch")
 	}
-	if !params.TopP.Valid() || params.TopP.Value != topP {
+	if params.TopP == nil || *params.TopP != topP {
 		t.Fatalf("temperature/top_p mismatch")
 	}
-	if !params.MaxCompletionTokens.Valid() || params.MaxCompletionTokens.Value != int64(maxTokens) {
+	if params.MaxCompletionTokens == nil || *params.MaxCompletionTokens != int64(maxTokens) {
 		t.Fatalf("max completion tokens mismatch")
 	}
-	if len(params.Stop.OfStringArray) != 1 || params.Stop.OfStringArray[0] != "END" {
+	if len(params.Stop) != 1 || params.Stop[0] != "END" {
 		t.Fatalf("stop mismatch")
 	}
-	if !params.PresencePenalty.Valid() || params.PresencePenalty.Value != presence {
+	if params.PresencePenalty == nil || *params.PresencePenalty != presence {
 		t.Fatalf("presence penalty mismatch")
 	}
-	if !params.FrequencyPenalty.Valid() || params.FrequencyPenalty.Value != frequency {
+	if params.FrequencyPenalty == nil || *params.FrequencyPenalty != frequency {
 		t.Fatalf("penalty mismatch")
 	}
-	if !params.User.Valid() || params.User.Value != user {
+	if params.User == nil || *params.User != user {
 		t.Fatalf("user mismatch")
 	}
 	if len(params.Tools) != 1 {
 		t.Fatalf("tools not mapped")
 	}
-	if params.ToolChoice == (openai.ChatCompletionToolChoiceOptionUnionParam{}) {
+	if params.ToolChoice == nil || params.ToolChoice.Mode != "function" || params.ToolChoice.FunctionName != "get_weather" {
 		t.Fatalf("tool choice not mapped")
 	}
 }
@@ -93,7 +93,7 @@ func TestMaxCompletionTokensHeuristic(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !params.MaxCompletionTokens.Valid() || params.MaxCompletionTokens.Value != int64(maxTokens) {
+	if params.MaxCompletionTokens == nil || *params.MaxCompletionTokens != int64(maxTokens) {
 		t.Fatalf("expected max_completion_tokens for o1 models")
 	}
 }
@@ -146,8 +146,8 @@ func TestBuildParamsDropsKimiK26FixedSamplingParams(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if params.Temperature.Valid() || params.TopP.Valid() || params.N.Valid() ||
-		params.PresencePenalty.Valid() || params.FrequencyPenalty.Valid() {
+	if params.Temperature != nil || params.TopP != nil || params.N != nil ||
+		params.PresencePenalty != nil || params.FrequencyPenalty != nil {
 		t.Fatalf("expected fixed Kimi sampling params to be omitted, got %#v", params)
 	}
 }
@@ -179,8 +179,8 @@ func TestBuildParamsDropsKimiK3FixedSamplingParamsAndMapsXHighEffort(t *testing.
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if params.Temperature.Valid() || params.TopP.Valid() || params.N.Valid() ||
-		params.PresencePenalty.Valid() || params.FrequencyPenalty.Valid() {
+	if params.Temperature != nil || params.TopP != nil || params.N != nil ||
+		params.PresencePenalty != nil || params.FrequencyPenalty != nil {
 		t.Fatalf("expected fixed Kimi K3 sampling params to be omitted, got %#v", params)
 	}
 	if params.ReasoningEffort != "max" {
@@ -232,7 +232,7 @@ func TestBuildParamsDropsGPT5ReasoningSamplingParams(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if params.Temperature.Valid() || params.TopP.Valid() || params.Logprobs.Valid() || params.TopLogprobs.Valid() {
+	if params.Temperature != nil || params.TopP != nil || params.Logprobs != nil || params.TopLogprobs != nil {
 		t.Fatalf("expected GPT-5 reasoning sampling params to be omitted, got %#v", params)
 	}
 	if params.ReasoningEffort != "high" {
@@ -262,10 +262,10 @@ func TestBuildParamsKeepsGPT52SamplingWithReasoningNone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !params.Temperature.Valid() || params.Temperature.Value != temp {
+	if params.Temperature == nil || *params.Temperature != temp {
 		t.Fatalf("expected temperature to be preserved, got %#v", params.Temperature)
 	}
-	if !params.TopP.Valid() || params.TopP.Value != topP {
+	if params.TopP == nil || *params.TopP != topP {
 		t.Fatalf("expected top_p to be preserved, got %#v", params.TopP)
 	}
 }
@@ -286,7 +286,7 @@ func TestBuildParamsDropsOlderGPT5SamplingParams(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if params.Temperature.Valid() {
+	if params.Temperature != nil {
 		t.Fatalf("expected older GPT-5 temperature to be omitted, got %#v", params.Temperature)
 	}
 }
@@ -696,10 +696,10 @@ func TestToolSchemaAddsArrayItems(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(params.Tools) != 1 || params.Tools[0].OfFunction == nil {
+	if len(params.Tools) != 1 {
 		t.Fatalf("expected function tool parameters")
 	}
-	schema := params.Tools[0].OfFunction.Function.Parameters
+	schema := params.Tools[0].Function.Parameters
 	props, ok := schema["properties"].(map[string]any)
 	if !ok {
 		t.Fatalf("expected properties map in schema")
@@ -728,35 +728,35 @@ func TestBuildRequestMapsUserImageBase64Part(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(params.Messages) != 1 || params.Messages[0].OfUser == nil {
+	if len(params.Messages) != 1 || params.Messages[0].Role != chat.RoleUser || params.Messages[0].Content == nil {
 		t.Fatalf("expected one user message")
 	}
-	parts := params.Messages[0].OfUser.Content.OfArrayOfContentParts
+	parts := params.Messages[0].Content.Parts
 	if len(parts) != 2 {
 		t.Fatalf("expected two user content parts, got %d", len(parts))
 	}
-	if parts[0].OfText == nil || parts[0].OfText.Text != "describe this" {
+	if parts[0].Type != "text" || parts[0].Text == nil || *parts[0].Text != "describe this" {
 		t.Fatalf("expected first part as text, got %#v", parts[0])
 	}
-	if parts[1].OfImageURL == nil {
+	if parts[1].Type != "image_url" || parts[1].ImageURL == nil {
 		t.Fatalf("expected second part as image_url, got %#v", parts[1])
 	}
-	if got := parts[1].OfImageURL.ImageURL.URL; got != "data:image/jpeg;base64,QUJD" {
+	if got := parts[1].ImageURL.URL; got != "data:image/jpeg;base64,QUJD" {
 		t.Fatalf("unexpected image url payload: %q", got)
 	}
 }
 
 func TestToResultAddsTextPart(t *testing.T) {
-	resp := &openai.ChatCompletion{
+	resp := &oaicompat.ChatCompletion{
 		Model: "gpt-5.2",
-		Usage: openai.CompletionUsage{
-			PromptTokensDetails: openai.CompletionUsagePromptTokensDetails{
-				CachedTokens: 9,
+		Usage: oaicompat.CompletionUsage{
+			PromptTokensDetails: oaicompat.PromptTokensDetails{
+				CachedTokens: oaicompat.Int64(9),
 			},
 		},
-		Choices: []openai.ChatCompletionChoice{
+		Choices: []oaicompat.ChatCompletionChoice{
 			{
-				Message: openai.ChatCompletionMessage{
+				Message: oaicompat.ChatCompletionMessage{
 					Content: "hello",
 				},
 			},
@@ -776,7 +776,7 @@ func TestToResultAddsTextPart(t *testing.T) {
 }
 
 func TestToResultPreservesAssistantReasoningContent(t *testing.T) {
-	var resp openai.ChatCompletion
+	var resp oaicompat.ChatCompletion
 	if err := json.Unmarshal([]byte(`{
 		"model": "custom-thinking-model",
 		"choices": [
@@ -834,7 +834,7 @@ func TestToResultUnwrapsFencedJSONContent(t *testing.T) {
 		t.Fatalf("marshal response: %v", err)
 	}
 
-	var resp openai.ChatCompletion
+	var resp oaicompat.ChatCompletion
 	if err := json.Unmarshal(data, &resp); err != nil {
 		t.Fatalf("unmarshal response: %v", err)
 	}
@@ -866,7 +866,7 @@ func TestToResultUnwrapsFencedJSONContent(t *testing.T) {
 }
 
 func TestToResultReadsTopLevelCachedTokensFallback(t *testing.T) {
-	var resp openai.ChatCompletion
+	var resp oaicompat.ChatCompletion
 	if err := json.Unmarshal([]byte(`{
 		"model": "kimi-k2.6",
 		"choices": [
@@ -894,7 +894,7 @@ func TestToResultReadsTopLevelCachedTokensFallback(t *testing.T) {
 }
 
 func TestToResultPrefersPromptTokensDetailsCachedTokensOverTopLevelFallback(t *testing.T) {
-	var resp openai.ChatCompletion
+	var resp oaicompat.ChatCompletion
 	if err := json.Unmarshal([]byte(`{
 		"model": "kimi-k2.6",
 		"choices": [
@@ -925,7 +925,7 @@ func TestToResultPrefersPromptTokensDetailsCachedTokensOverTopLevelFallback(t *t
 }
 
 func TestToResultReadsPromptTokensDetailsCacheWriteTokens(t *testing.T) {
-	var resp openai.ChatCompletion
+	var resp oaicompat.ChatCompletion
 	if err := json.Unmarshal([]byte(`{
 		"model": "gpt-5.6",
 		"choices": [
@@ -1126,7 +1126,7 @@ func TestBuildParamsMapsAssistantReasoningContent(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	got := readReasoningContentFromAssistantMessageParam(t, params.Messages[1].OfAssistant)
+	got := readReasoningContentFromAssistantMessageParam(t, &params.Messages[1])
 	if got != "real reasoning" {
 		t.Fatalf("expected reasoning_content, got %q", got)
 	}
@@ -1158,7 +1158,7 @@ func TestBuildParamsDoesNotInjectMissingReasoningContent(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	got := readReasoningContentFromAssistantMessageParam(t, params.Messages[1].OfAssistant)
+	got := readReasoningContentFromAssistantMessageParam(t, &params.Messages[1])
 	if got != "" {
 		t.Fatalf("request should not inject missing reasoning_content, got %q", got)
 	}
@@ -1190,7 +1190,7 @@ func TestBuildParamsGeminiAddsThoughtSignatureFallback(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	sig := readThoughtSignatureFromAssistantToolCallParam(t, params.Messages[1].OfAssistant.ToolCalls[0].OfFunction)
+	sig := readThoughtSignatureFromAssistantToolCallParam(t, &params.Messages[1].ToolCalls[0])
 	if sig != "skip_thought_signature_validator" {
 		t.Fatalf("unexpected fallback signature: %q", sig)
 	}
@@ -1223,7 +1223,7 @@ func TestBuildParamsGeminiPreservesThoughtSignature(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	sig := readThoughtSignatureFromAssistantToolCallParam(t, params.Messages[1].OfAssistant.ToolCalls[0].OfFunction)
+	sig := readThoughtSignatureFromAssistantToolCallParam(t, &params.Messages[1].ToolCalls[0])
 	if sig != "sig_from_user" {
 		t.Fatalf("unexpected signature: %q", sig)
 	}
@@ -1256,7 +1256,7 @@ func TestBuildParamsGeminiEmptyThoughtSignatureFallsBack(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	sig := readThoughtSignatureFromAssistantToolCallParam(t, params.Messages[1].OfAssistant.ToolCalls[0].OfFunction)
+	sig := readThoughtSignatureFromAssistantToolCallParam(t, &params.Messages[1].ToolCalls[0])
 	if sig != "skip_thought_signature_validator" {
 		t.Fatalf("empty thought signature should fallback, got %q", sig)
 	}
@@ -1288,7 +1288,7 @@ func TestBuildParamsNonGeminiDoesNotInjectThoughtSignature(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	sig := readThoughtSignatureFromAssistantToolCallParam(t, params.Messages[1].OfAssistant.ToolCalls[0].OfFunction)
+	sig := readThoughtSignatureFromAssistantToolCallParam(t, &params.Messages[1].ToolCalls[0])
 	if sig != "" {
 		t.Fatalf("non-gemini model should not inject thought signature, got %q", sig)
 	}
@@ -1369,7 +1369,7 @@ func TestChatStreamLogsRawHTTPOnDecodeError(t *testing.T) {
 	}
 }
 
-func readThoughtSignatureFromAssistantToolCallParam(t *testing.T, call *openai.ChatCompletionMessageFunctionToolCallParam) string {
+func readThoughtSignatureFromAssistantToolCallParam(t *testing.T, call *oaicompat.ToolCallParam) string {
 	t.Helper()
 	if call == nil {
 		return ""
@@ -1394,7 +1394,7 @@ func readThoughtSignatureFromAssistantToolCallParam(t *testing.T, call *openai.C
 	return sig
 }
 
-func readReasoningContentFromAssistantMessageParam(t *testing.T, msg *openai.ChatCompletionAssistantMessageParam) string {
+func readReasoningContentFromAssistantMessageParam(t *testing.T, msg *oaicompat.MessageParam) string {
 	t.Helper()
 	if msg == nil {
 		return ""
@@ -1444,13 +1444,13 @@ func TestBuildParamsMuseRules(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if !params.MaxCompletionTokens.Valid() || params.MaxCompletionTokens.Value != 512 || params.MaxTokens.Valid() {
+		if params.MaxCompletionTokens == nil || *params.MaxCompletionTokens != 512 || params.MaxTokens != nil {
 			t.Fatalf("expected max_completion_tokens only, got %+v / %+v", params.MaxCompletionTokens, params.MaxTokens)
 		}
-		if !params.Temperature.Valid() || params.ReasoningEffort != "max" {
+		if params.Temperature == nil || params.ReasoningEffort != "max" {
 			t.Fatalf("temperature and effort must be kept, got %+v / %q", params.Temperature, params.ReasoningEffort)
 		}
-		if params.PresencePenalty.Valid() || params.FrequencyPenalty.Valid() || params.Logprobs.Valid() || params.TopLogprobs.Valid() || len(params.LogitBias) != 0 {
+		if params.PresencePenalty != nil || params.FrequencyPenalty != nil || params.Logprobs != nil || params.TopLogprobs != nil || len(params.LogitBias) != 0 {
 			t.Fatalf("penalties, logprobs and logit_bias must be dropped: %+v", params)
 		}
 		if _, ok := req.Options.OpenAI["logprobs"]; !ok || req.Options.PresencePenalty == nil {
@@ -1487,6 +1487,173 @@ func TestBuildParamsMuseRules(t *testing.T) {
 			_, err := buildParamsForBase(req, "", false)
 			if err == nil || !strings.Contains(err.Error(), tc.model) || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("expected error naming %q and %q, got %v", tc.model, tc.want, err)
+			}
+		})
+	}
+}
+
+func TestChatPreservesExplicitZeroAndFalseOnWire(t *testing.T) {
+	var capturedBody []byte
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var err error
+		capturedBody = make([]byte, r.ContentLength)
+		_, err = r.Body.Read(capturedBody)
+		if err != nil && err.Error() != "EOF" {
+			t.Errorf("read body: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"c1","object":"chat.completion","model":"custom-zero-model","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}],"extra_field":"kept"}`))
+	}))
+	defer server.Close()
+
+	zeroInt := 0
+	zeroFloat := 0.0
+	emptyUser := ""
+	falseBool := false
+
+	tool := chat.FunctionTool("check_item", "desc", []byte(`{"type":"object"}`))
+	tool.Function.Strict = &falseBool
+
+	p, err := New(Config{
+		APIKey:     "sk-test",
+		BaseURL:    server.URL + "/v1",
+		HTTPClient: server.Client(),
+		MaxRetries: &zeroInt,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	res, err := p.Chat(context.Background(), &chat.Request{
+		Model:    "custom-zero-model",
+		Messages: []chat.Message{chat.User("")},
+		Tools:    []chat.Tool{tool},
+		Options: chat.Options{
+			Temperature:      &zeroFloat,
+			TopP:             &zeroFloat,
+			MaxTokens:        &zeroInt,
+			PresencePenalty:  &zeroFloat,
+			FrequencyPenalty: &zeroFloat,
+			User:             &emptyUser,
+			OpenAI: jsonmap.JSONMap{
+				"seed":                0,
+				"logprobs":            false,
+				"top_logprobs":        0,
+				"parallel_tool_calls": false,
+				"store":               false,
+				"logit_bias":          map[string]any{"50256": 0},
+				"response_format": map[string]any{
+					"type": "json_schema",
+					"json_schema": map[string]any{
+						"name":   "out",
+						"strict": false,
+						"schema": map[string]any{"type": "object"},
+					},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Chat: %v", err)
+	}
+
+	rawMsg, ok := res.Raw.(json.RawMessage)
+	if !ok || !strings.Contains(string(rawMsg), `"extra_field":"kept"`) {
+		t.Fatalf("expected exact response body in Result.Raw json.RawMessage, got %T (%s)", res.Raw, rawMsg)
+	}
+
+	var wire map[string]any
+	if err := json.Unmarshal(capturedBody, &wire); err != nil {
+		t.Fatalf("unmarshal captured wire body: %v (%s)", err, capturedBody)
+	}
+	for _, key := range []string{"temperature", "top_p", "max_tokens", "presence_penalty", "frequency_penalty", "seed", "top_logprobs"} {
+		v, exists := wire[key]
+		if !exists || v != float64(0) {
+			t.Errorf("wire[%q] = %#v (exists=%v), want 0", key, v, exists)
+		}
+	}
+	for _, key := range []string{"logprobs", "parallel_tool_calls", "store"} {
+		v, exists := wire[key]
+		if !exists || v != false {
+			t.Errorf("wire[%q] = %#v (exists=%v), want false", key, v, exists)
+		}
+	}
+	if v, exists := wire["user"]; !exists || v != "" {
+		t.Errorf("wire[user] = %#v (exists=%v), want empty string", v, exists)
+	}
+	bias, _ := wire["logit_bias"].(map[string]any)
+	if v, exists := bias["50256"]; !exists || v != float64(0) {
+		t.Errorf("wire[logit_bias][50256] = %#v (exists=%v), want 0", v, exists)
+	}
+	toolsWire, _ := wire["tools"].([]any)
+	fnWire, _ := toolsWire[0].(map[string]any)["function"].(map[string]any)
+	if v, exists := fnWire["strict"]; !exists || v != false {
+		t.Errorf("tool.function.strict = %#v (exists=%v), want false", v, exists)
+	}
+	rfWire, _ := wire["response_format"].(map[string]any)
+	jsWire, _ := rfWire["json_schema"].(map[string]any)
+	if v, exists := jsWire["strict"]; !exists || v != false {
+		t.Errorf("response_format.json_schema.strict = %#v (exists=%v), want false", v, exists)
+	}
+}
+
+func TestChatHeaderOverrideAndBlockingInvalid2xxResponses(t *testing.T) {
+	t.Run("caller Authorization header overrides APIKey", func(t *testing.T) {
+		var gotAuth string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotAuth = r.Header.Get("Authorization")
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"1","model":"gpt-4.1-mini","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}]}`))
+		}))
+		defer server.Close()
+
+		p, err := New(Config{
+			APIKey:       "default-key",
+			BaseURL:      server.URL + "/v1",
+			DefaultModel: "gpt-4.1-mini",
+			Headers:      map[string]string{"authorization": "Bearer custom-override"},
+			HTTPClient:   server.Client(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.Chat(context.Background(), &chat.Request{Messages: []chat.Message{chat.User("hi")}}); err != nil {
+			t.Fatal(err)
+		}
+		if gotAuth != "Bearer custom-override" {
+			t.Fatalf("Authorization = %q, want %q", gotAuth, "Bearer custom-override")
+		}
+	})
+
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{name: "empty 200 body", body: ""},
+		{name: "non-JSON 200 body", body: "<html>ok</html>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			zero := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+
+			p, err := New(Config{
+				APIKey:       "k",
+				BaseURL:      server.URL + "/v1",
+				DefaultModel: "gpt-4.1-mini",
+				HTTPClient:   server.Client(),
+				MaxRetries:   &zero,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = p.Chat(context.Background(), &chat.Request{Messages: []chat.Message{chat.User("hi")}})
+			if err == nil {
+				t.Fatal("expected JSON decode error")
 			}
 		})
 	}

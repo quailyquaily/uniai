@@ -17,7 +17,7 @@ import (
 // code, param, message, retry-after, and bounded recovery body across OpenAI
 // Chat and Responses routes.
 func TestClientChatExposesHTTPErrorWithoutVendorSDK(t *testing.T) {
-	for _, provider := range []string{"openai", "openai_resp"} {
+	for _, provider := range []string{"openai", "openai_resp", "azure"} {
 		t.Run(provider, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
@@ -29,12 +29,15 @@ func TestClientChatExposesHTTPErrorWithoutVendorSDK(t *testing.T) {
 
 			zero := 0
 			client := uniai.New(uniai.Config{
-				Provider:      provider,
-				OpenAIAPIKey:  "sk-root-secret",
-				OpenAIAPIBase: srv.URL + "/v1",
-				OpenAIModel:   "gpt-5.4",
-				HTTPClient:    srv.Client(),
-				MaxRetries:    &zero,
+				Provider:            provider,
+				OpenAIAPIKey:        "sk-root-secret",
+				OpenAIAPIBase:       srv.URL + "/v1",
+				OpenAIModel:         "gpt-5.4",
+				AzureOpenAIAPIKey:   "az-root-secret",
+				AzureOpenAIEndpoint: srv.URL,
+				AzureOpenAIModel:    "gpt-5.4",
+				HTTPClient:          srv.Client(),
+				MaxRetries:          &zero,
 			})
 
 			_, err := client.Chat(context.Background(), uniai.WithMessages(uniai.User("hello")))

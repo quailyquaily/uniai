@@ -38,10 +38,10 @@ func TestGemini4OpenAICompatParameters(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s/%q: %v", tt.model, effort, err)
 			}
-			if string(params.ReasoningEffort) != string(effort) {
+			if params.ReasoningEffort != string(effort) {
 				t.Errorf("%s/%q: reasoning_effort = %q", tt.model, effort, params.ReasoningEffort)
 			}
-			if params.Temperature.Valid() || params.TopP.Valid() {
+			if params.Temperature != nil || params.TopP != nil {
 				t.Errorf("%s/%q: sampling should be omitted", tt.model, effort)
 			}
 			if *req.Options.Temperature != 0.4 || *req.Options.TopP != 0.7 {
