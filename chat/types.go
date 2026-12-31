@@ -250,8 +250,12 @@ type Result struct {
 	ToolCalls []ToolCall       `json:"tool_calls,omitempty"`
 	Reasoning *ReasoningResult `json:"reasoning,omitempty"`
 	Usage     Usage            `json:"usage,omitempty"`
-	Raw       any              `json:"raw,omitempty"`
-	Warnings  []string         `json:"warnings,omitempty"`
+	// Raw holds the provider-specific raw response payload when available.
+	// On OpenAI Responses routes (openai_resp, openai_codex, sakana, xai_oauth),
+	// Raw is a json.RawMessage containing the exact HTTP response body on
+	// blocking calls or the terminal "response" JSON object on streaming calls.
+	Raw      any      `json:"raw,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
 
 	// FinishReason is stop, length, tool_calls, or content_filter when the
 	// provider reports a normalized termination reason. Empty means unavailable.
@@ -311,6 +315,10 @@ type ReasoningDelta struct {
 }
 
 // StreamEvent represents a single streaming event from an LLM provider.
+//
+// On OpenAI Responses routes (openai_resp, openai_codex, sakana, xai_oauth),
+// Raw is a json.RawMessage of each SSE event JSON payload, and on the final
+// Done event Raw is a json.RawMessage of the terminal "response" object.
 type StreamEvent struct {
 	Delta          string
 	ReasoningDelta *ReasoningDelta

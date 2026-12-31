@@ -10,8 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	openai "github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/responses"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/jsonmap"
 	"github.com/quailyquaily/uniai/subscription"
@@ -185,13 +183,19 @@ func TestChatPassesImageGenerationToolAndPreservesResult(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Chat() error = %v", err)
 	}
-	raw, ok := result.Raw.(*responses.Response)
-	if !ok || len(raw.Output) != 1 {
-		t.Fatalf("raw response = %#v", result.Raw)
+	raw, ok := result.Raw.(json.RawMessage)
+	if !ok || !json.Valid(raw) {
+		t.Fatalf("raw response = %T (%#v)", result.Raw, result.Raw)
 	}
-	call, ok := raw.Output[0].AsAny().(responses.ResponseOutputItemImageGenerationCall)
-	if !ok || call.Result != "QUJD" {
-		t.Fatalf("image generation call = %#v", raw.Output[0].AsAny())
+	var decoded struct {
+		Output []struct {
+			Type   string `json:"type"`
+			Result string `json:"result"`
+		} `json:"output"`
+	}
+	if err := json.Unmarshal(raw, &decoded); err != nil || len(decoded.Output) != 1 ||
+		decoded.Output[0].Type != "image_generation_call" || decoded.Output[0].Result != "QUJD" {
+		t.Fatalf("decoded raw response = %+v (err=%v)", decoded, err)
 	}
 }
 
@@ -328,8 +332,7 @@ func TestChatHTTPErrorDoesNotExposeCredentialOrResponseBody(t *testing.T) {
 		t.Fatalf("Chat() leaked upstream error detail: %v", err)
 	}
 	var httpErr *chat.HTTPError
-	var sdkErr *openai.Error
-	if errors.As(err, &httpErr) || errors.As(err, &sdkErr) {
+	if errors.As(err, &httpErr) {
 		t.Fatalf("Chat() exposed upstream structured error: %v", err)
 	}
 }
@@ -365,8 +368,7 @@ func TestChatSanitizesStatusZeroHTTPErrorFromStreamErrorEvent(t *testing.T) {
 				t.Fatalf("refreshCalls = %d, want 0", source.refreshCalls)
 			}
 			var httpErr *chat.HTTPError
-			var sdkErr *openai.Error
-			if errors.As(err, &httpErr) || errors.As(err, &sdkErr) {
+			if errors.As(err, &httpErr) {
 				t.Fatalf("status-0 error leaked structured error type: %T (%v)", err, err)
 			}
 			for _, forbidden := range []string{"codex-access-secret", "upstream_secret_code", "leaked in mid-stream event", "openai responses stream error"} {
@@ -381,6 +383,7 @@ func TestChatSanitizesStatusZeroHTTPErrorFromStreamErrorEvent(t *testing.T) {
 func TestSanitizeResultErrorHandlesStatusZeroPositiveAndPassThrough(t *testing.T) {
 	t.Run("status zero and negative HTTPError do not wrap cause or leak fields", func(t *testing.T) {
 		for _, status := range []int{0, -1} {
+			causeErr := errors.New("sdk_secret_message")
 			wrapped := fmt.Errorf("stream error: %w", &chat.HTTPError{
 				Provider:   "openai_resp",
 				StatusCode: status,
@@ -388,15 +391,14 @@ func TestSanitizeResultErrorHandlesStatusZeroPositiveAndPassThrough(t *testing.T
 				Param:      "secret_param",
 				Message:    "secret_message",
 				Body:       []byte("secret_body"),
-				Err:        &openai.Error{Message: "sdk_secret_message"},
+				Err:        causeErr,
 			})
 			res, got := sanitizeResultError(&chat.Result{Text: "partial"}, wrapped)
 			if res != nil || got == nil {
 				t.Fatalf("status=%d: res=%+v err=%v", status, res, got)
 			}
 			var httpErr *chat.HTTPError
-			var sdkErr *openai.Error
-			if errors.As(got, &httpErr) || errors.As(got, &sdkErr) {
+			if errors.As(got, &httpErr) || errors.Is(got, causeErr) {
 				t.Fatalf("status=%d: leaked wrapped error type: %v", status, got)
 			}
 			for _, forbidden := range []string{"secret_code", "secret_param", "secret_message", "secret_body", "sdk_secret_message"} {
@@ -408,20 +410,20 @@ func TestSanitizeResultErrorHandlesStatusZeroPositiveAndPassThrough(t *testing.T
 	})
 
 	t.Run("status positive preserves HTTP status format", func(t *testing.T) {
+		causeErr := errors.New("upstream_cause")
 		_, got := sanitizeResultError(nil, &chat.HTTPError{
 			Provider:   "openai_resp",
 			StatusCode: http.StatusBadGateway,
 			Code:       "upstream_code",
 			Message:    "upstream_msg",
 			Body:       []byte("upstream_body"),
-			Err:        &openai.Error{StatusCode: http.StatusBadGateway},
+			Err:        causeErr,
 		})
 		if got == nil || got.Error() != "codex subscription inference failed with HTTP 502" {
 			t.Fatalf("got = %v", got)
 		}
 		var httpErr *chat.HTTPError
-		var sdkErr *openai.Error
-		if errors.As(got, &httpErr) || errors.As(got, &sdkErr) {
+		if errors.As(got, &httpErr) || errors.Is(got, causeErr) {
 			t.Fatalf("status>0 leaked wrapped error type: %v", got)
 		}
 	})

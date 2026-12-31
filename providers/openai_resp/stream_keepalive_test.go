@@ -7,16 +7,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/openai/openai-go/v3/packages/ssestream"
-	"github.com/openai/openai-go/v3/responses"
 	"github.com/quailyquaily/uniai/chat"
 )
 
-// keepAliveStream interleaves SSE comments and data-less events with a normal
-// response stream. Older SDK decoders dispatched these frames and failed with
-// "unexpected end of JSON input".
+// keepAliveStream interleaves SSE comments, CRLF frames, whitespace-only data,
+// and data-less events with a normal response stream.
 const keepAliveStream = ": keepalive\n\n" +
 	"event: ping\n\n" +
+	"event: ping\r\ndata:   \r\n\r\n" +
 	"event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_test\",\"status\":\"in_progress\",\"output\":[]}}\n\n" +
 	": ping\n\n" +
 	"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":1,\"delta\":\"hello\"}\n\n" +
@@ -28,8 +26,8 @@ func TestChatStreamSkipsKeepAliveFrames(t *testing.T) {
 		name      string
 		streaming bool
 	}{
-		{name: "NewStreaming", streaming: true},
-		{name: "manual decoder", streaming: false},
+		{name: "streaming request", streaming: true},
+		{name: "blocking event-stream fallback", streaming: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, err := New(Config{APIKey: "test", DefaultModel: "gpt-6-sol", HTTPClient: &http.Client{Transport: countRoundTripFunc(func(*http.Request) (*http.Response, error) {
@@ -66,31 +64,20 @@ func TestChatStreamSkipsKeepAliveFrames(t *testing.T) {
 	}
 }
 
-// fakeDecoder replays events as given, including data-less ones, independent of
-// the SDK decoder's own filtering.
-type fakeDecoder struct {
-	events []ssestream.Event
-	index  int
-}
-
-func (d *fakeDecoder) Next() bool {
-	d.index++
-	return d.index <= len(d.events)
-}
-func (d *fakeDecoder) Event() ssestream.Event { return d.events[d.index-1] }
-func (d *fakeDecoder) Close() error           { return nil }
-func (d *fakeDecoder) Err() error             { return nil }
-
-func TestResponseEventDecoderSkipsEmptyEvents(t *testing.T) {
-	completed := `{"type":"response.completed","response":{"id":"resp_test","status":"completed","output":[]}}`
-	inner := &fakeDecoder{events: []ssestream.Event{
-		{},
-		{Type: "ping"},
-		{Type: "ping", Data: []byte(" \n")},
-		{Type: "response.completed", Data: []byte(completed)},
-	}}
-	stream := ssestream.NewStream[responses.ResponseStreamEventUnion](&responseEventDecoder{Decoder: inner}, nil)
-	result, err := consumeResponseStream(stream, false, nil)
+func TestConsumeResponseStreamSkipsEmptyAndCommentFrames(t *testing.T) {
+	rawStream := strings.Join([]string{
+		": comment frame",
+		"",
+		"event: ping",
+		"",
+		"event: ping",
+		"data:   ",
+		"",
+		`data: {"type":"response.completed","response":{"id":"resp_test","status":"completed","output":[]}}`,
+		"",
+		"",
+	}, "\n")
+	result, err := consumeResponseStream(context.Background(), io.NopCloser(strings.NewReader(rawStream)), false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

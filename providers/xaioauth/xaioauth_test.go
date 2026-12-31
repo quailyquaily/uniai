@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	openai "github.com/openai/openai-go/v3"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/jsonmap"
 	"github.com/quailyquaily/uniai/subscription"
@@ -186,8 +185,7 @@ func TestChatDoesNotRefreshNonUnauthorizedErrors(t *testing.T) {
 				t.Fatalf("error = %v, want substring %q", err, tt.wantSubstr)
 			}
 			var httpErr *chat.HTTPError
-			var sdkErr *openai.Error
-			if errors.As(err, &httpErr) || errors.As(err, &sdkErr) || strings.Contains(err.Error(), "rejected") || strings.Contains(err.Error(), "access-secret") {
+			if errors.As(err, &httpErr) || strings.Contains(err.Error(), "rejected") || strings.Contains(err.Error(), "access-secret") {
 				t.Fatalf("subscription error leaked upstream detail: %v", err)
 			}
 		})
@@ -221,8 +219,7 @@ func TestChatSanitizesStatusZeroHTTPErrorFromStreamErrorEvent(t *testing.T) {
 				t.Fatalf("refreshCalls = %d, want 0", source.refreshCalls)
 			}
 			var httpErr *chat.HTTPError
-			var sdkErr *openai.Error
-			if errors.As(err, &httpErr) || errors.As(err, &sdkErr) {
+			if errors.As(err, &httpErr) {
 				t.Fatalf("status-0 error leaked structured error type: %T (%v)", err, err)
 			}
 			for _, forbidden := range []string{"xai-access-secret", "xai_upstream_code", "leaked in mid-stream event", "openai responses stream error"} {
@@ -237,6 +234,7 @@ func TestChatSanitizesStatusZeroHTTPErrorFromStreamErrorEvent(t *testing.T) {
 func TestSanitizeResultErrorHandlesStatusZeroPositiveAndPassThrough(t *testing.T) {
 	t.Run("status zero and negative HTTPError do not wrap cause or leak fields", func(t *testing.T) {
 		for _, status := range []int{0, -1} {
+			causeErr := errors.New("sdk_secret_message")
 			wrapped := fmt.Errorf("stream error: %w", &chat.HTTPError{
 				Provider:   "openai_resp",
 				StatusCode: status,
@@ -244,15 +242,14 @@ func TestSanitizeResultErrorHandlesStatusZeroPositiveAndPassThrough(t *testing.T
 				Param:      "secret_param",
 				Message:    "secret_message",
 				Body:       []byte("secret_body"),
-				Err:        &openai.Error{Message: "sdk_secret_message"},
+				Err:        causeErr,
 			})
 			res, got := sanitizeResultError(&chat.Result{Text: "partial"}, wrapped, "grok-4.5")
 			if res != nil || got == nil {
 				t.Fatalf("status=%d: res=%+v err=%v", status, res, got)
 			}
 			var httpErr *chat.HTTPError
-			var sdkErr *openai.Error
-			if errors.As(got, &httpErr) || errors.As(got, &sdkErr) {
+			if errors.As(got, &httpErr) || errors.Is(got, causeErr) {
 				t.Fatalf("status=%d: leaked wrapped error type: %v", status, got)
 			}
 			for _, forbidden := range []string{"secret_code", "secret_param", "secret_message", "secret_body", "sdk_secret_message"} {

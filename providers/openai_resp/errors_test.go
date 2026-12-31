@@ -1,6 +1,7 @@
 package openairesp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,10 +10,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 	"unicode/utf8"
 
-	openai "github.com/openai/openai-go/v3"
 	"github.com/quailyquaily/uniai/chat"
 )
 
@@ -64,10 +66,63 @@ func TestResponsesHTTPErrorContract(t *testing.T) {
 		if strings.Contains(err.Error(), "sk-resp-secret-key") || strings.Contains(err.Error(), "Bearer") {
 			t.Fatalf("Error() leaked credential: %q", err.Error())
 		}
+	})
 
-		var sdkErr *openai.Error
-		if !errors.As(err, &sdkErr) || sdkErr.StatusCode != http.StatusBadRequest || sdkErr.Param != "top_k" {
-			t.Fatalf("expected *openai.Error via errors.As, got %+v", sdkErr)
+	t.Run("flat and string-error gateway JSON envelopes", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, body, wantCode, wantMsg string
+		}{
+			{
+				name:     "flat object with numeric code",
+				body:     `{"code":422,"message":"flat gateway rejection","type":"gateway_error"}`,
+				wantCode: "422",
+				wantMsg:  "flat gateway rejection",
+			},
+			{
+				name:    "string error field",
+				body:    `{"error":"upstream gateway unavailable"}`,
+				wantMsg: "upstream gateway unavailable",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				p := newRespErrorTestProvider(t, func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadGateway)
+					_, _ = io.WriteString(w, tc.body)
+				})
+				_, err := p.Chat(context.Background(), &chat.Request{
+					Messages: []chat.Message{chat.User("hello")},
+				})
+				var httpErr *chat.HTTPError
+				if !errors.As(err, &httpErr) {
+					t.Fatalf("expected *chat.HTTPError, got %v", err)
+				}
+				if httpErr.Code != tc.wantCode || httpErr.Message != tc.wantMsg || string(httpErr.Body) != tc.body {
+					t.Fatalf("unexpected HTTPError: %+v", httpErr)
+				}
+			})
+		}
+	})
+
+	t.Run("error Body capped at MaxHTTPErrorBodyBytes", func(t *testing.T) {
+		oversized := `{"error":{"code":"oversized","message":"too big","pad":"` + strings.Repeat("A", chat.MaxHTTPErrorBodyBytes+2048) + `"}}`
+		p := newRespErrorTestProvider(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, oversized)
+		})
+		_, err := p.Chat(context.Background(), &chat.Request{
+			Messages: []chat.Message{chat.User("hello")},
+		})
+		var httpErr *chat.HTTPError
+		if !errors.As(err, &httpErr) {
+			t.Fatalf("expected *chat.HTTPError, got %v", err)
+		}
+		if len(httpErr.Body) != chat.MaxHTTPErrorBodyBytes {
+			t.Fatalf("len(Body) = %d, want %d", len(httpErr.Body), chat.MaxHTTPErrorBodyBytes)
+		}
+		if !bytes.HasPrefix(httpErr.Body, []byte(`{"error":{"code":"oversized"`)) {
+			t.Fatalf("unexpected Body prefix: %q", string(httpErr.Body[:40]))
 		}
 	})
 
@@ -126,7 +181,7 @@ func TestResponsesHTTPErrorContract(t *testing.T) {
 		}
 	})
 
-	t.Run("blocking 429 Retry-After", func(t *testing.T) {
+	t.Run("blocking 429 Retry-After and Retry-After-Ms", func(t *testing.T) {
 		p := newRespErrorTestProvider(t, func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Retry-After", "9")
@@ -140,6 +195,20 @@ func TestResponsesHTTPErrorContract(t *testing.T) {
 		var httpErr *chat.HTTPError
 		if !errors.As(err, &httpErr) || httpErr.Provider != "openai_resp" || httpErr.StatusCode != http.StatusTooManyRequests || httpErr.RetryAfter != "9" {
 			t.Fatalf("unexpected 429 HTTPError: %+v (err=%v)", httpErr, err)
+		}
+
+		pMs := newRespErrorTestProvider(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Retry-After-Ms", "250")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"error":{"code":"rate_limit_exceeded","message":"Rate limit reached"}}`)
+		})
+		_, err = pMs.Chat(context.Background(), &chat.Request{
+			Messages: []chat.Message{chat.User("hello")},
+		})
+		httpErr = nil
+		if !errors.As(err, &httpErr) || httpErr.RetryAfter != "250ms" {
+			t.Fatalf("unexpected Retry-After-Ms HTTPError: %+v (err=%v)", httpErr, err)
 		}
 	})
 
@@ -192,10 +261,6 @@ func TestResponsesHTTPErrorContract(t *testing.T) {
 			httpErr.Param != "reasoning.effort" {
 			t.Fatalf("unexpected streaming HTTPError: %+v", httpErr)
 		}
-		var sdkErr *openai.Error
-		if !errors.As(err, &sdkErr) || sdkErr.StatusCode != http.StatusBadRequest {
-			t.Fatalf("expected *openai.Error on streaming 400, got %+v", sdkErr)
-		}
 	})
 
 	t.Run("mid-stream error event maps to HTTPError and keeps legacy substring", func(t *testing.T) {
@@ -230,21 +295,38 @@ func TestResponsesHTTPErrorContract(t *testing.T) {
 		}
 	})
 
-	t.Run("200 response.failed stays non-HTTPError", func(t *testing.T) {
-		p := newRespErrorTestProvider(t, func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"id":"resp_fail","object":"response","status":"failed","error":{"code":"server_error","message":"generation failed"}}`)
-		})
+	t.Run("200 response.failed and response.incomplete stay non-HTTPError", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, body, want string
+		}{
+			{
+				name: "failed",
+				body: `{"id":"resp_fail","object":"response","status":"failed","error":{"code":"server_error","message":"generation failed"}}`,
+				want: "generation failed",
+			},
+			{
+				name: "incomplete",
+				body: `{"id":"resp_inc","object":"response","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"}}`,
+				want: "max_output_tokens",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				p := newRespErrorTestProvider(t, func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, tc.body)
+				})
 
-		_, err := p.Chat(context.Background(), &chat.Request{
-			Messages: []chat.Message{chat.User("hello")},
-		})
-		if err == nil || !strings.Contains(err.Error(), "generation failed") {
-			t.Fatalf("expected failed response error, got %v", err)
-		}
-		var httpErr *chat.HTTPError
-		if errors.As(err, &httpErr) {
-			t.Fatalf("2xx response.failed must not match *chat.HTTPError: %+v", httpErr)
+				_, err := p.Chat(context.Background(), &chat.Request{
+					Messages: []chat.Message{chat.User("hello")},
+				})
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("expected %s response error, got %v", tc.name, err)
+				}
+				var httpErr *chat.HTTPError
+				if errors.As(err, &httpErr) {
+					t.Fatalf("2xx %s must not match *chat.HTTPError: %+v", tc.name, httpErr)
+				}
+			})
 		}
 	})
 
@@ -267,7 +349,7 @@ func TestResponsesHTTPErrorContract(t *testing.T) {
 		}
 	})
 
-	t.Run("CountTokens 405 and 400 map to HTTPError", func(t *testing.T) {
+	t.Run("CountTokens 405, 501, 400 and invalid input_tokens", func(t *testing.T) {
 		status := http.StatusMethodNotAllowed
 		body := "method not allowed"
 		p := newRespErrorTestProvider(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -276,32 +358,267 @@ func TestResponsesHTTPErrorContract(t *testing.T) {
 			_, _ = io.WriteString(w, body)
 		})
 
-		_, err := p.CountTokens(context.Background(), &chat.Request{
-			Messages: []chat.Message{chat.User("hello")},
-		})
-		if !errors.Is(err, chat.ErrTokenCountUnsupported) {
-			t.Fatalf("expected ErrTokenCountUnsupported on 405, got %v", err)
-		}
-		var httpErr *chat.HTTPError
-		if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusMethodNotAllowed {
-			t.Fatalf("expected *chat.HTTPError(405), got %+v (err=%v)", httpErr, err)
-		}
-		var sdkErr *openai.Error
-		if !errors.As(err, &sdkErr) || sdkErr.StatusCode != http.StatusMethodNotAllowed {
-			t.Fatalf("expected *openai.Error(405) preserved, got %+v", sdkErr)
+		for _, code := range []int{http.StatusMethodNotAllowed, http.StatusNotImplemented} {
+			status = code
+			_, err := p.CountTokens(context.Background(), &chat.Request{
+				Messages: []chat.Message{chat.User("hello")},
+			})
+			if !errors.Is(err, chat.ErrTokenCountUnsupported) {
+				t.Fatalf("expected ErrTokenCountUnsupported on %d, got %v", code, err)
+			}
+			var httpErr *chat.HTTPError
+			if !errors.As(err, &httpErr) || httpErr.StatusCode != code {
+				t.Fatalf("expected *chat.HTTPError(%d), got %+v (err=%v)", code, httpErr, err)
+			}
 		}
 
 		status = http.StatusBadRequest
 		body = `{"error":{"code":"invalid_value","param":"reasoning","message":"bad reasoning"}}`
-		_, err = p.CountTokens(context.Background(), &chat.Request{
+		_, err := p.CountTokens(context.Background(), &chat.Request{
 			Messages: []chat.Message{chat.User("hello")},
 		})
 		if errors.Is(err, chat.ErrTokenCountUnsupported) {
 			t.Fatalf("400 must not match ErrTokenCountUnsupported: %v", err)
 		}
-		httpErr = nil
+		var httpErr *chat.HTTPError
 		if !errors.As(err, &httpErr) || httpErr.Provider != "openai_resp" || httpErr.StatusCode != http.StatusBadRequest || httpErr.Param != "reasoning" {
 			t.Fatalf("expected *chat.HTTPError(400) on CountTokens, got %+v (err=%v)", httpErr, err)
+		}
+
+		for _, badBody := range []string{`{}`, `{"input_tokens":-1}`} {
+			status = http.StatusOK
+			body = badBody
+			_, err = p.CountTokens(context.Background(), &chat.Request{
+				Messages: []chat.Message{chat.User("hello")},
+			})
+			if err == nil || !strings.Contains(err.Error(), "missing or invalid input_tokens") {
+				t.Fatalf("body=%s: expected invalid input_tokens error, got %v", badBody, err)
+			}
+		}
+	})
+	t.Run("cross-origin redirect rejected on Chat and CountTokens", func(t *testing.T) {
+		var calls atomic.Int32
+		p, err := New(Config{
+			APIKey:       "sk-resp-secret-key",
+			BaseURL:      "https://api.openai.com/v1",
+			DefaultModel: "gpt-6-sol",
+			HTTPClient: &http.Client{Transport: countRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				calls.Add(1)
+				if r.URL.Host != "api.openai.com" {
+					t.Fatalf("leaked request to cross-origin host %s with Authorization=%q", r.URL.Host, r.Header.Get("Authorization"))
+				}
+				return &http.Response{
+					StatusCode: http.StatusTemporaryRedirect,
+					Header:     http.Header{"Location": {"https://evil.example/v1/responses"}},
+					Body:       io.NopCloser(strings.NewReader("")),
+					Request:    r,
+				}, nil
+			})},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.Chat(context.Background(), &chat.Request{Messages: []chat.Message{chat.User("hello")}}); err == nil {
+			t.Fatal("expected cross-origin redirect rejection on Chat")
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("Chat calls = %d, want 1 (must not retry cross-origin redirect)", calls.Load())
+		}
+		calls.Store(0)
+		if _, err := p.CountTokens(context.Background(), &chat.Request{Messages: []chat.Message{chat.User("hello")}}); err == nil {
+			t.Fatal("expected cross-origin redirect rejection on CountTokens")
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("CountTokens calls = %d, want 1", calls.Load())
+		}
+	})
+}
+
+func TestResponsesRetryPolicy(t *testing.T) {
+	t.Run("default retries replay request body and stop on non-retryable or x-should-retry false", func(t *testing.T) {
+		for _, tc := range []struct {
+			name          string
+			status        int
+			shouldRetry   string
+			transportFail int
+			maxRetries    *int
+			wantAttempts  int32
+			wantSuccess   bool
+		}{
+			{name: "nil MaxRetries defaults to 3 attempts on 503", status: http.StatusServiceUnavailable, wantAttempts: 3},
+			{name: "408 retries", status: http.StatusRequestTimeout, wantAttempts: 3},
+			{name: "409 retries", status: http.StatusConflict, wantAttempts: 3},
+			{name: "429 retries", status: http.StatusTooManyRequests, wantAttempts: 3},
+			{name: "400 does not retry", status: http.StatusBadRequest, wantAttempts: 1},
+			{name: "x-should-retry false suppresses 503 retry", status: http.StatusServiceUnavailable, shouldRetry: "false", wantAttempts: 1},
+			{name: "x-should-retry true retries 400", status: http.StatusBadRequest, shouldRetry: "true", wantAttempts: 3},
+			{name: "transport failure retries then succeeds", transportFail: 2, wantAttempts: 3, wantSuccess: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var attempts atomic.Int32
+				var bodies []string
+				transport := countRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					n := attempts.Add(1)
+					b, err := io.ReadAll(r.Body)
+					if err != nil {
+						return nil, err
+					}
+					bodies = append(bodies, string(b))
+					if int(n) <= tc.transportFail {
+						return nil, errors.New("temporary connection reset")
+					}
+					if tc.wantSuccess {
+						return &http.Response{
+							StatusCode: http.StatusOK,
+							Header:     http.Header{"Content-Type": {"application/json"}},
+							Body:       io.NopCloser(strings.NewReader(`{"id":"resp_ok","status":"completed","model":"gpt-5.4","output":[{"type":"message","content":[{"type":"output_text","text":"recovered"}]}]}`)),
+						}, nil
+					}
+					h := http.Header{"Content-Type": {"application/json"}, "Retry-After-Ms": {"1"}}
+					if tc.shouldRetry != "" {
+						h.Set("x-should-retry", tc.shouldRetry)
+					}
+					return &http.Response{
+						StatusCode: tc.status,
+						Header:     h,
+						Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"fail"}}`)),
+					}, nil
+				})
+
+				p, err := New(Config{
+					APIKey:       "sk-test",
+					DefaultModel: "gpt-5.4",
+					HTTPClient:   &http.Client{Transport: transport},
+					MaxRetries:   tc.maxRetries,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				p.baseRetryDelay = time.Millisecond
+
+				res, err := p.Chat(context.Background(), &chat.Request{
+					Messages: []chat.Message{chat.User("hello retry")},
+				})
+				if tc.wantSuccess {
+					if err != nil || res == nil || res.Text != "recovered" {
+						t.Fatalf("expected recovery, got res=%+v err=%v", res, err)
+					}
+				} else if err == nil {
+					t.Fatal("expected error")
+				}
+				if got := attempts.Load(); got != tc.wantAttempts {
+					t.Fatalf("attempts = %d, want %d", got, tc.wantAttempts)
+				}
+				for i, body := range bodies {
+					if i > 0 && body != bodies[0] {
+						t.Fatalf("attempt %d body differed from attempt 0: %q vs %q", i, body, bodies[0])
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("streaming retries before first event only and never after 200 stream starts", func(t *testing.T) {
+		// 1. Pre-stream 503 retries and succeeds on attempt 2.
+		var preAttempts atomic.Int32
+		pPre, err := New(Config{
+			APIKey:       "sk-test",
+			DefaultModel: "gpt-5.4",
+			HTTPClient: &http.Client{Transport: countRoundTripFunc(func(*http.Request) (*http.Response, error) {
+				if preAttempts.Add(1) == 1 {
+					return &http.Response{
+						StatusCode: http.StatusServiceUnavailable,
+						Header:     http.Header{"Content-Type": {"application/json"}, "Retry-After-Ms": {"1"}},
+						Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"overloaded"}}`)),
+					}, nil
+				}
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": {"text/event-stream"}},
+					Body: io.NopCloser(strings.NewReader(
+						"data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n" +
+							"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_ok\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"hi\"}]}]}}\n\n",
+					)),
+				}, nil
+			})},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pPre.baseRetryDelay = time.Millisecond
+
+		var deltas []string
+		res, err := pPre.Chat(context.Background(), &chat.Request{
+			Messages: []chat.Message{chat.User("hello")},
+			Options: chat.Options{
+				OnStream: func(ev chat.StreamEvent) error {
+					if ev.Delta != "" {
+						deltas = append(deltas, ev.Delta)
+					}
+					return nil
+				},
+			},
+		})
+		if err != nil || res == nil || res.Text != "hi" || preAttempts.Load() != 2 || strings.Join(deltas, "") != "hi" {
+			t.Fatalf("preAttempts=%d deltas=%v res=%+v err=%v", preAttempts.Load(), deltas, res, err)
+		}
+
+		// 2. Mid-stream interruption after 200 OK never retries.
+		var midAttempts atomic.Int32
+		pMid, err := New(Config{
+			APIKey:       "sk-test",
+			DefaultModel: "gpt-5.4",
+			HTTPClient: &http.Client{Transport: countRoundTripFunc(func(*http.Request) (*http.Response, error) {
+				midAttempts.Add(1)
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": {"text/event-stream"}},
+					Body:       io.NopCloser(strings.NewReader("data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n")),
+				}, nil
+			})},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pMid.baseRetryDelay = time.Millisecond
+		_, err = pMid.Chat(context.Background(), &chat.Request{
+			Messages: []chat.Message{chat.User("hello")},
+			Options: chat.Options{
+				OnStream: func(chat.StreamEvent) error { return nil },
+			},
+		})
+		if err == nil || midAttempts.Load() != 1 {
+			t.Fatalf("mid-stream failure retried: attempts=%d err=%v", midAttempts.Load(), err)
+		}
+	})
+
+	t.Run("CountTokens is pinned to a single attempt regardless of MaxRetries", func(t *testing.T) {
+		two := 2
+		for _, mr := range []*int{nil, &two} {
+			var attempts atomic.Int32
+			p, err := New(Config{
+				APIKey:       "sk-test",
+				DefaultModel: "gpt-6-sol",
+				MaxRetries:   mr,
+				HTTPClient: &http.Client{Transport: countRoundTripFunc(func(*http.Request) (*http.Response, error) {
+					attempts.Add(1)
+					return &http.Response{
+						StatusCode: http.StatusInternalServerError,
+						Header:     http.Header{"Content-Type": {"application/json"}, "Retry-After-Ms": {"1"}},
+						Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"server error"}}`)),
+					}, nil
+				})},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.baseRetryDelay = time.Millisecond
+			_, err = p.CountTokens(context.Background(), &chat.Request{
+				Messages: []chat.Message{chat.User("hello")},
+			})
+			if err == nil || attempts.Load() != 1 {
+				t.Fatalf("CountTokens attempts=%d err=%v", attempts.Load(), err)
+			}
 		}
 	})
 }

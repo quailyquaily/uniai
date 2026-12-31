@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/openai/openai-go/v3/responses"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/internal/modelcompat"
 	"github.com/quailyquaily/uniai/jsonmap"
@@ -75,7 +74,7 @@ func TestGPT6SolLunaResponsesParameters(t *testing.T) {
 			for _, raw := range []bool{false, true} {
 				t.Run(model+"/"+effort+fmt.Sprint("/raw=", raw), func(t *testing.T) {
 					temperature, topP := 0.7, 0.9
-					include := []responses.ResponseIncludable{"message.output_text.logprobs", "reasoning.encrypted_content"}
+					include := []string{"message.output_text.logprobs", "reasoning.encrypted_content"}
 					req := &chat.Request{Model: model, Messages: []chat.Message{chat.User("hello")},
 						Tools:   []chat.Tool{chat.FunctionTool("lookup", "", nil)},
 						Options: chat.Options{Temperature: &temperature, TopP: &topP, OpenAI: jsonmap.JSONMap{"include": include, "top_logprobs": 3}},
@@ -97,7 +96,7 @@ func TestGPT6SolLunaResponsesParameters(t *testing.T) {
 						t.Fatal(err)
 					}
 					wantSampling := effort == "none"
-					if params.Temperature.Valid() != wantSampling || params.TopP.Valid() != wantSampling || params.TopLogprobs.Valid() != wantSampling {
+					if (params.Temperature != nil) != wantSampling || (params.TopP != nil) != wantSampling || (params.TopLogprobs != nil) != wantSampling {
 						t.Error("wrong sampling parameters")
 					}
 					if slices.Contains(params.Include, "message.output_text.logprobs") != wantSampling {
@@ -238,16 +237,16 @@ func TestOpenAICyberAndDaybreakAccessPrograms(t *testing.T) {
 func TestGPT6ResponsesIncludePreservation(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
-		include []responses.ResponseIncludable
-		want    []responses.ResponseIncludable
+		include []string
+		want    []string
 	}{
 		{name: "nil"},
-		{name: "empty", include: []responses.ResponseIncludable{}},
-		{name: "logprobs_only", include: []responses.ResponseIncludable{"message.output_text.logprobs", "message.output_text.logprobs"}},
+		{name: "empty", include: []string{}},
+		{name: "logprobs_only", include: []string{"message.output_text.logprobs", "message.output_text.logprobs"}},
 		{
 			name:    "order_and_duplicates",
-			include: []responses.ResponseIncludable{"message.output_text.logprobs", "reasoning.encrypted_content", "web_search_call.action.sources", "message.output_text.logprobs", "reasoning.encrypted_content"},
-			want:    []responses.ResponseIncludable{"reasoning.encrypted_content", "web_search_call.action.sources", "reasoning.encrypted_content"},
+			include: []string{"message.output_text.logprobs", "reasoning.encrypted_content", "web_search_call.action.sources", "message.output_text.logprobs", "reasoning.encrypted_content"},
+			want:    []string{"reasoning.encrypted_content", "web_search_call.action.sources", "reasoning.encrypted_content"},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -291,7 +290,7 @@ func TestGPT62And63ResponsesParameters(t *testing.T) {
 			for _, raw := range []bool{false, true} {
 				t.Run(model+"/"+effort+fmt.Sprint("/raw=", raw), func(t *testing.T) {
 					temperature, topP := 0.7, 0.9
-					include := []responses.ResponseIncludable{"message.output_text.logprobs", "reasoning.encrypted_content"}
+					include := []string{"message.output_text.logprobs", "reasoning.encrypted_content"}
 					req := &chat.Request{Model: model, Messages: []chat.Message{chat.User("hello")},
 						Tools:   []chat.Tool{chat.FunctionTool("lookup", "", nil)},
 						Options: chat.Options{Temperature: &temperature, TopP: &topP, OpenAI: jsonmap.JSONMap{"include": include, "top_logprobs": 3}},
@@ -328,10 +327,10 @@ func TestGPT62And63ResponsesParameters(t *testing.T) {
 					if include[0] != "message.output_text.logprobs" {
 						t.Errorf("caller include mutated: %v", include)
 					}
-					if len(params.Tools) != 1 || string(params.Reasoning.Effort) != effort {
+					if len(params.Tools) != 1 || params.reasoningEffort() != effort {
 						t.Errorf("lost tools or effort: %s", data)
 					}
-					if raw && (string(params.Reasoning.Mode) != mode || params.Reasoning.Context != "all_turns") {
+					if raw && (params.reasoningMode() != mode || params.reasoningContext() != "all_turns") {
 						t.Errorf("lost reasoning mode or context: %s", data)
 					}
 				})
