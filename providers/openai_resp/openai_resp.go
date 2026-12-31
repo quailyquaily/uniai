@@ -40,15 +40,21 @@ type Config struct {
 }
 
 type Provider struct {
-	apiKey         string
-	baseURL        *url.URL
-	defaultModel   string
-	headers        map[string]string
-	httpClient     *http.Client
-	maxRetries     *int
-	baseRetryDelay time.Duration
-	debug          bool
-	openAICodex    bool
+	apiKey                string
+	baseURL               *url.URL
+	defaultModel          string
+	headers               map[string]string
+	httpClient            *http.Client
+	defaultClientMu       sync.Mutex
+	defaultBase           *http.Transport
+	defaultHeaderTimeout  time.Duration
+	defaultClient         *http.Client
+	responseHeaderTimeout time.Duration
+	onRequestClient       func(*http.Client)
+	maxRetries            *int
+	baseRetryDelay        time.Duration
+	debug                 bool
+	openAICodex           bool
 }
 
 func New(cfg Config) (*Provider, error) {

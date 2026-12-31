@@ -23,10 +23,11 @@ import (
 )
 
 const (
-	providerName          = "openai_resp"
-	defaultMaxAttempts    = 3 // nil MaxRetries -> 2 retries (3 attempts), matching SDK default
-	defaultBaseRetryDelay = 500 * time.Millisecond
-	maxBackoffDelay       = 8 * time.Second
+	providerName                 = "openai_resp"
+	defaultMaxAttempts           = 3 // nil MaxRetries -> 2 retries (3 attempts), matching SDK default
+	defaultBaseRetryDelay        = 500 * time.Millisecond
+	maxBackoffDelay              = 8 * time.Second
+	defaultResponseHeaderTimeout = 10 * time.Minute
 )
 
 var errCrossOriginRedirect = errors.New("openai responses redirect must stay on the configured origin")
@@ -76,18 +77,76 @@ func (p *Provider) maxAttempts() int {
 	return *p.maxRetries + 1
 }
 
-func (p *Provider) httpClientForRequest(ctx context.Context, origin *url.URL, streaming bool) *http.Client {
-	var base *http.Client
-	if p.httpClient != nil {
-		base = p.httpClient
-	} else if streaming {
-		cloned := *httputil.DefaultClient
-		cloned.Timeout = 0
-		base = &cloned
-	} else {
-		base = httputil.ClientForContext(ctx)
-	}
+var (
+	sharedDefaultMu     sync.Mutex
+	sharedDefaultBase   *http.Transport
+	sharedDefaultClient *http.Client
+)
 
+func (p *Provider) effectiveResponseHeaderTimeout() time.Duration {
+	if p.responseHeaderTimeout > 0 {
+		return p.responseHeaderTimeout
+	}
+	return defaultResponseHeaderTimeout
+}
+
+// newDefaultHTTPClient mirrors the base OpenAI Go SDK default HTTP client:
+// Timeout is 0 (leaving body and stream reads unbounded unless governed by
+// ctx), and when base is a plain *http.Transport it is cloned with a
+// response-header timeout so stalled connections fail instead of waiting
+// indefinitely for headers. Wrapped RoundTrippers are preserved as-is.
+func newDefaultHTTPClient(base http.RoundTripper, headerTimeout time.Duration) *http.Client {
+	if t, ok := base.(*http.Transport); ok && t != nil {
+		cloned := t.Clone()
+		cloned.ResponseHeaderTimeout = headerTimeout
+		return &http.Client{Transport: cloned}
+	}
+	return &http.Client{Transport: base}
+}
+
+func sharedDefaultHTTPClient(t *http.Transport) *http.Client {
+	sharedDefaultMu.Lock()
+	defer sharedDefaultMu.Unlock()
+	if sharedDefaultClient != nil && sharedDefaultBase == t {
+		return sharedDefaultClient
+	}
+	client := newDefaultHTTPClient(t, defaultResponseHeaderTimeout)
+	sharedDefaultBase = t
+	sharedDefaultClient = client
+	return client
+}
+
+func (p *Provider) defaultHTTPClient() *http.Client {
+	current := http.DefaultTransport
+	headerTimeout := p.effectiveResponseHeaderTimeout()
+	t, ok := current.(*http.Transport)
+	if !ok || t == nil {
+		return newDefaultHTTPClient(current, headerTimeout)
+	}
+	if headerTimeout == defaultResponseHeaderTimeout {
+		return sharedDefaultHTTPClient(t)
+	}
+	p.defaultClientMu.Lock()
+	defer p.defaultClientMu.Unlock()
+	if p.defaultClient != nil && p.defaultBase == t && p.defaultHeaderTimeout == headerTimeout {
+		return p.defaultClient
+	}
+	client := newDefaultHTTPClient(t, headerTimeout)
+	p.defaultBase = t
+	p.defaultHeaderTimeout = headerTimeout
+	p.defaultClient = client
+	return client
+}
+
+func (p *Provider) baseHTTPClient() *http.Client {
+	if p.httpClient != nil {
+		return p.httpClient
+	}
+	return p.defaultHTTPClient()
+}
+
+func (p *Provider) httpClientForRequest(origin *url.URL) *http.Client {
+	base := p.baseHTTPClient()
 	client := *base
 	policy := base.CheckRedirect
 	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
@@ -126,6 +185,9 @@ func (p *Provider) doPost(
 	streaming bool,
 	attempts int,
 ) (*http.Response, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -141,7 +203,10 @@ func (p *Provider) doPost(
 		attempts = 1
 	}
 
-	client := p.httpClientForRequest(ctx, targetURL, streaming)
+	client := p.httpClientForRequest(targetURL)
+	if p.onRequestClient != nil {
+		p.onRequestClient(client)
+	}
 
 	for attempt := 1; attempt <= attempts; attempt++ {
 		if err := ctx.Err(); err != nil {
