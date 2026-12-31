@@ -50,3 +50,6 @@ notes:
 - [P2] docs/dependencies.md:102: the future split steps publish a root module still containing the adapter before the same-path sub-module, which may cause an ambiguous import. Split first, then publish a root version that no longer contains the adapter.
 - [P2] README.md:1030: for blocking Responses calls over SSE, `Raw` holds the terminal response object, not the full HTTP response body (see providers/openai_resp/openai_resp.go:144 and providers/codex/codex.go:179).
 - [P3] scripts/audit_deps.sh:131: `mapfile` requires Bash 4+; stock macOS Bash 3.2 cannot run it. Document the requirement or use a compatible form.
+
+## factory · 2026-12-31 16:39
+Shipped on the owner's word. Merged into `master` at `6ba0167` (merge commit `6ba0167288aef8b8ca2e427af94aef69ade600f0`, `Merge FT17: Isolate the public OpenAI adapter and verify module dependencies`, branch head `f49da44`, on top of `cdd028d`); released in `v0.1.97`. Clean merge, no conflict. Manager ran `gofmt -w .` (no-op) and full `go vet ./... && go test ./... \on the merged base under a throwaway HOME/TMPDIR: pass (41 ok packages). No linked issue or PR to close (no `source` in header, no owner Closes/Fixes/Resolves link). Branch `factory/FT17-isolate-openai-adapter` kept (`ship` has no `clean`).
