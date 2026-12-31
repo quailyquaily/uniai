@@ -3,97 +3,119 @@ package oaicompat
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 
-	openai "github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
-	"github.com/openai/openai-go/v3/packages/ssestream"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/internal/sse"
 )
 
-// ChatStream performs a streaming chat completion using the OpenAI SDK.
-// It invokes onStream for each chunk, accumulates the result, and returns
-// the final chat.Result.
+// ChatStream performs a streaming Chat Completions call using native HTTP and
+// the shared SSE reader.
+//
+// For each delta event emitted on choice 0, StreamEvent.Raw is a
+// json.RawMessage holding that SSE event's trimmed JSON payload (without the
+// "data:" field prefix or trailing newline). On the final Done event,
+// StreamEvent.Raw and Result.Raw hold []json.RawMessage of all parsed chunk
+// payloads in arrival order.
 func ChatStream(
 	ctx context.Context,
-	client *openai.Client,
-	params openai.ChatCompletionNewParams,
+	client *Client,
+	params ChatParams,
 	reasoningDetails bool,
 	onStream chat.OnStreamFunc,
-	opts ...option.RequestOption,
+	middlewares ...Middleware,
 ) (*chat.Result, error) {
 	ensureChatCompletionStreamIncludesUsage(&params)
-	var resp *http.Response
-	opts = append(opts, option.WithJSONSet("stream", true))
-	if err := client.Execute(ctx, http.MethodPost, "chat/completions", params, &resp, opts...); err != nil {
+	params.Stream = Bool(true)
+	resp, err := client.PostJSON(ctx, params, middlewares...)
+	if err != nil {
 		return nil, err
 	}
-	return ChatStreamFromResponse(resp, reasoningDetails, onStream)
+	return chatStreamFromResponse(ctx, resp, reasoningDetails, onStream)
 }
 
-// The SDK consumes past [DONE] until EOF. Stop at the protocol boundary and
-// retain it so endpoints that omit finish_reason can still signal completion.
-type chatCompletionDecoder struct {
-	ssestream.Decoder
-	done bool
-}
-
-func (d *chatCompletionDecoder) Next() bool {
-	if d.done {
-		return false
+// ChatStreamFromResponse parses an SSE Chat Completions response body into a
+// chat.Result and emits incremental StreamEvents to onStream when non-nil.
+func ChatStreamFromResponse(resp *http.Response, reasoningDetails bool, onStream chat.OnStreamFunc) (*chat.Result, error) {
+	var ctx context.Context
+	if resp != nil && resp.Request != nil {
+		ctx = resp.Request.Context()
 	}
-	for d.Decoder.Next() {
-		data := bytes.TrimSpace(d.Event().Data)
+	return chatStreamFromResponse(ctx, resp, reasoningDetails, onStream)
+}
+
+func chatStreamFromResponse(ctx context.Context, resp *http.Response, reasoningDetails bool, onStream chat.OnStreamFunc) (*chat.Result, error) {
+	if resp == nil || resp.Body == nil {
+		return nil, fmt.Errorf("openai chat stream response is empty")
+	}
+	closeOnce := sync.OnceFunc(func() {
+		_ = resp.Body.Close()
+	})
+	defer closeOnce()
+	if ctx != nil {
+		stop := context.AfterFunc(ctx, closeOnce)
+		defer stop()
+	}
+
+	reader := sse.NewReader(resp.Body)
+	choices := map[int64]*streamChoiceState{}
+	var finalUsage chat.Usage
+	var streamModel string
+	rawChunks := make([]json.RawMessage, 0)
+	finishedChoices := map[int64]bool{}
+	done := false
+
+	for reader.Next() {
+		data := bytes.TrimSpace(reader.Event().Data)
 		if len(data) == 0 {
 			continue
 		}
 		if bytes.Equal(data, []byte("[DONE]")) {
-			d.done = true
-			return false
+			done = true
+			break
 		}
-		return true
-	}
-	return false
-}
 
-func ChatStreamFromResponse(resp *http.Response, reasoningDetails bool, onStream chat.OnStreamFunc) (*chat.Result, error) {
-	if resp == nil || resp.Body == nil {
-		return nil, fmt.Errorf("openai chat stream response is empty")
-	}
-	decoder := &chatCompletionDecoder{Decoder: ssestream.NewDecoder(resp)}
-	stream := ssestream.NewStream[openai.ChatCompletionChunk](decoder, nil)
-	defer stream.Close()
-	acc := openai.ChatCompletionAccumulator{}
-	choices := map[int64]*streamChoiceState{}
-	var finalUsage *chat.Usage
-	rawChunks := make([]openai.ChatCompletionChunk, 0)
-	finishedChoices := map[int64]bool{}
+		var chunk ChatCompletionChunk
+		if err := json.Unmarshal(data, &chunk); err != nil {
+			if ctx != nil {
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return nil, ctxErr
+				}
+			}
+			return nil, err
+		}
+		if errDetail, hasErr := extractStreamErrorDetail(chunk.Error); hasErr {
+			return nil, fmt.Errorf("received error while streaming: %s", errDetail)
+		}
 
-	for stream.Next() {
-		raw := stream.Current()
-		rawChunks = append(rawChunks, raw)
-		// Negative indexes are read as 0, for the accumulator and below.
-		chunk := sanitizeChatCompletionChunkForAccumulator(raw)
-		acc.AddChunk(chunk)
-		if raw.JSON.Usage.Valid() {
-			usage := ChatCompletionUsageToChatUsage(raw.Usage)
-			finalUsage = &usage
+		rawChunk := json.RawMessage(bytes.Clone(data))
+		rawChunks = append(rawChunks, rawChunk)
+		if streamModel == "" && chunk.Model != "" {
+			streamModel = chunk.Model
+		}
+		if chunk.Usage != nil {
+			finalUsage = ChatCompletionUsageToChatUsage(*chunk.Usage)
 		}
 
 		// Every choice in a frame is read and kept apart by its index, so
 		// interleaved choices never mix reasoning, ciphertext, or tool calls.
+		// Negative indexes are clamped to 0.
 		for _, choice := range chunk.Choices {
-			finishedChoices[choice.Index] = finishedChoices[choice.Index] || choice.FinishReason != ""
-			state := choices[choice.Index]
+			choiceIndex := max(choice.Index, int64(0))
+			finishedChoices[choiceIndex] = finishedChoices[choiceIndex] || choice.FinishReason != ""
+			state := choices[choiceIndex]
 			if state == nil {
 				state = &streamChoiceState{}
-				choices[choice.Index] = state
+				choices[choiceIndex] = state
 			}
 			// StreamEvent has no choice index, so only choice 0 is emitted;
 			// events from several choices would interleave in one stream.
-			emit := onStream != nil && choice.Index == 0
+			emit := onStream != nil && choiceIndex == 0
 
 			state.content.WriteString(choice.Delta.Content)
 			state.refusal.WriteString(choice.Delta.Refusal)
@@ -101,15 +123,14 @@ func ChatStreamFromResponse(resp *http.Response, reasoningDetails bool, onStream
 				state.finishReason = choice.FinishReason
 			}
 
-			replay := replayFieldsFromRawJSON(choice.Delta.RawJSON())
 			// Each encrypted_content value is a complete ciphertext, so a later
 			// one replaces an earlier one instead of being appended. It is
 			// opaque replay state, not displayable reasoning, so no stream
 			// event is emitted for it.
-			if replay.EncryptedContent != "" {
-				state.encryptedContent = replay.EncryptedContent
+			if choice.Delta.EncryptedContent != "" {
+				state.encryptedContent = choice.Delta.EncryptedContent
 			}
-			if content := replay.ReasoningContent; content != "" {
+			if content := choice.Delta.ReasoningContent; content != "" {
 				state.reasoningContent.WriteString(content)
 				if reasoningDetails && emit {
 					if err := onStream(chat.StreamEvent{
@@ -118,7 +139,7 @@ func ChatStreamFromResponse(resp *http.Response, reasoningDetails bool, onStream
 							Type:  chat.ReasoningDeltaThinking,
 							Delta: content,
 						},
-						Raw: raw,
+						Raw: rawChunk,
 					}); err != nil {
 						return nil, err
 					}
@@ -128,7 +149,7 @@ func ChatStreamFromResponse(resp *http.Response, reasoningDetails bool, onStream
 			if delta := choice.Delta.Content; emit && delta != "" {
 				if err := onStream(chat.StreamEvent{
 					Delta: delta,
-					Raw:   raw,
+					Raw:   rawChunk,
 				}); err != nil {
 					return nil, err
 				}
@@ -139,7 +160,7 @@ func ChatStreamFromResponse(resp *http.Response, reasoningDetails bool, onStream
 				if emit {
 					if err := onStream(chat.StreamEvent{
 						ToolCallDelta: &toolCallDelta,
-						Raw:           raw,
+						Raw:           rawChunk,
 					}); err != nil {
 						return nil, err
 					}
@@ -148,10 +169,20 @@ func ChatStreamFromResponse(resp *http.Response, reasoningDetails bool, onStream
 		}
 	}
 
-	if err := stream.Err(); err != nil {
+	if err := reader.Err(); err != nil {
+		if ctx != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil && !errors.Is(err, ctxErr) {
+				return nil, ctxErr
+			}
+		}
 		return nil, err
 	}
-	if !decoder.done {
+	if ctx != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil && !done {
+			return nil, ctxErr
+		}
+	}
+	if !done {
 		finished := len(finishedChoices) > 0
 		for _, complete := range finishedChoices {
 			finished = finished && complete
@@ -161,14 +192,10 @@ func ChatStreamFromResponse(resp *http.Response, reasoningDetails bool, onStream
 		}
 	}
 
-	result := chatCompletionToResult(&acc.ChatCompletion, choices)
+	result := streamChoicesToResult(streamModel, choices, finalUsage, rawChunks)
 	if reasoningDetails {
 		ApplyReasoningDetails(result)
 	}
-	if finalUsage != nil {
-		result.Usage = *finalUsage
-	}
-	result.Raw = rawChunks
 
 	if onStream != nil {
 		if err := onStream(chat.StreamEvent{
@@ -184,25 +211,28 @@ func ChatStreamFromResponse(resp *http.Response, reasoningDetails bool, onStream
 	return result, nil
 }
 
-func sanitizeChatCompletionChunkForAccumulator(chunk openai.ChatCompletionChunk) openai.ChatCompletionChunk {
-	for i := range chunk.Choices {
-		if chunk.Choices[i].Index < 0 {
-			chunk.Choices[i].Index = 0
-		}
-		for j := range chunk.Choices[i].Delta.ToolCalls {
-			if chunk.Choices[i].Delta.ToolCalls[j].Index < 0 {
-				chunk.Choices[i].Delta.ToolCalls[j].Index = 0
-			}
-		}
+func extractStreamErrorDetail(raw json.RawMessage) (string, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return "", false
 	}
-	return chunk
+	var str string
+	if err := json.Unmarshal(trimmed, &str); err == nil {
+		return str, true
+	}
+	return string(trimmed), true
 }
 
-func ensureChatCompletionStreamIncludesUsage(params *openai.ChatCompletionNewParams) {
+func ensureChatCompletionStreamIncludesUsage(params *ChatParams) {
 	if params == nil {
 		return
 	}
-	params.StreamOptions.IncludeUsage = openai.Bool(true)
+	var opts StreamOptionsParam
+	if params.StreamOptions != nil {
+		opts = *params.StreamOptions
+	}
+	opts.IncludeUsage = Bool(true)
+	params.StreamOptions = &opts
 }
 
 type streamToolCallAccumulator struct {
@@ -216,7 +246,7 @@ type streamToolCallState struct {
 	Arguments string
 }
 
-func (acc *streamToolCallAccumulator) addDelta(delta openai.ChatCompletionChunkChoiceDeltaToolCall) chat.ToolCallDelta {
+func (acc *streamToolCallAccumulator) addDelta(delta ChatCompletionChunkDeltaToolCall) chat.ToolCallDelta {
 	index := int(delta.Index)
 	if index < 0 {
 		index = 0
@@ -227,7 +257,7 @@ func (acc *streamToolCallAccumulator) addDelta(delta openai.ChatCompletionChunkC
 		call.ID = delta.ID
 	}
 	if delta.Type != "" {
-		call.Type = string(delta.Type)
+		call.Type = delta.Type
 	}
 	nameDelta := call.addNameDelta(delta.Function.Name)
 	call.Arguments += delta.Function.Arguments
@@ -281,10 +311,9 @@ func (acc *streamToolCallAccumulator) toolCalls() []chat.ToolCall {
 	return out
 }
 
-// streamChoiceState is what the stream parser accumulates for one choice from
-// every frame, including the ones the SDK accumulator drops: content, refusal,
-// reasoning text, the latest ciphertext, the last finish reason, and tool
-// calls with tolerant name and index handling.
+// streamChoiceState accumulates one choice across every frame: content,
+// refusal, reasoning text, the latest ciphertext, the last finish reason, and
+// tool calls with tolerant name and index handling.
 type streamChoiceState struct {
 	content          strings.Builder
 	refusal          strings.Builder
@@ -299,42 +328,6 @@ func (s *streamChoiceState) replayFields() replayFields {
 		ReasoningContent: s.reasoningContent.String(),
 		EncryptedContent: s.encryptedContent,
 	}
-}
-
-// mergeStreamToolCalls merges the SDK accumulator's tool calls with the
-// stream parser's, matching them by tool-call index: both lists are positioned
-// by the delta index, with empty slots for indices not seen. The stream parser
-// sees every frame, including ones the accumulator drops (for example after a
-// changed chunk id), so its non-empty values win and the accumulator fills the
-// rest. A call present in only one of the two lists is kept.
-func mergeStreamToolCalls(sdk []openai.ChatCompletionMessageToolCallUnion, local []streamToolCallState) []chat.ToolCall {
-	merged := make([]streamToolCallState, max(len(sdk), len(local)))
-	for i := range merged {
-		call := &merged[i]
-		if i < len(sdk) {
-			call.ID = sdk[i].ID
-			call.Type = sdk[i].Type
-			call.Name = sdk[i].Function.Name
-			call.Arguments = sdk[i].Function.Arguments
-		}
-		if i >= len(local) {
-			continue
-		}
-		if l := local[i]; l != (streamToolCallState{}) {
-			if l.ID != "" {
-				call.ID = l.ID
-			}
-			if l.Type != "" {
-				call.Type = l.Type
-			}
-			if l.Name != "" {
-				call.Name = l.Name
-			}
-			call.Arguments = l.Arguments
-		}
-	}
-	acc := streamToolCallAccumulator{calls: merged}
-	return acc.toolCalls()
 }
 
 func expandStreamToolCallStates(calls []streamToolCallState, index int) []streamToolCallState {

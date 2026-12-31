@@ -96,7 +96,7 @@ func TestOpenAICyberRequiresResponsesOnOfficialAPI(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: unexpected gateway error: %v", model, err)
 		}
-		if params.PromptCacheOptions.Ttl != "30m" || params.PromptCacheRetention != "" {
+		if params.PromptCacheOptions == nil || params.PromptCacheOptions.TTL != "30m" || params.PromptCacheRetention != "" {
 			t.Fatalf("%s: unexpected cache options on gateway: %+v", model, params.PromptCacheOptions)
 		}
 	}
@@ -147,7 +147,7 @@ func TestGPT6SolLunaChatParameters(t *testing.T) {
 					if _, exists := payload["prompt_cache_retention"]; exists {
 						t.Errorf("legacy cache field: %s", data)
 					}
-					if params.PromptCacheOptions.Ttl != "30m" {
+					if params.PromptCacheOptions == nil || params.PromptCacheOptions.TTL != "30m" {
 						t.Errorf("missing cache TTL: %s", data)
 					}
 					req.Tools = []chat.Tool{chat.FunctionTool("lookup", "", nil)}
@@ -266,7 +266,7 @@ func TestGPT62And63ChatParameters(t *testing.T) {
 							t.Errorf("unexpected %s: %s", field, data)
 						}
 					}
-					if string(params.ReasoningEffort) != effort || params.PromptCacheOptions.Ttl != "30m" {
+					if params.ReasoningEffort != effort || params.PromptCacheOptions == nil || params.PromptCacheOptions.TTL != "30m" {
 						t.Errorf("wrong effort or cache TTL: %s", data)
 					}
 					if len(req.Options.OpenAI) != 3+boolInt(raw) || temperature != 0.7 {

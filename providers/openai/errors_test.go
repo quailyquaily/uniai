@@ -12,8 +12,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	openai "github.com/openai/openai-go/v3"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/internal/oaicompat"
 )
 
 func newErrorTestProvider(t *testing.T, handler http.HandlerFunc) *Provider {
@@ -69,9 +69,9 @@ func TestChatHTTPErrorContractBlockingAndStreaming(t *testing.T) {
 			t.Fatalf("Error() leaked credential from body: %q", err.Error())
 		}
 
-		var sdkErr *openai.Error
-		if !errors.As(err, &sdkErr) || sdkErr.StatusCode != http.StatusBadRequest || sdkErr.Param != "temperature" {
-			t.Fatalf("expected *openai.Error compatibility via errors.As, got %+v", sdkErr)
+		var apiErr *oaicompat.APIError
+		if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusBadRequest || apiErr.Param != "temperature" {
+			t.Fatalf("expected *oaicompat.APIError cause via errors.As, got %+v", apiErr)
 		}
 	})
 
@@ -177,10 +177,6 @@ func TestChatHTTPErrorContractBlockingAndStreaming(t *testing.T) {
 		if httpErr.Provider != "openai" || httpErr.StatusCode != http.StatusTooManyRequests || httpErr.Code != "rate_limit_exceeded" || httpErr.RetryAfter != "4" {
 			t.Fatalf("unexpected 429 HTTPError: %+v", httpErr)
 		}
-		var sdkErr *openai.Error
-		if !errors.As(err, &sdkErr) || sdkErr.StatusCode != http.StatusTooManyRequests {
-			t.Fatalf("expected *openai.Error on 429, got %+v", sdkErr)
-		}
 	})
 
 	t.Run("blocking non-JSON 500", func(t *testing.T) {
@@ -239,10 +235,6 @@ func TestChatHTTPErrorContractBlockingAndStreaming(t *testing.T) {
 			httpErr.Param != "reasoning_effort" ||
 			httpErr.Type != "invalid_request_error" {
 			t.Fatalf("unexpected streaming HTTPError: %+v", httpErr)
-		}
-		var sdkErr *openai.Error
-		if !errors.As(err, &sdkErr) || sdkErr.StatusCode != http.StatusBadRequest {
-			t.Fatalf("expected *openai.Error on streaming 400, got %+v", sdkErr)
 		}
 	})
 

@@ -10,16 +10,18 @@ import (
 	"sync/atomic"
 	"testing"
 
-	openai "github.com/openai/openai-go/v3"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/internal/oaicompat"
 	"github.com/quailyquaily/uniai/jsonmap"
 )
 
 func TestApplyAzureOptionsMapsPromptCacheRetention(t *testing.T) {
-	params := openai.ChatCompletionNewParams{}
-	applyAzureOptions(&params, jsonmap.JSONMap{
+	params := oaicompat.ChatParams{}
+	if err := applyAzureOptions(&params, jsonmap.JSONMap{
 		"prompt_cache_retention": "24h",
-	}, nil)
+	}, nil); err != nil {
+		t.Fatalf("applyAzureOptions: %v", err)
+	}
 
 	data, err := json.Marshal(params)
 	if err != nil {
@@ -31,19 +33,19 @@ func TestApplyAzureOptionsMapsPromptCacheRetention(t *testing.T) {
 }
 
 func TestToResultReadsCachedInputTokens(t *testing.T) {
-	resp := &openai.ChatCompletion{
+	resp := &oaicompat.ChatCompletion{
 		Model: "deployment",
-		Usage: openai.CompletionUsage{
+		Usage: oaicompat.CompletionUsage{
 			PromptTokens:     10,
 			CompletionTokens: 3,
 			TotalTokens:      13,
-			PromptTokensDetails: openai.CompletionUsagePromptTokensDetails{
-				CachedTokens: 4,
+			PromptTokensDetails: oaicompat.PromptTokensDetails{
+				CachedTokens: oaicompat.Int64(4),
 			},
 		},
-		Choices: []openai.ChatCompletionChoice{
+		Choices: []oaicompat.ChatCompletionChoice{
 			{
-				Message: openai.ChatCompletionMessage{
+				Message: oaicompat.ChatCompletionMessage{
 					Content: "hello",
 				},
 			},
@@ -57,7 +59,7 @@ func TestToResultReadsCachedInputTokens(t *testing.T) {
 }
 
 func TestToResultReadsTopLevelCachedTokensFallback(t *testing.T) {
-	var resp openai.ChatCompletion
+	var resp oaicompat.ChatCompletion
 	if err := json.Unmarshal([]byte(`{
 		"model": "deployment",
 		"choices": [
@@ -259,6 +261,9 @@ func TestChatBlockingRequestAndHeaders(t *testing.T) {
 	}
 	if res.Text != "hello from azure" {
 		t.Fatalf("res.Text = %q, want %q", res.Text, "hello from azure")
+	}
+	if raw, ok := res.Raw.(json.RawMessage); !ok || string(raw) != fakeChatCompletionJSON {
+		t.Fatalf("res.Raw = %T (%q), want exact fakeChatCompletionJSON", res.Raw, raw)
 	}
 	if captured == nil {
 		t.Fatalf("expected request to be captured")
@@ -527,9 +532,15 @@ func TestChatStreamingRequestAndSSE(t *testing.T) {
 		Options: chat.Options{
 			OnStream: func(ev chat.StreamEvent) error {
 				if ev.Delta != "" {
+					if rawChunk, ok := ev.Raw.(json.RawMessage); !ok || !json.Valid(rawChunk) {
+						t.Errorf("delta Raw = %T, want valid json.RawMessage", ev.Raw)
+					}
 					deltas.WriteString(ev.Delta)
 				}
 				if ev.Done {
+					if rawChunks, ok := ev.Raw.([]json.RawMessage); !ok || len(rawChunks) != 3 {
+						t.Errorf("done Raw = %T, want 3 []json.RawMessage chunks", ev.Raw)
+					}
 					sawDone = true
 				}
 				return nil
@@ -541,6 +552,9 @@ func TestChatStreamingRequestAndSSE(t *testing.T) {
 	}
 	if !sawDone {
 		t.Fatalf("expected Done stream event")
+	}
+	if rawChunks, ok := res.Raw.([]json.RawMessage); !ok || len(rawChunks) != 3 {
+		t.Fatalf("res.Raw = %T, want 3 []json.RawMessage chunks", res.Raw)
 	}
 	if deltas.String() != "Hello!" || res.Text != "Hello!" {
 		t.Fatalf("streamed=%q res.Text=%q, want %q", deltas.String(), res.Text, "Hello!")
@@ -663,35 +677,69 @@ func TestChatRetriesAndOpenAIErrorPreserved(t *testing.T) {
 			if got := int(attempts.Load()); got != tc.wantAttempts {
 				t.Fatalf("attempts = %d, want %d (err=%v)", got, tc.wantAttempts, err)
 			}
-			var apiErr *openai.Error
-			if !errors.As(err, &apiErr) {
-				t.Fatalf("expected *openai.Error, got %T (%v)", err, err)
+			var httpErr *chat.HTTPError
+			if !errors.As(err, &httpErr) {
+				t.Fatalf("expected *chat.HTTPError, got %T (%v)", err, err)
 			}
-			if apiErr.StatusCode != http.StatusInternalServerError {
-				t.Fatalf("StatusCode = %d, want 500", apiErr.StatusCode)
+			if httpErr.Provider != "azure" || httpErr.StatusCode != http.StatusInternalServerError || httpErr.Message != "upstream boom" || httpErr.Type != "server_error" {
+				t.Fatalf("unexpected *chat.HTTPError: %+v", httpErr)
 			}
 		})
 	}
 }
 
-func TestRoutingMiddlewareRejectsUnexpectedPath(t *testing.T) {
-	_, mw, err := buildAzureRouting("https://azure.example/prefix", "dep", azureAPIVersion)
+func TestBuildAzureRoutingNormalizationAndOptionsPrecedence(t *testing.T) {
+	u, err := buildAzureRouting("https://azure.example/prefix/?foo=1&api-version=&api-version=2025-02-01#frag", "../dep", azureAPIVersion)
 	if err != nil {
 		t.Fatalf("buildAzureRouting: %v", err)
 	}
-	req, err := http.NewRequest(http.MethodPost, "https://azure.example/prefix/embeddings", nil)
-	if err != nil {
-		t.Fatalf("NewRequest: %v", err)
+	if got := u.EscapedPath(); got != "/prefix/openai/deployments/..%2Fdep/chat/completions" {
+		t.Fatalf("EscapedPath = %q", got)
 	}
-	called := false
-	_, err = mw(req, func(r *http.Request) (*http.Response, error) {
-		called = true
-		return fakeHTTPResponse(r, http.StatusOK, "application/json", `{}`, nil), nil
+	if u.Fragment != "" {
+		t.Fatalf("Fragment = %q, want empty", u.Fragment)
+	}
+	if versions := u.Query()["api-version"]; len(versions) != 1 || versions[0] != azureAPIVersion {
+		t.Fatalf("api-version = %#v, want [%q]", versions, azureAPIVersion)
+	}
+
+	// Options.Azure wins over Options.OpenAI when non-empty, and explicit 0/false survive.
+	var capturedBody []byte
+	client := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			var readErr error
+			capturedBody, readErr = io.ReadAll(req.Body)
+			if readErr != nil {
+				return nil, readErr
+			}
+			return fakeHTTPResponse(req, http.StatusOK, "application/json", fakeChatCompletionJSON, nil), nil
+		}),
+	}
+	p, err := New(Config{
+		APIKey:     "az-key",
+		Endpoint:   "https://azure.example",
+		Deployment: "dep-model",
+		HTTPClient: client,
 	})
-	if err == nil || !strings.Contains(err.Error(), "unexpected request path") {
-		t.Fatalf("expected unexpected request path error, got %v", err)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if called {
-		t.Fatalf("next handler should not have been called")
+	zero := 0.0
+	if _, err := p.Chat(context.Background(), &chat.Request{
+		Messages: []chat.Message{chat.User("hi")},
+		Options: chat.Options{
+			Temperature: &zero,
+			Azure:       jsonmap.JSONMap{"seed": 0, "store": false},
+			OpenAI:      jsonmap.JSONMap{"seed": 99, "store": true},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(capturedBody, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["temperature"] != float64(0) || payload["seed"] != float64(0) || payload["store"] != false {
+		t.Fatalf("explicit zero/false or Azure option precedence lost: %s", capturedBody)
 	}
 }

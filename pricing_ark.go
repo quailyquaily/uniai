@@ -1,9 +1,10 @@
 package uniai
 
 import (
+	"bytes"
+	"encoding/json"
 	"strings"
 
-	openaisdk "github.com/openai/openai-go/v3"
 	"github.com/quailyquaily/uniai/chat"
 )
 
@@ -14,9 +15,9 @@ import (
 // be wrong and none is made. The tier is read from raw
 // WithOpenAIOptions{"service_tier": ...} and from the response's service_tier:
 // raw is the response a provider returned (Result.Raw or StreamEvent.Raw),
-// either a blocking *ChatCompletion or the received stream frames. "",
-// "default", and "auto" count as standard; "auto" uses a prepaid capacity
-// package when one exists and otherwise the standard tier.
+// either a blocking json.RawMessage or the received []json.RawMessage stream
+// chunks. "", "default", and "auto" count as standard; "auto" uses a prepaid
+// capacity package when one exists and otherwise the standard tier.
 func arkServiceTierUnpriced(providerName string, req *chat.Request, raw any) bool {
 	if providerName != "ark" {
 		return false
@@ -25,16 +26,42 @@ func arkServiceTierUnpriced(providerName string, req *chat.Request, raw any) boo
 		return true
 	}
 	switch v := raw.(type) {
-	case *openaisdk.ChatCompletion:
-		return v != nil && !arkStandardServiceTier(string(v.ServiceTier))
-	case []openaisdk.ChatCompletionChunk:
+	case json.RawMessage:
+		return !arkStandardServiceTierFromJSON(v)
+	case []json.RawMessage:
 		for _, chunk := range v {
-			if !arkStandardServiceTier(string(chunk.ServiceTier)) {
+			if !arkStandardServiceTierFromJSON(chunk) {
 				return true
 			}
 		}
+	case []byte:
+		return !arkStandardServiceTierFromJSON(v)
+	case interface{ RawJSON() string }:
+		return !arkStandardServiceTierFromJSON([]byte(v.RawJSON()))
 	}
 	return false
+}
+
+func arkStandardServiceTierFromJSON(data []byte) bool {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		return true
+	}
+	var payload struct {
+		ServiceTier json.RawMessage `json:"service_tier"`
+	}
+	if err := json.Unmarshal(trimmed, &payload); err != nil {
+		return true
+	}
+	rawTier := bytes.TrimSpace(payload.ServiceTier)
+	if len(rawTier) == 0 || bytes.Equal(rawTier, []byte("null")) {
+		return true
+	}
+	var tier string
+	if err := json.Unmarshal(rawTier, &tier); err != nil {
+		return false
+	}
+	return arkStandardServiceTier(tier)
 }
 
 func arkStandardServiceTier(tier string) bool {

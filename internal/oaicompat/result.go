@@ -1,63 +1,60 @@
 package oaicompat
 
 import (
-	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
 
-	openai "github.com/openai/openai-go/v3"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/internal/jsonoutput"
 )
 
 // ChatCompletionToResult converts an OpenAI-compatible Chat Completions response
 // into the unified chat result while preserving assistant message replay fields.
-func ChatCompletionToResult(resp *openai.ChatCompletion) *chat.Result {
-	return chatCompletionToResult(resp, nil)
-}
-
-// chatCompletionToResult converts resp. streamed holds the stream parser's
-// per-choice state, keyed by choice index; when a choice has one, its content,
-// tool calls, replay fields, and finish reason take precedence over what the
-// SDK accumulator kept, because the accumulator drops whole frames it cannot
-// merge (for example after a changed chunk id).
-func chatCompletionToResult(resp *openai.ChatCompletion, streamed map[int64]*streamChoiceState) *chat.Result {
+// Result.Raw holds a json.RawMessage of the response JSON.
+func ChatCompletionToResult(resp *ChatCompletion) *chat.Result {
 	if resp == nil {
 		return &chat.Result{Warnings: []string{"response is nil"}}
 	}
 	choices := make([]chat.Choice, 0, len(resp.Choices))
-	used := map[int64]bool{}
-	for i, choice := range resp.Choices {
-		index := choice.Index
-		if streamed != nil {
-			// The accumulator places each choice at its index and leaves
-			// zero-valued padding, whose Index is 0, for indexes it never saw.
-			index = int64(i)
-		}
+	for _, choice := range resp.Choices {
 		toolCalls := ToToolCalls(choice.Message.ToolCalls)
-		replay := replayFieldsFromRawJSON(choice.Message.RawJSON())
-		content, refusal, finish := choice.Message.Content, choice.Message.Refusal, choice.FinishReason
-		if state := streamed[index]; state != nil && !used[index] {
-			used[index] = true
-			toolCalls = mergeStreamToolCalls(choice.Message.ToolCalls, state.toolCalls.calls)
-			replay = state.replayFields()
-			content, refusal = state.content.String(), state.refusal.String()
-			if state.finishReason != "" {
-				finish = state.finishReason
-			}
+		replay := replayFields{
+			ReasoningContent: choice.Message.ReasoningContent,
+			EncryptedContent: choice.Message.EncryptedContent,
 		}
-		choices = append(choices, newChoice(int(index), content, refusal, finish, toolCalls, replay))
+		choices = append(choices, newChoice(
+			int(choice.Index),
+			choice.Message.Content,
+			choice.Message.Refusal,
+			choice.FinishReason,
+			toolCalls,
+			replay,
+		))
 	}
-	// Restore the choices the SDK accumulator never saw.
+	return buildResultFromChoices(resp.Model, choices, ChatCompletionUsageToChatUsage(resp.Usage), resp.RawJSON())
+}
+
+func streamChoicesToResult(model string, streamed map[int64]*streamChoiceState, usage chat.Usage, raw any) *chat.Result {
+	choices := make([]chat.Choice, 0, len(streamed))
 	for _, index := range slices.Sorted(maps.Keys(streamed)) {
-		if used[index] {
+		state := streamed[index]
+		if state == nil {
 			continue
 		}
-		state := streamed[index]
-		choices = append(choices, newChoice(int(index), state.content.String(), state.refusal.String(), state.finishReason, state.toolCalls.toolCalls(), state.replayFields()))
+		choices = append(choices, newChoice(
+			int(index),
+			state.content.String(),
+			state.refusal.String(),
+			state.finishReason,
+			state.toolCalls.toolCalls(),
+			state.replayFields(),
+		))
 	}
+	return buildResultFromChoices(model, choices, usage, raw)
+}
 
+func buildResultFromChoices(model string, choices []chat.Choice, usage chat.Usage, raw any) *chat.Result {
 	text := ""
 	parts := make([]chat.Part, 0, 1)
 	messages := make([]chat.Message, 0, len(choices))
@@ -90,11 +87,11 @@ func chatCompletionToResult(resp *openai.ChatCompletion, streamed map[int64]*str
 		FinishReason: finishReason,
 		Text:         text,
 		Parts:        parts,
-		Model:        resp.Model,
+		Model:        model,
 		Messages:     messages,
 		ToolCalls:    toolCalls,
-		Usage:        ChatCompletionUsageToChatUsage(resp.Usage),
-		Raw:          resp,
+		Usage:        usage,
+		Raw:          raw,
 	}
 	if len(choices) > 1 {
 		result.Choices = choices
@@ -133,21 +130,10 @@ func newChoice(index int, content, refusal, finish string, toolCalls []chat.Tool
 // replayFields are the non-standard assistant message fields that
 // OpenAI-compatible providers return and expect back on later turns.
 type replayFields struct {
-	ReasoningContent string `json:"reasoning_content"`
+	ReasoningContent string
 	// EncryptedContent is opaque (for example Ark's encrypted thinking) and is
 	// kept byte-for-byte.
-	EncryptedContent string `json:"encrypted_content"`
-}
-
-func replayFieldsFromRawJSON(raw string) replayFields {
-	var payload replayFields
-	if raw == "" {
-		return payload
-	}
-	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
-		return replayFields{}
-	}
-	return payload
+	EncryptedContent string
 }
 
 // ApplyReasoningDetails normalizes preserved OpenAI-compatible

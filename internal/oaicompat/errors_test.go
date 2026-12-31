@@ -8,34 +8,38 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"strings"
 	"testing"
 
-	openai "github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
 	"github.com/quailyquaily/uniai/chat"
 )
 
-func executeSDKTestError(t *testing.T, handler http.HandlerFunc) error {
+func executeNativeTestError(t *testing.T, handler http.HandlerFunc) error {
 	t.Helper()
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 
-	client := openai.NewClient(
-		option.WithAPIKey("sk-test-secret"),
-		option.WithBaseURL(srv.URL+"/v1"),
-		option.WithMaxRetries(0),
-	)
-	var out map[string]any
-	err := client.Execute(context.Background(), http.MethodPost, "chat/completions", map[string]any{"model": "gpt-5.4"}, &out)
+	headers := make(http.Header)
+	headers.Set("Authorization", "Bearer sk-test-secret")
+	client := &Client{
+		BaseURL:    srv.URL + "/v1",
+		Headers:    headers,
+		HTTPClient: srv.Client(),
+		MaxRetries: 0,
+	}
+	resp, err := client.PostJSON(context.Background(), map[string]any{"model": "gpt-5.4"})
 	if err == nil {
-		t.Fatal("expected SDK error, got nil")
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		t.Fatal("expected HTTP error, got nil")
 	}
 	return err
 }
 
-func TestWrapHTTPError400JSONPreservesFieldsAndSDKCause(t *testing.T) {
-	rawErr := executeSDKTestError(t, func(w http.ResponseWriter, _ *http.Request) {
+func TestWrapHTTPError400JSONPreservesFieldsAndCause(t *testing.T) {
+	rawErr := executeNativeTestError(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = io.WriteString(w, `{"error":{"code":"unsupported_parameter","message":"Unsupported parameter: 'temperature'","param":"temperature","type":"invalid_request_error","hint":"remove temperature"}}`)
@@ -58,12 +62,12 @@ func TestWrapHTTPError400JSONPreservesFieldsAndSDKCause(t *testing.T) {
 		t.Fatalf("unexpected HTTPError fields: %+v", httpErr)
 	}
 	if !strings.Contains(string(httpErr.Body), `"hint":"remove temperature"`) {
-		t.Fatalf("expected Body from RawJSON, got %q", string(httpErr.Body))
+		t.Fatalf("expected Body from unwrapped error JSON, got %q", string(httpErr.Body))
 	}
 
-	var sdkErr *openai.Error
-	if !errors.As(mapped, &sdkErr) || sdkErr.StatusCode != http.StatusBadRequest || sdkErr.Param != "temperature" {
-		t.Fatalf("expected *openai.Error to remain reachable via errors.As, got %+v", sdkErr)
+	var apiErr *APIError
+	if !errors.As(mapped, &apiErr) || apiErr.StatusCode != http.StatusBadRequest || apiErr.Param != "temperature" {
+		t.Fatalf("expected *APIError to remain reachable via errors.As, got %+v", apiErr)
 	}
 	if !errors.Is(mapped, sentinel) {
 		t.Fatalf("expected errors.Is chain to preserve wrapped sentinel")
@@ -72,7 +76,7 @@ func TestWrapHTTPError400JSONPreservesFieldsAndSDKCause(t *testing.T) {
 
 func TestWrapHTTPError429PreservesRetryAfterHeaders(t *testing.T) {
 	t.Run("Retry-After", func(t *testing.T) {
-		rawErr := executeSDKTestError(t, func(w http.ResponseWriter, _ *http.Request) {
+		rawErr := executeNativeTestError(t, func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Retry-After", "7")
 			w.Header().Set("Retry-After-Ms", "250")
@@ -90,7 +94,7 @@ func TestWrapHTTPError429PreservesRetryAfterHeaders(t *testing.T) {
 	})
 
 	t.Run("Retry-After-Ms", func(t *testing.T) {
-		rawErr := executeSDKTestError(t, func(w http.ResponseWriter, _ *http.Request) {
+		rawErr := executeNativeTestError(t, func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Retry-After-Ms", "250")
 			w.WriteHeader(http.StatusTooManyRequests)
@@ -108,9 +112,9 @@ func TestWrapHTTPError429PreservesRetryAfterHeaders(t *testing.T) {
 }
 
 func TestWrapHTTPErrorNonJSONAndOversizedBodies(t *testing.T) {
-	t.Run("non-JSON 400 preserves body and leaves SDK response dumpable", func(t *testing.T) {
+	t.Run("non-JSON 400 preserves body without leaking in Error", func(t *testing.T) {
 		const rawBody = "<html>400 Bad Request: unrecognized field top_k; Authorization: Bearer sk-secret-token</html>"
-		rawErr := executeSDKTestError(t, func(w http.ResponseWriter, _ *http.Request) {
+		rawErr := executeNativeTestError(t, func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/html")
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = io.WriteString(w, rawBody)
@@ -129,19 +133,14 @@ func TestWrapHTTPErrorNonJSONAndOversizedBodies(t *testing.T) {
 		if strings.Contains(mapped.Error(), "sk-secret-token") || strings.Contains(mapped.Error(), "Authorization") || strings.Contains(mapped.Error(), "<html>") {
 			t.Fatalf("Error() leaked raw body/secret: %q", mapped.Error())
 		}
-
-		var sdkErr *openai.Error
-		if !errors.As(mapped, &sdkErr) {
-			t.Fatal("expected *openai.Error via errors.As")
-		}
-		if dump := string(sdkErr.DumpResponse(true)); !strings.Contains(dump, rawBody) {
-			t.Fatalf("expected Response.Body to remain readable for DumpResponse, got %q", dump)
+		if strings.Contains(rawErr.Error(), "sk-secret-token") || strings.Contains(rawErr.Error(), "<html>") {
+			t.Fatalf("rawErr.Error() leaked raw body/secret: %q", rawErr.Error())
 		}
 	})
 
-	t.Run("oversized JSON error truncated at 64 KiB", func(t *testing.T) {
+	t.Run("oversized JSON error truncated at 64 KiB while preserving structured fields", func(t *testing.T) {
 		largePad := strings.Repeat("x", chat.MaxHTTPErrorBodyBytes+4096)
-		rawErr := executeSDKTestError(t, func(w http.ResponseWriter, _ *http.Request) {
+		rawErr := executeNativeTestError(t, func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = fmt.Fprintf(w, `{"error":{"code":"invalid_request","message":"bad","detail":%q}}`, largePad)
@@ -151,6 +150,9 @@ func TestWrapHTTPErrorNonJSONAndOversizedBodies(t *testing.T) {
 		if !errors.As(mapped, &httpErr) {
 			t.Fatalf("expected *chat.HTTPError, got %v", mapped)
 		}
+		if httpErr.Code != "invalid_request" || httpErr.Message != "bad" {
+			t.Fatalf("expected structured fields on oversized JSON error, got %+v", httpErr)
+		}
 		if len(httpErr.Body) != chat.MaxHTTPErrorBodyBytes {
 			t.Fatalf("len(Body) = %d, want %d", len(httpErr.Body), chat.MaxHTTPErrorBodyBytes)
 		}
@@ -158,7 +160,7 @@ func TestWrapHTTPErrorNonJSONAndOversizedBodies(t *testing.T) {
 
 	t.Run("oversized non-JSON error truncated at 64 KiB", func(t *testing.T) {
 		largeBody := strings.Repeat("B", chat.MaxHTTPErrorBodyBytes+8192)
-		rawErr := executeSDKTestError(t, func(w http.ResponseWriter, _ *http.Request) {
+		rawErr := executeNativeTestError(t, func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/plain")
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = io.WriteString(w, largeBody)
@@ -174,13 +176,35 @@ func TestWrapHTTPErrorNonJSONAndOversizedBodies(t *testing.T) {
 	})
 }
 
-func TestWrapHTTPErrorNilResponseDrainedBodyIdempotenceAndNonSDKErrors(t *testing.T) {
+type stubLegacySDKError struct {
+	StatusCode int
+	Code       string
+	Message    string
+	Param      string
+	Type       string
+	Response   *http.Response
+	raw        string
+}
+
+func (e *stubLegacySDKError) Error() string { return e.Message }
+func (e *stubLegacySDKError) RawJSON() string {
+	return e.raw
+}
+func (e *stubLegacySDKError) DumpResponse(body bool) []byte {
+	if e.Response == nil {
+		return nil
+	}
+	out, _ := httputil.DumpResponse(e.Response, body)
+	return out
+}
+
+func TestWrapHTTPErrorLegacySDKCompatibilityAndNonHTTPErrors(t *testing.T) {
 	if WrapHTTPError("openai", nil) != nil {
 		t.Fatal("WrapHTTPError(nil) must return nil")
 	}
 
-	// Synthetic SDK error with nil Request and nil Response must not panic.
-	synthetic := &openai.Error{
+	// Synthetic APIError with nil Header and Body must not panic.
+	synthetic := &APIError{
 		StatusCode: http.StatusServiceUnavailable,
 		Code:       "service_unavailable",
 		Message:    "temporarily unavailable",
@@ -200,33 +224,58 @@ func TestWrapHTTPErrorNilResponseDrainedBodyIdempotenceAndNonSDKErrors(t *testin
 		t.Fatalf("WrapHTTPError is not idempotent: %v vs %v", remapped, mapped)
 	}
 
+	// Legacy SDK error shape (used by providers/openai_resp) keeps non-draining peek.
+	const htmlErr = "<html>502 Bad Gateway</html>"
+	legacy := &stubLegacySDKError{
+		Response: &http.Response{
+			StatusCode: http.StatusBadGateway,
+			Status:     "502 Bad Gateway",
+			Proto:      "HTTP/1.1",
+			ProtoMajor: 1,
+			ProtoMinor: 1,
+			Header:     http.Header{"Retry-After": {"3"}},
+			Body:       io.NopCloser(strings.NewReader(htmlErr)),
+		},
+	}
+	legacyMapped := WrapHTTPError("openai_resp", legacy)
+	var legacyHTTPErr *chat.HTTPError
+	if !errors.As(legacyMapped, &legacyHTTPErr) ||
+		legacyHTTPErr.StatusCode != http.StatusBadGateway ||
+		legacyHTTPErr.RetryAfter != "3" ||
+		string(legacyHTTPErr.Body) != htmlErr {
+		t.Fatalf("unexpected legacy SDK mapping: %+v", legacyHTTPErr)
+	}
+	if dump := string(legacy.DumpResponse(true)); !strings.Contains(dump, htmlErr) {
+		t.Fatalf("expected Response.Body to remain readable for DumpResponse, got %q", dump)
+	}
+
 	// Drained Response.Body with empty RawJSON yields nil Body without error or panic.
-	drained := &openai.Error{
+	drained := &stubLegacySDKError{
 		Response: &http.Response{
 			StatusCode: http.StatusInternalServerError,
 			Body:       io.NopCloser(bytes.NewReader(nil)),
 		},
 	}
-	drainedMapped := WrapHTTPError("openai", drained)
+	drainedMapped := WrapHTTPError("openai_resp", drained)
 	var drainedHTTPErr *chat.HTTPError
 	if !errors.As(drainedMapped, &drainedHTTPErr) || drainedHTTPErr.StatusCode != http.StatusInternalServerError || drainedHTTPErr.Body != nil {
 		t.Fatalf("unexpected drained body mapping: %+v", drainedHTTPErr)
 	}
 
-	// Non-SDK errors remain untouched and do not match *chat.HTTPError.
-	for _, nonSDK := range []error{
+	// Non-HTTP errors remain untouched and do not match *chat.HTTPError.
+	for _, nonHTTP := range []error{
 		context.Canceled,
 		fmt.Errorf("wrapped cancel: %w", context.Canceled),
 		context.DeadlineExceeded,
 		errors.New("local validation error"),
 	} {
-		got := WrapHTTPError("openai", nonSDK)
-		if got != nonSDK {
-			t.Fatalf("non-SDK error changed: got %v, want %v", got, nonSDK)
+		got := WrapHTTPError("openai", nonHTTP)
+		if got != nonHTTP {
+			t.Fatalf("non-HTTP error changed: got %v, want %v", got, nonHTTP)
 		}
 		var target *chat.HTTPError
 		if errors.As(got, &target) {
-			t.Fatalf("non-SDK error %v unexpectedly matched *chat.HTTPError", got)
+			t.Fatalf("non-HTTP error %v unexpectedly matched *chat.HTTPError", got)
 		}
 	}
 }

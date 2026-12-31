@@ -250,8 +250,13 @@ type Result struct {
 	ToolCalls []ToolCall       `json:"tool_calls,omitempty"`
 	Reasoning *ReasoningResult `json:"reasoning,omitempty"`
 	Usage     Usage            `json:"usage,omitempty"`
-	Raw       any              `json:"raw,omitempty"`
-	Warnings  []string         `json:"warnings,omitempty"`
+	// Raw holds the provider-specific raw response payload when available.
+	// On OpenAI Chat Completions, OpenAI-compatible Chat Completions, and Azure
+	// routes, blocking responses set Raw to json.RawMessage (exact response body
+	// JSON bytes) and streaming responses set Raw to []json.RawMessage (all SSE
+	// chunk JSON payloads in order).
+	Raw      any      `json:"raw,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
 
 	// FinishReason is stop, length, tool_calls, or content_filter when the
 	// provider reports a normalized termination reason. Empty means unavailable.
@@ -316,8 +321,13 @@ type StreamEvent struct {
 	ReasoningDelta *ReasoningDelta
 	ToolCallDelta  *ToolCallDelta
 	Usage          *Usage
-	Raw            any
-	Done           bool
+	// Raw holds the provider-specific raw stream payload when available.
+	// On OpenAI Chat Completions, OpenAI-compatible Chat Completions, and Azure
+	// routes, delta events set Raw to json.RawMessage (that SSE event's trimmed
+	// chunk JSON payload) and the final Done event sets Raw to []json.RawMessage
+	// (all SSE chunk JSON payloads in order).
+	Raw  any
+	Done bool
 	// FinishReason has the same values as Result.FinishReason and is set on
 	// the final Done event. Done alone does not imply a complete response.
 	FinishReason string
