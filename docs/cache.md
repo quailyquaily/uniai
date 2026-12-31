@@ -457,10 +457,6 @@ present, `uniai` sends `prompt_cache_retention: "24h"`. GPT-5.5 and GPT-5.4
 reject `prompt_cache_options` before the request is sent. Other models keep
 their existing option mapping.
 
-The optional OpenAI-compatible adapter in `chat/openai` also preserves
-`PromptCacheRetention` and `PromptCacheOptions` from the official OpenAI Go SDK
-request type.
-
 ### Azure
 
 Azure uses the same idea through Azure options:

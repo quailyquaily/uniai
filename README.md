@@ -13,7 +13,6 @@
 - Streaming support via callback — same `Chat()` signature, opt-in with `WithOnStream`.
 - Embedding, image, audio transcription, speech synthesis, rerank, and classify helpers with provider-specific options.
 - Structured judgments with native TypeSafe/Jev, OpenAI Decisions, Gemini Decisions, and Chat emulation, including self-hosted Qwen (see [`docs/evaluate.md`](docs/evaluate.md)).
-- Optional OpenAI-compatible adapter to reuse the official `github.com/openai/openai-go/v3` request types.
 - Tool calling with emulation, to support models which do not natively support tool calling (see [`docs/tool_emulation.md`](docs/tool_emulation.md)).
 - Prompt-cache usage reporting and explicit cache boundaries for supported providers (see [`docs/cache.md`](docs/cache.md)).
 
@@ -25,7 +24,9 @@ This package is intended to live in a Go module that provides `go.mod`.
 go get github.com/quailyquaily/uniai
 ```
 
-If your code also imports the optional `github.com/quailyquaily/uniai/chat/openai` adapter, add `github.com/openai/openai-go/v3` as a direct requirement in your `go.mod` as well (see [OpenAI-compatible adapter](#openai-compatible-adapter) and [`docs/dependencies.md`](docs/dependencies.md)).
+**Breaking change in v0.2.0** — The `chat/openai` Go SDK adapter was removed.
+OpenAI and OpenAI-compatible endpoints remain supported. See the
+[migration guide](#migrating-from-chatopenai) and [changelog](CHANGELOG.md).
 
 ## Build the subscription proxy
 
@@ -631,22 +632,12 @@ event. BytePlus describes each `encrypted_content` value as a complete
 ciphertext, so when a stream carries more than one, the last non-empty value
 replaces the earlier ones; values are never concatenated. Streamed reasoning,
 ciphertext, and tool calls are kept per `choice.index`, so with `n > 1` each
-choice's message holds only its own content and replay fields, including a
-choice restored from a frame the SDK accumulator dropped (for example after a
-changed chunk id); stream events are emitted for choice 0 only, because
+choice's message holds only its own content and replay fields, even when a
+chunk ID changes. Stream events are emitted for choice 0 only, because
 `StreamEvent` has no choice index. A multi-choice result also lists each
 choice, with its message and finish reason, in `Result.Choices`.
 `chat.AssistantReplayMessages` and the request builder send both fields back on
-the assistant turn. The `chat/openai` adapter's `CreateChatCompletion` and
-`ToOpenAIResponse` return one SDK choice per choice of a multi-choice
-(`n > 1`) result, each with its own message, replay fields, and finish reason,
-and one choice with the full text and tool calls otherwise (a Responses turn
-with several assistant messages is one answer). They keep both fields as
-extra fields on the returned SDK message
-(`Message.RawJSON()`, `Message.JSON.ExtraFields`); pass the message through
-`AssistantMessageParam` from `chat/openai`, not the SDK's `ToParam`, to replay
-them on the next turn. A plain `json.Marshal` of the SDK response struct does
-not write extra fields. Ark's guides say that in multi-turn tool calls the encrypted content must be passed
+the assistant turn. Ark's guides say that in multi-turn tool calls the encrypted content must be passed
 back unchanged: it takes priority over `reasoning_content`, and omitting it
 degrades inference quality. When streaming, BytePlus describes the order as:
 the reasoning summary (`delta.reasoning_content`) ends, then a standalone chunk
@@ -664,9 +655,7 @@ sends `max_tokens: 100`, and total generation (with reasoning) can exceed 100
 tokens. `WithMaxCompletionTokens(100)` sends `max_completion_tokens: 100`
 alone on `ark`, capping answer plus reasoning (range 1 to 65536 per the
 reference; not validated locally), for any model ID; Ark decides for models
-whose support the docs do not list. The `chat/openai` adapter maps the SDK's
-`MaxCompletionTokens` to `WithMaxCompletionTokens` and `MaxTokens` to
-`WithMaxTokens`. Other providers treat `WithMaxCompletionTokens` as
+whose support the docs do not list. Other providers treat `WithMaxCompletionTokens` as
 `WithMaxTokens`.
 
 Unsupported sampling fields are removed from the final `ark` request after
@@ -1007,7 +996,7 @@ Covered routes:
 - `providers/openai` (`Provider: "openai"`, plus OpenAI-compatible Chat Completions routes `deepseek`, `deepseek_cn`, `xai`, `groq`, `meta`, and `ark` / `doubao`) and `providers/azure` (`Provider: "azure"`) send Chat Completions requests over native `net/http` and `internal/sse` without `github.com/openai/openai-go/v3`, mapping HTTP failures to `*chat.HTTPError` (`Provider: "openai"` or `"azure"`) on both blocking and streaming `Chat` calls.
 - `providers/openai_resp` (`Provider: "openai_resp"`, API-key `openai_codex`, and `sakana`) runs on native `net/http` + `encoding/json` and returns `*chat.HTTPError` directly with `Provider: "openai_resp"` on blocking and streaming `Chat` calls and on `CountTokens` (HTTP `405`/`501` still match `errors.Is(err, uniai.ErrTokenCountUnsupported)` while keeping `*uniai.HTTPError` in the error chain).
 - Subscription routes (`providers/codex` for subscription-backed `openai_codex`, and `providers/xaioauth` for `xai_oauth`) consume `*chat.HTTPError` internally for status and `Retry-After` handling and continue to surface sanitized sentinel, status-only, or generic inference errors (including for mid-stream status-0 SSE `error` events) externally without exposing `*chat.HTTPError` or `*openai.Error` or leaking upstream error messages, codes, response bodies, or credentials (`cmd/subscriptionproxy` likewise translates backend errors into OpenAI-shaped proxy error responses without importing `openai-go`).
-- Native Chat Completions and Responses routes no longer construct `*openai.Error` (including when `Client.Chat` is called through `github.com/quailyquaily/uniai/chat/openai`). Use `errors.As` with `*uniai.HTTPError` or `*chat.HTTPError` instead. Non-HTTP failures (`context.Canceled`, `context.DeadlineExceeded`, transport errors, and local validation errors) are returned unchanged and do not match `*uniai.HTTPError`.
+- Native Chat Completions and Responses routes no longer construct `*openai.Error`. Use `errors.As` with `*uniai.HTTPError` or `*chat.HTTPError` instead. Non-HTTP failures (`context.Canceled`, `context.DeadlineExceeded`, transport errors, and local validation errors) are returned unchanged and do not match `*uniai.HTTPError`.
 
 Contract semantics:
 
@@ -1016,7 +1005,7 @@ Contract semantics:
 - `Code`, `Param`, `Type`, and `Message` are parsed from `{"error":{...}}` (and flat/string-error gateway JSON envelopes on `openai_resp`), and may be empty on non-JSON or non-standard upstream error payloads where only `StatusCode` and `Body` are populated.
 - `RetryAfter` preserves the `Retry-After` response header when present, falling back to `Retry-After-Ms` (normalized with an `ms` suffix when numeric).
 - Mid-stream OpenAI Responses SSE `error` events (emitted after a `200 OK` stream has started) map to `*chat.HTTPError` with `Provider: "openai_resp"`, `StatusCode: 0`, and `Code` / `Param` / `Message` from the event while preserving the `"openai responses stream error"` message prefix. `200 OK` `response.failed` and `response.incomplete` payloads remain unchanged and do not match `*uniai.HTTPError`.
-- `Result.Raw` and `StreamEvent.Raw` on OpenAI Responses routes (`providers/openai_resp`, `sakana`, `providers/codex`, `providers/xaioauth`) are `encoding/json.RawMessage` values (exact blocking HTTP response JSON, exact per-event SSE JSON, and the terminal `"response"` JSON object on `Done` / streaming `Result.Raw`), and `cmd/subscriptionproxy` handles `/v1/responses`, `/v1/images/generations`, and `/v1/chat/completions` natively without `github.com/openai/openai-go/v3` types.
+- `Result.Raw` and `StreamEvent.Raw` on OpenAI Responses routes (`providers/openai_resp`, `sakana`, `providers/codex`, `providers/xaioauth`) are `encoding/json.RawMessage` values (blocking JSON response, per-event SSE JSON, or the terminal `"response"` object for completed SSE calls), and `cmd/subscriptionproxy` handles `/v1/responses`, `/v1/images/generations`, and `/v1/chat/completions` natively without `github.com/openai/openai-go/v3` types.
 
 ### `Raw` response payloads and migrating off SDK response types
 
@@ -1027,8 +1016,8 @@ Both Chat Completions and OpenAI Responses routes represent `Result.Raw` and `St
   - **Streaming delta `StreamEvent.Raw`**: `json.RawMessage` containing that SSE event's JSON payload with the `data:` prefix (and optional single leading space) removed by the SSE reader and surrounding ASCII whitespace / trailing newlines trimmed via `bytes.TrimSpace` (previously `openai.ChatCompletionChunk`). Terminal `[DONE]` markers are not included.
   - **Streaming `Done` `StreamEvent.Raw` and `Result.Raw`**: `[]json.RawMessage` containing all parsed chunk JSON payloads in arrival order (previously `[]openai.ChatCompletionChunk`).
 - **OpenAI Responses routes** (`openai_resp`, `openai_codex`, `sakana`, and `xai_oauth`):
-  - **Blocking `Result.Raw`**: `json.RawMessage` containing the exact HTTP response body JSON (previously `*responses.Response`).
-  - **Non-terminal streaming `StreamEvent.Raw`**: `json.RawMessage` containing that SSE event's exact JSON payload (previously `responses.ResponseStreamEventUnion`).
+  - **Blocking `Result.Raw`**: `json.RawMessage` containing the response JSON (previously `*responses.Response`). For an SSE response to a blocking request, this holds the terminal `response` object.
+  - **Non-terminal streaming `StreamEvent.Raw`**: `json.RawMessage` containing that SSE event's JSON payload (previously `responses.ResponseStreamEventUnion`).
   - **Streaming `Done` `StreamEvent.Raw` and `Result.Raw`**: `json.RawMessage` containing the terminal `"response"` JSON object (previously `*responses.Response`).
 
 Migration notes for downstream consumers:
@@ -1057,7 +1046,7 @@ case []json.RawMessage:
 ```
 
 - **`RawJSON()` and `json.Marshal` equivalence**: `string(raw)` / `[]byte(raw)` on `json.RawMessage` provides the exact raw JSON string/bytes previously returned by `sdkResp.RawJSON()` / `chunk.RawJSON()`, and `json.Marshal` serializes `json.RawMessage` and `[]json.RawMessage` directly as raw JSON.
-- **Pricing, Responses, and adapters**: `pricing_ark.go` parses `service_tier` directly from `json.RawMessage` and `[]json.RawMessage` so non-standard Ark tiers stay unpriced in both blocking and streaming modes. The optional `chat/openai` adapter continues to accept `openai.ChatCompletionNewParams` and return `openai.ChatCompletion`.
+- **Ark pricing**: `pricing_ark.go` parses `service_tier` directly from `json.RawMessage` and `[]json.RawMessage` so non-standard Ark tiers stay unpriced in both blocking and streaming modes.
 
 ## Evaluate
 
@@ -1653,50 +1642,63 @@ resp, err := client.Classify(ctx,
 )
 ```
 
-## OpenAI-compatible adapter
+## Migrating from chat/openai
 
-If you already use the official OpenAI Go SDK (`github.com/openai/openai-go/v3`), `github.com/quailyquaily/uniai/chat/openai` lets you keep its Chat Completions request and response types (`New`, `CreateChatCompletion`, `ToChatOptions`, `ToOpenAIResponse`, and `AssistantMessageParam` for replaying `reasoning_content` and `encrypted_content` extra fields).
+Starting with v0.2.0, importing `github.com/quailyquaily/uniai/chat/openai`
+will fail to compile. There is no replacement submodule. If you already use
+`client.Chat`, this removal requires no code changes.
 
-Require both `uniai` and `openai-go/v3` directly in your module's `go.mod`:
-
-```bash
-go get github.com/quailyquaily/uniai github.com/openai/openai-go/v3
-```
+With v0.1.97 still installed, replace `adapter.New(client).CreateChatCompletion(ctx, req)`
+with a call to the same uniai client. For example, this function sends a single
+user message and returns the answer text.
 
 ```go
+package example
+
 import (
     "context"
 
     "github.com/quailyquaily/uniai"
-    openai "github.com/openai/openai-go/v3"
-    uniaiopenai "github.com/quailyquaily/uniai/chat/openai"
 )
 
-func example(ctx context.Context) error {
-    base := uniai.New(uniai.Config{OpenAIAPIKey: "...", OpenAIModel: "gpt-5.2"})
-    client := uniaiopenai.New(base)
-
-    _, err := client.CreateChatCompletion(ctx, openai.ChatCompletionNewParams{
-        Model: openai.ChatModel("gpt-5.2"),
-        Messages: []openai.ChatCompletionMessageParamUnion{
-            openai.UserMessage("hello"),
-        },
-    })
-    return err
+func Answer(ctx context.Context, client *uniai.Client, model, prompt string) (string, error) {
+    result, err := client.Chat(ctx,
+        uniai.WithProvider("openai"),
+        uniai.WithModel(model),
+        uniai.WithMessages(uniai.User(prompt)),
+        uniai.WithTemperature(0.7),
+    )
+    if err != nil {
+        return "", err
+    }
+    return result.Text, nil
 }
 ```
 
-### Upgrading to v0.1.96+ (`HTTPError` and `Raw` changes)
+Use your existing provider selection for other routes. Keep the client configuration,
+including the endpoint and credentials.
 
-- **Provider HTTP errors**: Chat Completions (`openai`, OpenAI-compatible providers, `azure`) and OpenAI Responses (`openai_resp`, API-key `openai_codex`, `sakana`) routes return `*uniai.HTTPError` (`*chat.HTTPError`) instead of `*openai.Error` — including errors returned by `chat/openai.Client.CreateChatCompletion`. Update `errors.As(err, &sdkErr)` checks to `errors.As(err, &httpErr)`; see [Provider HTTP errors and migrating off `*openai.Error`](#provider-http-errors-and-migrating-off-openaierror).
-- **`Result.Raw` and `StreamEvent.Raw`**: Direct `Client.Chat` callers receive `encoding/json.RawMessage` (and `[]json.RawMessage` on completed Chat Completions streams) instead of `openai-go` structs (`*openai.ChatCompletion`, `openai.ChatCompletionChunk`, `*responses.Response`, `responses.ResponseStreamEventUnion`); see [`Raw` response payloads and migrating off SDK response types](#raw-response-payloads-and-migrating-off-sdk-response-types). `chat/openai` continues to return `openai.ChatCompletion` from `CreateChatCompletion` and `ToOpenAIResponse`.
+| Removed API | Migration |
+| --- | --- |
+| `New`, `Client.CreateChatCompletion` | Call `(*uniai.Client).Chat` directly. |
+| `ToChatOptions` | Build options from your input. Use `WithMessages`, `WithTools`, `WithToolChoice` and provider-specific options as needed. For Ark, preserve the distinction between `chat.WithMaxCompletionTokens` and `chat.WithMaxTokens`. |
+| `ToOpenAIResponse` | Read `result.Text`, `result.ToolCalls`, `result.Usage` and `result.Choices`. If your HTTP service exposes an SDK-shaped API, map requests and responses in that service. |
+| `AssistantMessageParam` | For a single conversation, append `uniai.AssistantReplayMessages(result)...` to history before tool results. This preserves reasoning and encrypted fields. For multiple choices, replay only the chosen message. |
 
-### Module dependencies and pending sub-module split policy
+Remove unused SDK imports. Keep the SDK dependency if other code uses it.
+After migrating all adapter imports, run these commands in your module.
 
-- **Core package cleanliness**: All core packages (`.`, `chat`, `providers/...`, `subscription/...`), CLI commands (`cmd/...`), and their tests compile without importing `github.com/openai/openai-go/v3`, `github.com/tidwall/*`, Azure SDK, AWS SDK v2, or Smithy packages. Core builds retain only `github.com/coder/websocket` (Realtime speech WebSocket transport), `golang.org/x/net/idna` + `golang.org/x/text` (Gemini Decisions host validation), and `go.yaml.in/yaml/v3` (pricing catalog and CLI configs).
-- **Remaining root `go.mod` requirement**: `chat/openai` is currently kept inside the root `github.com/quailyquaily/uniai` module (no nested `chat/openai/go.mod` or local `replace`). As a consequence, `github.com/openai/openai-go/v3` (along with its `tidwall/*` packages and unimported Azure/AWS/Smithy module-graph entries declared in `openai-go`'s `go.mod`) still appears in a downstream consumer's `go list -m all` graph even when the consumer never imports `github.com/quailyquaily/uniai/chat/openai`, although Go does not compile or link any of those packages unless `chat/openai` is imported.
-- **Pending owner decisions before a separate module split**: Moving `chat/openai` into a separately versioned optional module (`module github.com/quailyquaily/uniai/chat/openai`) is deferred pending owner decisions on (1) approving a separate optional module, (2) establishing a coordinated Git tag and release policy (`chat/openai/vX.Y.Z` alongside root `vX.Y.Z` tags without local `replace` directives), and (3) verifying an external consumer against published versions of both modules.
-- **Adapter tests and dependency audit**: Run the adapter tests alone with `go test ./chat/openai/` (or `(cd chat/openai && go test ./...)` if split into a sub-module later), and run `bash scripts/audit_deps.sh` to verify package/module isolation. See [`docs/dependencies.md`](docs/dependencies.md) for the full module-by-module audit and split procedure.
+```bash
+go get github.com/quailyquaily/uniai@v0.2.0
+go mod tidy
+go test ./...
+```
+
+If you need more time, pin `github.com/quailyquaily/uniai@v0.1.97` until
+you can migrate. For upgrades from before v0.1.96, also review the earlier
+[HTTP error](#provider-http-errors-and-migrating-off-openaierror) and
+[Raw payload](#raw-response-payloads-and-migrating-off-sdk-response-types)
+changes. See [dependencies](docs/dependencies.md) for the module audit.
 
 ## Configuration
 
@@ -1833,7 +1835,6 @@ Run from the module root that contains `go.mod`:
 
 ```bash
 go test ./...
-go test ./chat/openai/
 go vet ./...
 bash scripts/audit_deps.sh
 ```
