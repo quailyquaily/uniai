@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/openai/openai-go/v3/responses"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/jsonmap"
 )
@@ -56,14 +55,14 @@ func TestBuildParamsOpenAICodexDropsUnsupportedFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildParams: %v", err)
 	}
-	if params.Temperature.Valid() {
+	if params.Temperature != nil {
 		t.Fatalf("temperature must be omitted: %#v", params.Temperature)
 	}
-	if params.MaxOutputTokens.Valid() {
+	if params.MaxOutputTokens != nil {
 		t.Fatalf("max_output_tokens must be omitted: %#v", params.MaxOutputTokens)
 	}
-	if params.Reasoning.Effort != "high" {
-		t.Fatalf("reasoning effort = %q, want high", params.Reasoning.Effort)
+	if params.reasoningEffort() != "high" {
+		t.Fatalf("reasoning effort = %q, want high", params.reasoningEffort())
 	}
 
 	payload := marshalResponseParams(t, params)
@@ -241,8 +240,8 @@ func TestBuildParamsOpenAICodexAddsJSONInstructionWhenOnlyInstructionsContainJSO
 	if err != nil {
 		t.Fatalf("buildParams: %v", err)
 	}
-	if got := params.Instructions.Value; got != "Return valid JSON." {
-		t.Fatalf("instructions = %q, want original instructions", got)
+	if params.Instructions == nil || *params.Instructions != "Return valid JSON." {
+		t.Fatalf("instructions = %v, want original instructions", params.Instructions)
 	}
 	items := responsePayloadMessages(t, params)
 	if len(items) != 2 {
@@ -372,7 +371,7 @@ func TestBuildParamsOpenAICodexDoesNotDuplicateJSONInstruction(t *testing.T) {
 	}
 }
 
-func marshalResponseParams(t *testing.T, params responses.ResponseNewParams) map[string]any {
+func marshalResponseParams(t *testing.T, params responseNewParams) map[string]any {
 	t.Helper()
 	data, err := json.Marshal(params)
 	if err != nil {
@@ -385,7 +384,7 @@ func marshalResponseParams(t *testing.T, params responses.ResponseNewParams) map
 	return payload
 }
 
-func responsePayloadMessages(t *testing.T, params responses.ResponseNewParams) []map[string]any {
+func responsePayloadMessages(t *testing.T, params responseNewParams) []map[string]any {
 	t.Helper()
 	payload := marshalResponseParams(t, params)
 	rawItems, ok := payload["input"].([]any)
@@ -403,7 +402,7 @@ func responsePayloadMessages(t *testing.T, params responses.ResponseNewParams) [
 	return items
 }
 
-func responsePayloadFormatType(t *testing.T, params responses.ResponseNewParams) string {
+func responsePayloadFormatType(t *testing.T, params responseNewParams) string {
 	t.Helper()
 	payload := marshalResponseParams(t, params)
 	textConfig, _ := payload["text"].(map[string]any)

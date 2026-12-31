@@ -8,24 +8,25 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
 
-	openai "github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
-	"github.com/openai/openai-go/v3/packages/param"
-	"github.com/openai/openai-go/v3/packages/ssestream"
-	"github.com/openai/openai-go/v3/responses"
-	"github.com/openai/openai-go/v3/shared"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/internal/diag"
 	"github.com/quailyquaily/uniai/internal/httputil"
 	"github.com/quailyquaily/uniai/internal/modelcompat"
-	"github.com/quailyquaily/uniai/internal/oaicompat"
+	"github.com/quailyquaily/uniai/internal/sse"
 	"github.com/quailyquaily/uniai/internal/toolschema"
 	"github.com/quailyquaily/uniai/jsonmap"
 )
+
+const maxPromptCacheKeyCharacters = 64
 
 type Config struct {
 	APIKey       string
@@ -39,40 +40,53 @@ type Config struct {
 }
 
 type Provider struct {
-	client       openai.Client
-	defaultModel string
-	debug        bool
-	openAICodex  bool
+	apiKey                string
+	baseURL               *url.URL
+	defaultModel          string
+	headers               map[string]string
+	httpClient            *http.Client
+	defaultClientMu       sync.Mutex
+	defaultBase           *http.Transport
+	defaultHeaderTimeout  time.Duration
+	defaultClient         *http.Client
+	responseHeaderTimeout time.Duration
+	onRequestClient       func(*http.Client)
+	maxRetries            *int
+	baseRetryDelay        time.Duration
+	debug                 bool
+	openAICodex           bool
 }
 
 func New(cfg Config) (*Provider, error) {
 	if strings.TrimSpace(cfg.APIKey) == "" {
 		return nil, fmt.Errorf("openai api key is required")
 	}
-
-	opts := []option.RequestOption{option.WithAPIKey(cfg.APIKey)}
-	if cfg.BaseURL != "" {
-		opts = append(opts, option.WithBaseURL(cfg.BaseURL))
+	baseURL, err := resolveBaseURL(cfg.BaseURL)
+	if err != nil {
+		return nil, err
 	}
-	if cfg.HTTPClient != nil {
-		opts = append(opts, option.WithHTTPClient(cfg.HTTPClient))
-	}
+	var maxRetries *int
 	if cfg.MaxRetries != nil {
-		opts = append(opts, option.WithMaxRetries(max(*cfg.MaxRetries, 0)))
-	}
-	for key, value := range httputil.CloneHeaders(cfg.Headers) {
-		opts = append(opts, option.WithHeader(key, value))
+		clamped := max(*cfg.MaxRetries, 0)
+		maxRetries = &clamped
 	}
 
 	return &Provider{
-		client:       openai.NewClient(opts...),
+		apiKey:       cfg.APIKey,
+		baseURL:      baseURL,
 		defaultModel: cfg.DefaultModel,
+		headers:      httputil.CloneHeaders(cfg.Headers),
+		httpClient:   cfg.HTTPClient,
+		maxRetries:   maxRetries,
 		debug:        cfg.Debug,
 		openAICodex:  cfg.OpenAICodex,
 	}, nil
 }
 
 func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, error) {
+	if req == nil {
+		return nil, fmt.Errorf("openai responses request is nil")
+	}
 	debugFn := req.Options.DebugFn
 	params, err := buildParams(req, p.defaultModel, p.openAICodex)
 	if err != nil {
@@ -80,29 +94,29 @@ func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, e
 	}
 	diag.LogJSON(p.debug, debugFn, "openai.responses.request", params)
 
-	var requestOpts []option.RequestOption
-	if p.openAICodex && params.PromptCacheKey.Valid() {
+	var perReqHeaders map[string]string
+	if p.openAICodex && params.PromptCacheKey != nil && *params.PromptCacheKey != "" {
 		// Use the normalized request key for both routing headers. Per-request
-		// options override client defaults without changing the shared client.
-		requestOpts = append(requestOpts,
-			option.WithHeader("session-id", params.PromptCacheKey.Value),
-			option.WithHeader("x-client-request-id", params.PromptCacheKey.Value),
-		)
+		// headers override client defaults without changing the shared client.
+		perReqHeaders = map[string]string{
+			"session-id":          *params.PromptCacheKey,
+			"x-client-request-id": *params.PromptCacheKey,
+		}
 	}
 
 	if req.Options.OnStream != nil {
-		result, err := streamChat(ctx, &p.client, params, req.Options.ReasoningDetails, req.Options.OnStream, requestOpts...)
+		result, err := p.streamChat(ctx, params, req.Options.ReasoningDetails, req.Options.OnStream, perReqHeaders)
 		if err != nil {
 			diag.LogError(p.debug, debugFn, "openai.responses.response", err)
-			return nil, oaicompat.WrapHTTPError("openai_resp", err)
+			return nil, err
 		}
 		return result, nil
 	}
 
-	result, raw, err := p.response(ctx, params, req.Options.ReasoningDetails, requestOpts...)
+	result, raw, err := p.response(ctx, params, req.Options.ReasoningDetails, perReqHeaders)
 	if err != nil {
 		diag.LogError(p.debug, debugFn, "openai.responses.response", err)
-		return nil, oaicompat.WrapHTTPError("openai_resp", err)
+		return nil, err
 	}
 	if raw != "" {
 		diag.LogText(p.debug, debugFn, "openai.responses.response", raw)
@@ -113,37 +127,42 @@ func (p *Provider) Chat(ctx context.Context, req *chat.Request) (*chat.Result, e
 	return result, nil
 }
 
-func (p *Provider) response(ctx context.Context, params responses.ResponseNewParams, reasoningDetails bool, requestOpts ...option.RequestOption) (*chat.Result, string, error) {
-	var rawResp *http.Response
-	if err := p.client.Execute(ctx, http.MethodPost, "responses", params, &rawResp, requestOpts...); err != nil {
+func (p *Provider) response(
+	ctx context.Context,
+	params responseNewParams,
+	reasoningDetails bool,
+	perReqHeaders map[string]string,
+) (*chat.Result, string, error) {
+	rawResp, err := p.doPost(ctx, "responses", params, perReqHeaders, false, p.maxAttempts())
+	if err != nil {
 		return nil, "", err
 	}
 	if rawResp == nil || rawResp.Body == nil {
 		return nil, "", fmt.Errorf("openai responses response is empty")
 	}
-	defer rawResp.Body.Close()
 
-	if oaicompat.IsEventStreamContentType(rawResp.Header.Get("Content-Type")) {
-		result, err := streamChatFromResponse(rawResp, reasoningDetails)
+	if isEventStreamContentType(rawResp.Header.Get("Content-Type")) {
+		result, err := consumeResponseStream(ctx, rawResp.Body, reasoningDetails, nil)
 		if isEmptyMissingCompletedStream(err) {
-			result, err = streamChat(ctx, &p.client, params, reasoningDetails, nil, requestOpts...)
+			result, err = p.streamChat(ctx, params, reasoningDetails, nil, perReqHeaders)
 			return result, "", err
 		}
 		return result, "", err
 	}
 
-	data, err := io.ReadAll(rawResp.Body)
+	data, err := readBodyWithContext(ctx, rawResp.Body)
 	if err != nil {
 		return nil, "", err
 	}
-	var resp responses.Response
+	var resp wireResponse
 	if err := json.Unmarshal(data, &resp); err != nil {
 		return nil, string(data), err
 	}
 	if err := responseStatusError(&resp); err != nil {
 		return nil, string(data), err
 	}
-	return toResult(&resp), string(data), nil
+	rawJSON := json.RawMessage(bytes.Clone(bytes.TrimSpace(data)))
+	return toResult(&resp, rawJSON), string(data), nil
 }
 
 var openAIResponsesOptionKeys = map[string]struct{}{
@@ -176,25 +195,25 @@ var openAIResponsesOptionKeys = map[string]struct{}{
 	"verbosity":              {},
 }
 
-func buildParams(req *chat.Request, defaultModel string, openAICodex bool) (responses.ResponseNewParams, error) {
+func buildParams(req *chat.Request, defaultModel string, openAICodex bool) (responseNewParams, error) {
 	model := strings.TrimSpace(req.Model)
 	if model == "" {
 		model = strings.TrimSpace(defaultModel)
 	}
 	if model == "" {
-		return responses.ResponseNewParams{}, fmt.Errorf("model is required")
+		return responseNewParams{}, fmt.Errorf("model is required")
 	}
 	if req.Options.ReasoningBudget != nil && !openAICodex {
-		return responses.ResponseNewParams{}, fmt.Errorf("openai_resp provider does not support reasoning budget tokens; use reasoning effort")
+		return responseNewParams{}, fmt.Errorf("openai_resp provider does not support reasoning budget tokens; use reasoning effort")
 	}
 	if len(req.Options.Stop) > 0 {
-		return responses.ResponseNewParams{}, fmt.Errorf("openai_resp provider does not support stop sequences on the Responses API")
+		return responseNewParams{}, fmt.Errorf("openai_resp provider does not support stop sequences on the Responses API")
 	}
 	if req.Options.PresencePenalty != nil {
-		return responses.ResponseNewParams{}, fmt.Errorf("openai_resp provider does not support presence penalty on the Responses API")
+		return responseNewParams{}, fmt.Errorf("openai_resp provider does not support presence penalty on the Responses API")
 	}
 	if req.Options.FrequencyPenalty != nil {
-		return responses.ResponseNewParams{}, fmt.Errorf("openai_resp provider does not support frequency penalty on the Responses API")
+		return responseNewParams{}, fmt.Errorf("openai_resp provider does not support frequency penalty on the Responses API")
 	}
 	if !openAICodex {
 		var cacheControlErr error
@@ -204,7 +223,7 @@ func buildParams(req *chat.Request, defaultModel string, openAICodex bool) (resp
 			cacheControlErr = chat.ValidateNoScopedCacheControl(req, "openai_resp")
 		}
 		if cacheControlErr != nil {
-			return responses.ResponseNewParams{}, cacheControlErr
+			return responseNewParams{}, cacheControlErr
 		}
 	}
 
@@ -213,74 +232,78 @@ func buildParams(req *chat.Request, defaultModel string, openAICodex bool) (resp
 		opts = filterOpenAICodexOptions(opts)
 	}
 	if err := validateOpenAIResponsesOptions(opts); err != nil {
-		return responses.ResponseNewParams{}, err
+		return responseNewParams{}, err
 	}
 	if err := validateOpenAIResponsesConflicts(req, opts); err != nil {
-		return responses.ResponseNewParams{}, err
+		return responseNewParams{}, err
 	}
 	if opts.HasKey("prompt_cache_options") && modelcompat.OpenAIRejectsPromptCacheOptions(model) {
-		return responses.ResponseNewParams{}, fmt.Errorf("openai model %q does not support prompt_cache_options; use prompt_cache_retention", model)
+		return responseNewParams{}, fmt.Errorf("openai model %q does not support prompt_cache_options; use prompt_cache_retention", model)
 	}
 
-	params := responses.ResponseNewParams{
-		Model: shared.ResponsesModel(model),
+	params := responseNewParams{
+		Model: model,
 	}
 
 	if req.Options.Temperature != nil && !openAICodex {
-		params.Temperature = openai.Float(*req.Options.Temperature)
+		v := *req.Options.Temperature
+		params.Temperature = &v
 	}
 	if req.Options.TopP != nil {
-		params.TopP = openai.Float(*req.Options.TopP)
+		v := *req.Options.TopP
+		params.TopP = &v
 	}
 	if req.Options.MaxTokens != nil && !openAICodex {
-		params.MaxOutputTokens = openai.Int(int64(*req.Options.MaxTokens))
+		v := int64(*req.Options.MaxTokens)
+		params.MaxOutputTokens = &v
 	}
 	if req.Options.User != nil {
-		params.User = openai.String(*req.Options.User)
+		v := *req.Options.User
+		params.User = &v
 	}
 
 	if err := applyRawRootOptions(&params, opts); err != nil {
-		return responses.ResponseNewParams{}, err
+		return responseNewParams{}, err
 	}
 
 	if opts.HasKey("reasoning") {
-		reasoning, err := decodeJSONValue[shared.ReasoningParam](opts["reasoning"])
+		reasoning, err := decodeReasoningParam(opts["reasoning"])
 		if err != nil {
-			return responses.ResponseNewParams{}, fmt.Errorf("openai reasoning: %w", err)
+			return responseNewParams{}, fmt.Errorf("openai reasoning: %w", err)
 		}
 		params.Reasoning = reasoning
 	} else if req.Options.ReasoningEffort != nil || req.Options.ReasoningDetails {
-		reasoning := shared.ReasoningParam{}
+		reasoning := &responseReasoningParam{}
 		if req.Options.ReasoningEffort != nil {
-			reasoning.Effort = shared.ReasoningEffort(*req.Options.ReasoningEffort)
+			reasoning.Effort = string(*req.Options.ReasoningEffort)
 		}
 		if req.Options.ReasoningDetails && !modelcompat.ResponsesOmitsReasoningSummary(model) {
-			reasoning.Summary = shared.ReasoningSummaryAuto
+			reasoning.Summary = "auto"
 		}
 		if reasoning.Effort != "" || reasoning.Summary != "" {
 			params.Reasoning = reasoning
 		}
 	}
-	if !modelcompat.OpenAIReasoningEffortSupported(model, string(params.Reasoning.Effort)) {
-		return responses.ResponseNewParams{}, fmt.Errorf("openai model %q does not support reasoning effort %q", model, params.Reasoning.Effort)
+	if !modelcompat.OpenAIReasoningEffortSupported(model, params.reasoningEffort()) {
+		return responseNewParams{}, fmt.Errorf("openai model %q does not support reasoning effort %q", model, params.reasoningEffort())
 	}
-	if !modelcompat.OpenAIReasoningModeSupported(model, string(params.Reasoning.Mode)) {
-		return responses.ResponseNewParams{}, fmt.Errorf("openai model %q does not support reasoning mode %q", model, params.Reasoning.Mode)
+	if !modelcompat.OpenAIReasoningModeSupported(model, params.reasoningMode()) {
+		return responseNewParams{}, fmt.Errorf("openai model %q does not support reasoning mode %q", model, params.reasoningMode())
 	}
-	if !modelcompat.OpenAIReasoningContextSupported(model, string(params.Reasoning.Context)) {
-		return responses.ResponseNewParams{}, fmt.Errorf("openai model %q does not support reasoning context %q", model, params.Reasoning.Context)
+	if !modelcompat.OpenAIReasoningContextSupported(model, params.reasoningContext()) {
+		return responseNewParams{}, fmt.Errorf("openai model %q does not support reasoning context %q", model, params.reasoningContext())
 	}
 
 	if opts.HasKey("text") {
-		text, err := decodeJSONValue[responses.ResponseTextConfigParam](opts["text"])
+		text, err := decodeTextConfigParam(opts["text"])
 		if err != nil {
-			return responses.ResponseNewParams{}, fmt.Errorf("openai text: %w", err)
+			return responseNewParams{}, fmt.Errorf("openai text: %w", err)
 		}
 		params.Text = text
 	} else {
 		text, hasText, err := buildTextConfig(opts)
 		if err != nil {
-			return responses.ResponseNewParams{}, err
+			return responseNewParams{}, err
 		}
 		if hasText {
 			params.Text = text
@@ -290,76 +313,66 @@ func buildParams(req *chat.Request, defaultModel string, openAICodex bool) (resp
 	if opts.HasKey("input") {
 		data, err := json.Marshal(opts["input"])
 		if err != nil {
-			return responses.ResponseNewParams{}, fmt.Errorf("openai input: %w", err)
+			return responseNewParams{}, fmt.Errorf("openai input: %w", err)
 		}
-		hasPromptCacheBreakpoint := false
 		if openAICodex {
 			data, err = removePromptCacheBreakpoints(data)
 			if err != nil {
-				return responses.ResponseNewParams{}, err
+				return responseNewParams{}, err
 			}
 		} else {
-			hasPromptCacheBreakpoint, err = validatePromptCacheBreakpoints(data)
+			hasPromptCacheBreakpoint, err := validatePromptCacheBreakpoints(data)
 			if err != nil {
-				return responses.ResponseNewParams{}, err
+				return responseNewParams{}, err
 			}
 			if hasPromptCacheBreakpoint && !modelcompat.OpenAIUsesPromptCacheOptions(model) {
-				return responses.ResponseNewParams{}, fmt.Errorf("openai model %q does not support prompt_cache_breakpoint", model)
+				return responseNewParams{}, fmt.Errorf("openai model %q does not support prompt_cache_breakpoint", model)
 			}
 		}
-		var input responses.ResponseNewParamsInputUnion
-		if err := json.Unmarshal(data, &input); err == nil {
-			params.Input = input
-		} else {
-			// openai-go can marshal valid easy-message input items without a
-			// type field but cannot unmarshal them back into this union.
-			params.Input = param.Override[responses.ResponseNewParamsInputUnion](json.RawMessage(data))
-		}
+		params.Input = json.RawMessage(bytes.Clone(bytes.TrimSpace(data)))
 	} else {
 		input, err := buildInputFromMessages(req.Messages, !openAICodex)
 		if err != nil {
-			return responses.ResponseNewParams{}, err
+			return responseNewParams{}, err
 		}
 		params.Input = input
 	}
 	if openAICodex {
 		if err := ensureOpenAICodexJSONInput(&params); err != nil {
-			return responses.ResponseNewParams{}, err
+			return responseNewParams{}, err
 		}
 	}
 
 	rawTools, err := decodeRawTools(opts)
 	if err != nil {
-		return responses.ResponseNewParams{}, err
+		return responseNewParams{}, err
 	}
 	compatTools, err := buildFunctionTools(req.Tools)
 	if err != nil {
-		return responses.ResponseNewParams{}, err
+		return responseNewParams{}, err
 	}
 	if len(rawTools)+len(compatTools) > 0 {
 		params.Tools = append(rawTools, compatTools...)
 	}
 
 	if opts.HasKey("tool_choice") {
-		choice, err := decodeJSONValue[responses.ResponseNewParamsToolChoiceUnion](opts["tool_choice"])
+		choice, err := decodeRawToolChoiceParam(opts["tool_choice"])
 		if err != nil {
-			return responses.ResponseNewParams{}, fmt.Errorf("openai tool_choice: %w", err)
+			return responseNewParams{}, fmt.Errorf("openai tool_choice: %w", err)
 		}
 		params.ToolChoice = choice
 	} else if req.ToolChoice != nil {
 		params.ToolChoice, err = buildToolChoice(*req.ToolChoice)
 		if err != nil {
-			return responses.ResponseNewParams{}, err
+			return responseNewParams{}, err
 		}
 	}
-	if modelcompat.IsMuse(model) && !param.IsOmitted(params.ToolChoice) &&
-		!(params.ToolChoice.OfToolChoiceMode.Valid() && params.ToolChoice.OfToolChoiceMode.Value == responses.ToolChoiceOptionsAuto) {
+	if modelcompat.IsMuse(model) && params.ToolChoice != nil && !params.ToolChoice.isAuto() {
 		// Meta accepts only tool_choice auto on the Responses API too.
-		return responses.ResponseNewParams{}, fmt.Errorf("meta model %q supports only tool choice auto", model)
+		return responseNewParams{}, fmt.Errorf("meta model %q supports only tool choice auto", model)
 	}
-	if modelcompat.IsMiniMaxM3OrLater(model) && !param.IsOmitted(params.ToolChoice) &&
-		!(params.ToolChoice.OfToolChoiceMode.Valid() && params.ToolChoice.OfToolChoiceMode.Value == responses.ToolChoiceOptionsAuto) {
-		return responses.ResponseNewParams{}, fmt.Errorf("minimax model %q supports only tool choice auto", model)
+	if modelcompat.IsMiniMaxM3OrLater(model) && params.ToolChoice != nil && !params.ToolChoice.isAuto() {
+		return responseNewParams{}, fmt.Errorf("minimax model %q supports only tool choice auto", model)
 	}
 
 	applyModelParameterOverlay(&params, opts.HasKey("prompt_cache_options"))
@@ -367,7 +380,7 @@ func buildParams(req *chat.Request, defaultModel string, openAICodex bool) (resp
 		// Model defaults may add cache retention when a cache key is present,
 		// but Codex does not accept either TTL option.
 		params.PromptCacheRetention = ""
-		params.PromptCacheOptions = responses.ResponseNewParamsPromptCacheOptions{}
+		params.PromptCacheOptions = nil
 	}
 	return params, nil
 }
@@ -425,21 +438,13 @@ func removePromptCacheBreakpoints(data []byte) ([]byte, error) {
 	return cleaned, nil
 }
 
-func ensureOpenAICodexJSONInput(params *responses.ResponseNewParams) error {
-	if params == nil {
-		return nil
-	}
-	formatType := params.Text.Format.GetType()
-	if formatType == nil || *formatType != "json_object" {
+func ensureOpenAICodexJSONInput(params *responseNewParams) error {
+	if params == nil || params.Text.formatType() != "json_object" {
 		return nil
 	}
 
-	data, err := json.Marshal(params.Input)
-	if err != nil {
-		return fmt.Errorf("openai input: %w", err)
-	}
 	var input any
-	if err := json.Unmarshal(data, &input); err != nil {
+	if err := json.Unmarshal(params.Input, &input); err != nil {
 		return fmt.Errorf("openai input: %w", err)
 	}
 	hasJSON := false
@@ -476,11 +481,11 @@ func ensureOpenAICodexJSONInput(params *responses.ResponseNewParams) error {
 	default:
 		return fmt.Errorf("openai input must be a string or array")
 	}
-	data, err = json.Marshal(items)
+	data, err := json.Marshal(items)
 	if err != nil {
 		return fmt.Errorf("openai input: %w", err)
 	}
-	params.Input = param.Override[responses.ResponseNewParamsInputUnion](json.RawMessage(data))
+	params.Input = json.RawMessage(data)
 	return nil
 }
 
@@ -567,39 +572,42 @@ func validatePromptCacheBreakpoints(data []byte) (bool, error) {
 	return found, nil
 }
 
-func applyModelParameterOverlay(params *responses.ResponseNewParams, hasPromptCacheOptions bool) {
+func applyModelParameterOverlay(params *responseNewParams, hasPromptCacheOptions bool) {
 	if params == nil {
 		return
 	}
-	model := string(params.Model)
-	reasoningRequested := params.Reasoning.Effort != "" ||
+	model := params.Model
+	reasoningRequested := params.Reasoning != nil && (params.Reasoning.Effort != "" ||
 		params.Reasoning.Summary != "" ||
 		params.Reasoning.GenerateSummary != "" ||
 		params.Reasoning.Mode != "" ||
-		params.Reasoning.Context != ""
-	dropSampling := modelcompat.OpenAIDropsSampling(model, string(params.Reasoning.Effort), reasoningRequested)
+		params.Reasoning.Context != "")
+	dropSampling := modelcompat.OpenAIDropsSampling(model, params.reasoningEffort(), reasoningRequested)
 	if modelcompat.IsGemini4(model) {
-		params.Temperature = param.Opt[float64]{}
-		params.TopP = param.Opt[float64]{}
+		params.Temperature = nil
+		params.TopP = nil
 	}
 	if modelcompat.KimiUsesFixedSampling(model) || modelcompat.IsMiniMaxM3OrLater(model) || dropSampling {
-		params.Temperature = param.Opt[float64]{}
-		params.TopP = param.Opt[float64]{}
-		params.TopLogprobs = param.Opt[int64]{}
+		params.Temperature = nil
+		params.TopP = nil
+		params.TopLogprobs = nil
 	}
 	if (modelcompat.IsGPT6(model) || modelcompat.IsGPT62(model) || modelcompat.IsGPT63(model)) && dropSampling {
-		params.Include = slices.DeleteFunc(params.Include, func(item responses.ResponseIncludable) bool {
+		params.Include = slices.DeleteFunc(params.Include, func(item string) bool {
 			return item == "message.output_text.logprobs"
 		})
 	}
 	if modelcompat.OpenAIRequires24hPromptCacheRetention(model) {
-		if params.PromptCacheKey.Valid() || params.PromptCacheRetention != "" {
-			params.PromptCacheRetention = responses.ResponseNewParamsPromptCacheRetention24h
+		if (params.PromptCacheKey != nil && *params.PromptCacheKey != "") || params.PromptCacheRetention != "" {
+			params.PromptCacheRetention = "24h"
 		}
 	}
 	if modelcompat.OpenAIUsesPromptCacheOptions(model) {
 		if !hasPromptCacheOptions && params.PromptCacheRetention != "" {
-			params.PromptCacheOptions.Ttl = "30m"
+			if params.PromptCacheOptions == nil {
+				params.PromptCacheOptions = &responsePromptCacheOptions{}
+			}
+			params.PromptCacheOptions.TTL = "30m"
 		}
 		params.PromptCacheRetention = ""
 	}
@@ -644,7 +652,7 @@ func validateOpenAIResponsesConflicts(req *chat.Request, opts jsonmap.JSONMap) e
 	return nil
 }
 
-func applyRawRootOptions(params *responses.ResponseNewParams, opts jsonmap.JSONMap) error {
+func applyRawRootOptions(params *responseNewParams, opts jsonmap.JSONMap) error {
 	if params == nil || len(opts) == 0 {
 		return nil
 	}
@@ -653,20 +661,21 @@ func applyRawRootOptions(params *responses.ResponseNewParams, opts jsonmap.JSONM
 		if err != nil {
 			return err
 		}
-		params.SetExtraFields(map[string]any{"access_programs": accessPrograms})
+		params.AccessPrograms = accessPrograms
 	}
 	if opts.HasKey("background") {
-		params.Background = openai.Bool(opts.GetBool("background"))
+		v := opts.GetBool("background")
+		params.Background = &v
 	}
 	if opts.HasKey("conversation") {
-		conversation, err := decodeJSONValue[responses.ResponseNewParamsConversationUnion](opts["conversation"])
+		conversation, err := marshalValidatedStringOrObject(opts["conversation"])
 		if err != nil {
 			return fmt.Errorf("openai conversation: %w", err)
 		}
 		params.Conversation = conversation
 	}
 	if opts.HasKey("include") {
-		include, err := decodeJSONValue[[]responses.ResponseIncludable](opts["include"])
+		include, err := decodeJSONValue[[]string](opts["include"])
 		if err != nil {
 			return fmt.Errorf("openai include: %w", err)
 		}
@@ -674,31 +683,32 @@ func applyRawRootOptions(params *responses.ResponseNewParams, opts jsonmap.JSONM
 	}
 	if opts.HasKey("instructions") {
 		if val := strings.TrimSpace(opts.GetString("instructions")); val != "" {
-			params.Instructions = openai.String(val)
+			params.Instructions = &val
 		}
 	}
 	if opts.HasKey("max_tool_calls") {
-		val, ok := oaicompat.ToInt64(opts["max_tool_calls"])
+		val, ok := toInt64(opts["max_tool_calls"])
 		if !ok {
 			return fmt.Errorf("openai max_tool_calls must be numeric")
 		}
-		params.MaxToolCalls = openai.Int(val)
+		params.MaxToolCalls = &val
 	}
 	if opts.HasKey("metadata") {
-		if meta := oaicompat.ParseStringMap(opts["metadata"]); len(meta) > 0 {
-			params.Metadata = shared.Metadata(meta)
+		if meta := parseStringMap(opts["metadata"]); len(meta) > 0 {
+			params.Metadata = meta
 		}
 	}
 	if opts.HasKey("parallel_tool_calls") {
-		params.ParallelToolCalls = openai.Bool(opts.GetBool("parallel_tool_calls"))
+		v := opts.GetBool("parallel_tool_calls")
+		params.ParallelToolCalls = &v
 	}
 	if opts.HasKey("previous_response_id") {
 		if val := strings.TrimSpace(opts.GetString("previous_response_id")); val != "" {
-			params.PreviousResponseID = openai.String(val)
+			params.PreviousResponseID = &val
 		}
 	}
 	if opts.HasKey("prompt") {
-		prompt, err := decodeJSONValue[responses.ResponsePromptParam](opts["prompt"])
+		prompt, err := marshalValidatedJSONObject(opts["prompt"])
 		if err != nil {
 			return fmt.Errorf("openai prompt: %w", err)
 		}
@@ -706,65 +716,154 @@ func applyRawRootOptions(params *responses.ResponseNewParams, opts jsonmap.JSONM
 	}
 	if opts.HasKey("prompt_cache_key") {
 		if val := strings.TrimSpace(opts.GetString("prompt_cache_key")); val != "" {
-			if err := oaicompat.ValidatePromptCacheKey(val); err != nil {
+			if err := validatePromptCacheKey(val); err != nil {
 				return err
 			}
-			params.PromptCacheKey = openai.String(val)
+			params.PromptCacheKey = &val
 		}
 	}
 	if opts.HasKey("prompt_cache_retention") {
 		if val := strings.TrimSpace(opts.GetString("prompt_cache_retention")); val != "" {
-			params.PromptCacheRetention = responses.ResponseNewParamsPromptCacheRetention(val)
+			params.PromptCacheRetention = val
 		}
 	}
 	if opts.HasKey("prompt_cache_options") {
-		options, err := oaicompat.ParsePromptCacheOptions(opts["prompt_cache_options"], string(params.Model))
+		options, err := parsePromptCacheOptions(opts["prompt_cache_options"], params.Model)
 		if err != nil {
 			return err
 		}
-		params.PromptCacheOptions = responses.ResponseNewParamsPromptCacheOptions{
-			Mode: options.Mode,
-			Ttl:  options.TTL,
-		}
+		params.PromptCacheOptions = &options
 	}
 	if opts.HasKey("safety_identifier") {
 		if val := strings.TrimSpace(opts.GetString("safety_identifier")); val != "" {
-			params.SafetyIdentifier = openai.String(val)
+			params.SafetyIdentifier = &val
 		}
 	}
 	if opts.HasKey("service_tier") {
 		if val := strings.TrimSpace(opts.GetString("service_tier")); val != "" {
-			params.ServiceTier = responses.ResponseNewParamsServiceTier(val)
+			params.ServiceTier = val
 		}
 	}
 	if opts.HasKey("store") {
-		params.Store = openai.Bool(opts.GetBool("store"))
+		v := opts.GetBool("store")
+		params.Store = &v
 	}
 	if opts.HasKey("stream_options") {
-		streamOptions, err := decodeJSONValue[responses.ResponseNewParamsStreamOptions](opts["stream_options"])
+		streamOptions, err := marshalValidatedJSONObject(opts["stream_options"])
 		if err != nil {
 			return fmt.Errorf("openai stream_options: %w", err)
 		}
 		params.StreamOptions = streamOptions
 	}
 	if opts.HasKey("top_logprobs") {
-		val, ok := oaicompat.ToInt64(opts["top_logprobs"])
+		val, ok := toInt64(opts["top_logprobs"])
 		if !ok {
 			return fmt.Errorf("openai top_logprobs must be numeric")
 		}
-		params.TopLogprobs = openai.Int(val)
+		params.TopLogprobs = &val
 	}
 	if opts.HasKey("truncation") {
 		if val := strings.TrimSpace(opts.GetString("truncation")); val != "" {
-			params.Truncation = responses.ResponseNewParamsTruncation(val)
+			params.Truncation = val
 		}
 	}
 	if opts.HasKey("user") {
 		if val := strings.TrimSpace(opts.GetString("user")); val != "" {
-			params.User = openai.String(val)
+			params.User = &val
 		}
 	}
 	return nil
+}
+
+func validatePromptCacheKey(value string) error {
+	length := utf8.RuneCountInString(value)
+	if length > maxPromptCacheKeyCharacters {
+		return fmt.Errorf(
+			"openai prompt_cache_key must not exceed %d characters (got %d)",
+			maxPromptCacheKeyCharacters,
+			length,
+		)
+	}
+	return nil
+}
+
+func parsePromptCacheOptions(value any, model string) (responsePromptCacheOptions, error) {
+	var options responsePromptCacheOptions
+	if value == nil {
+		return options, fmt.Errorf("prompt_cache_options must be an object")
+	}
+	data, err := json.Marshal(value)
+	if err != nil {
+		return options, fmt.Errorf("prompt_cache_options must be an object: %w", err)
+	}
+	if err := json.Unmarshal(data, &options); err != nil {
+		return options, fmt.Errorf("prompt_cache_options must be an object: %w", err)
+	}
+
+	options.Mode = strings.ToLower(strings.TrimSpace(options.Mode))
+	options.TTL = strings.ToLower(strings.TrimSpace(options.TTL))
+	if modelcompat.IsKimiK3(model) {
+		if options.Mode != "" && options.Mode != "implicit" {
+			return responsePromptCacheOptions{}, fmt.Errorf("Kimi prompt_cache_options.mode must be implicit, got %q", options.Mode)
+		}
+		if options.TTL != "" && options.TTL != "5m" && options.TTL != "1h" {
+			return responsePromptCacheOptions{}, fmt.Errorf("Kimi prompt_cache_options.ttl must be 5m or 1h, got %q", options.TTL)
+		}
+		return options, nil
+	}
+	switch options.Mode {
+	case "", "implicit", "explicit":
+	default:
+		return responsePromptCacheOptions{}, fmt.Errorf("prompt_cache_options.mode must be implicit or explicit, got %q", options.Mode)
+	}
+	switch options.TTL {
+	case "", "30m":
+	default:
+		return responsePromptCacheOptions{}, fmt.Errorf("prompt_cache_options.ttl must be 30m, got %q", options.TTL)
+	}
+	return options, nil
+}
+
+func parseStringMap(value any) map[string]string {
+	out := map[string]string{}
+	switch m := value.(type) {
+	case map[string]any:
+		for k, v := range m {
+			out[k] = fmt.Sprint(v)
+		}
+	case jsonmap.JSONMap:
+		for k, v := range m {
+			out[k] = fmt.Sprint(v)
+		}
+	case map[string]string:
+		for k, v := range m {
+			out[k] = v
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func toInt64(value any) (int64, bool) {
+	switch v := value.(type) {
+	case int:
+		return int64(v), true
+	case int64:
+		return v, true
+	case float64:
+		return int64(v), true
+	case json.Number:
+		if val, err := v.Int64(); err == nil {
+			return val, true
+		}
+	case string:
+		if val, err := strconv.ParseInt(v, 10, 64); err == nil {
+			return val, true
+		}
+	}
+	return 0, false
 }
 
 // parseOpenAIAccessPrograms validates and clones the Responses API
@@ -831,28 +930,31 @@ func parseOpenAIAccessPrograms(raw any) (map[string]any, error) {
 	return cloned, nil
 }
 
-func buildTextConfig(opts jsonmap.JSONMap) (responses.ResponseTextConfigParam, bool, error) {
-	cfg := responses.ResponseTextConfigParam{}
+func buildTextConfig(opts jsonmap.JSONMap) (*responseTextConfigParam, bool, error) {
+	cfg := &responseTextConfigParam{}
 	hasText := false
 
 	if opts.HasKey("verbosity") {
 		val := strings.TrimSpace(opts.GetString("verbosity"))
 		if val != "" {
-			cfg.Verbosity = responses.ResponseTextConfigVerbosity(val)
+			cfg.Verbosity = val
 			hasText = true
 		}
 	}
 	if opts.HasKey("response_format") {
-		if err := applyResponseFormat(&cfg, opts["response_format"]); err != nil {
-			return responses.ResponseTextConfigParam{}, false, err
+		if err := applyResponseFormat(cfg, opts["response_format"]); err != nil {
+			return nil, false, err
 		}
 		hasText = true
 	}
 
-	return cfg, hasText, nil
+	if !hasText {
+		return nil, false, nil
+	}
+	return cfg, true, nil
 }
 
-func applyResponseFormat(cfg *responses.ResponseTextConfigParam, value any) error {
+func applyResponseFormat(cfg *responseTextConfigParam, value any) error {
 	switch v := value.(type) {
 	case string:
 		return setResponseFormatByType(cfg, v, nil)
@@ -865,7 +967,7 @@ func applyResponseFormat(cfg *responses.ResponseTextConfigParam, value any) erro
 	}
 }
 
-func setResponseFormatByType(cfg *responses.ResponseTextConfigParam, typeName string, payload map[string]any) error {
+func setResponseFormatByType(cfg *responseTextConfigParam, typeName string, payload map[string]any) error {
 	if cfg == nil {
 		return nil
 	}
@@ -878,14 +980,10 @@ func setResponseFormatByType(cfg *responses.ResponseTextConfigParam, typeName st
 
 	switch typ {
 	case "text":
-		cfg.Format = responses.ResponseFormatTextConfigUnionParam{
-			OfText: &shared.ResponseFormatTextParam{Type: "text"},
-		}
+		cfg.Format = &responseTextFormatParam{Type: "text"}
 		return nil
 	case "json_object":
-		cfg.Format = responses.ResponseFormatTextConfigUnionParam{
-			OfJSONObject: &shared.ResponseFormatJSONObjectParam{Type: "json_object"},
-		}
+		cfg.Format = &responseTextFormatParam{Type: "json_object"}
 		return nil
 	case "json_schema":
 		schemaPayload := payload
@@ -907,7 +1005,8 @@ func setResponseFormatByType(cfg *responses.ResponseTextConfigParam, typeName st
 		if name == "" {
 			return fmt.Errorf("openai response_format json_schema requires name")
 		}
-		out := responses.ResponseFormatTextJSONSchemaConfigParam{
+		out := &responseTextFormatParam{
+			Type:   "json_schema",
 			Name:   name,
 			Schema: map[string]any{},
 		}
@@ -917,36 +1016,62 @@ func setResponseFormatByType(cfg *responses.ResponseTextConfigParam, typeName st
 			out.Schema = map[string]any(schema)
 		}
 		if raw, ok := schemaPayload["strict"].(bool); ok {
-			out.Strict = openai.Bool(raw)
+			v := raw
+			out.Strict = &v
 		}
 		if raw, ok := schemaPayload["description"].(string); ok && strings.TrimSpace(raw) != "" {
-			out.Description = openai.String(raw)
+			v := raw
+			out.Description = &v
 		}
-		cfg.Format = responses.ResponseFormatTextConfigUnionParam{
-			OfJSONSchema: &out,
-		}
+		cfg.Format = out
 		return nil
 	default:
 		return fmt.Errorf("openai response_format type %q is not supported on openai_resp", typ)
 	}
 }
 
-func decodeRawTools(opts jsonmap.JSONMap) ([]responses.ToolUnionParam, error) {
+func decodeRawTools(opts jsonmap.JSONMap) ([]responseToolParam, error) {
 	if !opts.HasKey("tools") {
 		return nil, nil
 	}
-	tools, err := decodeJSONValue[[]responses.ToolUnionParam](opts["tools"])
+	data, err := json.Marshal(opts["tools"])
 	if err != nil {
 		return nil, fmt.Errorf("openai tools: %w", err)
 	}
-	if len(tools) == 0 {
+	var rawItems []json.RawMessage
+	if err := json.Unmarshal(data, &rawItems); err != nil {
+		return nil, fmt.Errorf("openai tools: %w", err)
+	}
+	if len(rawItems) == 0 {
 		return nil, nil
 	}
-	return tools, nil
+	out := make([]responseToolParam, 0, len(rawItems))
+	for _, rawItem := range rawItems {
+		trimmed := bytes.TrimSpace(rawItem)
+		if len(trimmed) == 0 || trimmed[0] != '{' {
+			return nil, fmt.Errorf("openai tools: each tool must be a JSON object")
+		}
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(trimmed, &obj); err != nil {
+			return nil, fmt.Errorf("openai tools: %w", err)
+		}
+		item := responseToolParam{raw: json.RawMessage(bytes.Clone(trimmed))}
+		var head struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(trimmed, &head) == nil && head.Type == "function" {
+			var fn responseFunctionToolParam
+			if json.Unmarshal(trimmed, &fn) == nil {
+				item.Function = &fn
+			}
+		}
+		out = append(out, item)
+	}
+	return out, nil
 }
 
-func buildFunctionTools(tools []chat.Tool) ([]responses.ToolUnionParam, error) {
-	out := make([]responses.ToolUnionParam, 0, len(tools))
+func buildFunctionTools(tools []chat.Tool) ([]responseToolParam, error) {
+	out := make([]responseToolParam, 0, len(tools))
 	for _, tool := range tools {
 		if tool.Type != "function" {
 			continue
@@ -965,23 +1090,23 @@ func buildFunctionTools(tools []chat.Tool) ([]responses.ToolUnionParam, error) {
 				normalizeOpenAIStrictSchema(params)
 			}
 		}
-		fn := responses.FunctionToolParam{
+		// Responses API treats omitted strict as provider-default strict mode.
+		// Default to false here so uniai preserves ordinary JSON Schema semantics
+		// unless the caller explicitly opts into strict validation.
+		strict := false
+		if tool.Function.Strict != nil {
+			strict = *tool.Function.Strict
+		}
+		fn := &responseFunctionToolParam{
+			Type:       "function",
 			Name:       name,
 			Parameters: params,
-			// Responses API treats omitted strict as provider-default strict mode.
-			// Default to false here so uniai preserves ordinary JSON Schema semantics
-			// unless the caller explicitly opts into strict validation.
-			Strict: openai.Bool(false),
-		}
-		if tool.Function.Strict != nil {
-			fn.Strict = openai.Bool(*tool.Function.Strict)
+			Strict:     &strict,
 		}
 		if desc := strings.TrimSpace(tool.Function.Description); desc != "" {
-			fn.Description = openai.String(desc)
+			fn.Description = &desc
 		}
-		out = append(out, responses.ToolUnionParam{
-			OfFunction: &fn,
-		})
+		out = append(out, responseToolParam{Function: fn})
 	}
 	if len(out) == 0 {
 		return nil, nil
@@ -1049,87 +1174,87 @@ func isObjectSchema(node map[string]any) bool {
 	return hasProps
 }
 
-func buildToolChoice(choice chat.ToolChoice) (responses.ResponseNewParamsToolChoiceUnion, error) {
+func buildToolChoice(choice chat.ToolChoice) (*responseToolChoiceParam, error) {
 	switch strings.ToLower(strings.TrimSpace(choice.Mode)) {
 	case "", "auto":
-		return responses.ResponseNewParamsToolChoiceUnion{
-			OfToolChoiceMode: openai.Opt(responses.ToolChoiceOptionsAuto),
-		}, nil
+		return &responseToolChoiceParam{Mode: "auto"}, nil
 	case "none":
-		return responses.ResponseNewParamsToolChoiceUnion{
-			OfToolChoiceMode: openai.Opt(responses.ToolChoiceOptionsNone),
-		}, nil
+		return &responseToolChoiceParam{Mode: "none"}, nil
 	case "required":
-		return responses.ResponseNewParamsToolChoiceUnion{
-			OfToolChoiceMode: openai.Opt(responses.ToolChoiceOptionsRequired),
-		}, nil
+		return &responseToolChoiceParam{Mode: "required"}, nil
 	case "function":
 		name := strings.TrimSpace(choice.FunctionName)
 		if name == "" {
-			return responses.ResponseNewParamsToolChoiceUnion{}, fmt.Errorf("tool_choice function_name is required when mode=function")
+			return nil, fmt.Errorf("tool_choice function_name is required when mode=function")
 		}
-		return responses.ResponseNewParamsToolChoiceUnion{
-			OfFunctionTool: &responses.ToolChoiceFunctionParam{Name: name},
-		}, nil
+		return &responseToolChoiceParam{FunctionName: name}, nil
 	default:
-		return responses.ResponseNewParamsToolChoiceUnion{}, fmt.Errorf("unsupported tool choice mode %q", choice.Mode)
+		return nil, fmt.Errorf("unsupported tool choice mode %q", choice.Mode)
 	}
 }
 
-func buildInputFromMessages(messages []chat.Message, promptCacheBreakpoints bool) (responses.ResponseNewParamsInputUnion, error) {
-	items := make([]responses.ResponseInputItemUnionParam, 0, len(messages))
+func buildInputFromMessages(messages []chat.Message, promptCacheBreakpoints bool) (json.RawMessage, error) {
+	items := make([]any, 0, len(messages))
 	autoID := 0
 
 	for _, msg := range messages {
 		if strings.TrimSpace(msg.Name) != "" {
-			return responses.ResponseNewParamsInputUnion{}, fmt.Errorf("openai_resp provider does not support message names")
+			return nil, fmt.Errorf("openai_resp provider does not support message names")
 		}
 		if msg.Role != chat.RoleAssistant && len(msg.ToolCalls) > 0 {
-			return responses.ResponseNewParamsInputUnion{}, fmt.Errorf("role %q does not support tool calls", msg.Role)
+			return nil, fmt.Errorf("role %q does not support tool calls", msg.Role)
 		}
 
 		switch msg.Role {
 		case chat.RoleUser:
 			content, ok, err := buildUserInputContent(msg, promptCacheBreakpoints)
 			if err != nil {
-				return responses.ResponseNewParamsInputUnion{}, fmt.Errorf("role %q: %w", msg.Role, err)
+				return nil, fmt.Errorf("role %q: %w", msg.Role, err)
 			}
 			if !ok {
 				continue
 			}
-			items = append(items, responses.ResponseInputItemParamOfMessage(content, responses.EasyInputMessageRoleUser))
+			items = append(items, responseEasyMessageParam{
+				Role:    chat.RoleUser,
+				Content: content,
+			})
 		case chat.RoleSystem, chat.RoleAssistant:
-			var content responses.ResponseInputMessageContentListParam
+			var content []any
 			if promptCacheBreakpoints {
 				var err error
 				content, err = buildCachedTextInputContent(msg)
 				if err != nil {
-					return responses.ResponseNewParamsInputUnion{}, fmt.Errorf("role %q: %w", msg.Role, err)
+					return nil, fmt.Errorf("role %q: %w", msg.Role, err)
 				}
 			}
-			role := responses.EasyInputMessageRole(msg.Role)
 			if content != nil {
-				items = append(items, responses.ResponseInputItemParamOfMessage(content, role))
+				items = append(items, responseEasyMessageParam{
+					Role:    msg.Role,
+					Content: content,
+				})
 			} else {
 				text, err := chat.MessageText(msg)
 				if err != nil {
-					return responses.ResponseNewParamsInputUnion{}, fmt.Errorf("role %q: %w", msg.Role, err)
+					return nil, fmt.Errorf("role %q: %w", msg.Role, err)
 				}
 				if strings.TrimSpace(text) != "" {
-					items = append(items, responses.ResponseInputItemParamOfMessage(text, role))
+					items = append(items, responseEasyMessageParam{
+						Role:    msg.Role,
+						Content: text,
+					})
 				}
 			}
 			for _, call := range msg.ToolCalls {
 				name := strings.TrimSpace(call.Function.Name)
 				if name == "" {
-					return responses.ResponseNewParamsInputUnion{}, fmt.Errorf("assistant tool call name is required")
+					return nil, fmt.Errorf("assistant tool call name is required")
 				}
 				callType := strings.ToLower(strings.TrimSpace(call.Type))
 				if callType == "" {
 					callType = "function"
 				}
 				if callType != "function" {
-					return responses.ResponseNewParamsInputUnion{}, fmt.Errorf("unsupported assistant tool call type %q", call.Type)
+					return nil, fmt.Errorf("unsupported assistant tool call type %q", call.Type)
 				}
 				callID := strings.TrimSpace(call.ID)
 				if callID == "" {
@@ -1140,33 +1265,44 @@ func buildInputFromMessages(messages []chat.Message, promptCacheBreakpoints bool
 				if args == "" {
 					args = "{}"
 				}
-				items = append(items, responses.ResponseInputItemParamOfFunctionCall(args, callID, name))
+				items = append(items, responseFunctionCallInputParam{
+					Type:      "function_call",
+					CallID:    callID,
+					Name:      name,
+					Arguments: args,
+				})
 			}
 		case chat.RoleTool:
 			callID := strings.TrimSpace(msg.ToolCallID)
 			if callID == "" {
-				return responses.ResponseNewParamsInputUnion{}, fmt.Errorf("tool_call_id is required for tool messages")
+				return nil, fmt.Errorf("tool_call_id is required for tool messages")
 			}
 			text, err := chat.MessageText(msg)
 			if err != nil {
-				return responses.ResponseNewParamsInputUnion{}, fmt.Errorf("role %q: %w", msg.Role, err)
+				return nil, fmt.Errorf("role %q: %w", msg.Role, err)
 			}
-			items = append(items, responses.ResponseInputItemParamOfFunctionCallOutput(callID, text))
+			items = append(items, responseFunctionCallOutputInputParam{
+				Type:   "function_call_output",
+				CallID: callID,
+				Output: text,
+			})
 		default:
-			return responses.ResponseNewParamsInputUnion{}, fmt.Errorf("unsupported message role %q", msg.Role)
+			return nil, fmt.Errorf("unsupported message role %q", msg.Role)
 		}
 	}
 
 	if len(items) == 0 {
-		return responses.ResponseNewParamsInputUnion{}, fmt.Errorf("messages are required")
+		return nil, fmt.Errorf("messages are required")
 	}
 
-	return responses.ResponseNewParamsInputUnion{
-		OfInputItemList: items,
-	}, nil
+	data, err := json.Marshal(items)
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(data), nil
 }
 
-func buildCachedTextInputContent(msg chat.Message) (responses.ResponseInputMessageContentListParam, error) {
+func buildCachedTextInputContent(msg chat.Message) ([]any, error) {
 	parts := chat.NormalizeMessageParts(msg)
 	hasCacheControl := false
 	for _, part := range parts {
@@ -1179,7 +1315,7 @@ func buildCachedTextInputContent(msg chat.Message) (responses.ResponseInputMessa
 		return nil, nil
 	}
 
-	out := make(responses.ResponseInputMessageContentListParam, 0, len(parts))
+	out := make([]any, 0, len(parts))
 	for i, part := range parts {
 		if err := chat.ValidatePart(part); err != nil {
 			return nil, fmt.Errorf("part[%d]: %w", i, err)
@@ -1188,64 +1324,65 @@ func buildCachedTextInputContent(msg chat.Message) (responses.ResponseInputMessa
 			return nil, fmt.Errorf("part[%d]: unsupported part type %q", i, part.Type)
 		}
 		if msg.Role == chat.RoleAssistant {
-			item := responses.ResponseOutputTextParam{
+			item := responseOutputTextParam{
+				Type:        "output_text",
+				Annotations: []any{},
 				Text:        part.Text,
-				Annotations: []responses.ResponseOutputTextAnnotationUnionParam{},
 			}
 			if part.CacheControl != nil {
-				item.SetExtraFields(map[string]any{
-					"prompt_cache_breakpoint": responses.NewResponseInputTextPromptCacheBreakpointParam(),
-				})
+				item.PromptCacheBreakpoint = newExplicitPromptCacheBreakpoint()
 			}
-			// The SDK's easy-message content union lacks output_text, which
-			// assistant history requires even when sent in the input array.
-			out = append(out, param.Override[responses.ResponseInputContentUnionParam](item))
+			out = append(out, item)
 			continue
 		}
-		item := responses.ResponseInputTextParam{Text: part.Text}
-		if part.CacheControl != nil {
-			item.PromptCacheBreakpoint = responses.NewResponseInputTextPromptCacheBreakpointParam()
+		item := responseInputTextParam{
+			Type: "input_text",
+			Text: part.Text,
 		}
-		out = append(out, responses.ResponseInputContentUnionParam{OfInputText: &item})
+		if part.CacheControl != nil {
+			item.PromptCacheBreakpoint = newExplicitPromptCacheBreakpoint()
+		}
+		out = append(out, item)
 	}
 	return out, nil
 }
 
-func buildUserInputContent(msg chat.Message, promptCacheBreakpoints bool) (responses.ResponseInputMessageContentListParam, bool, error) {
+func buildUserInputContent(msg chat.Message, promptCacheBreakpoints bool) ([]any, bool, error) {
 	parts := chat.NormalizeMessageParts(msg)
 	if len(parts) == 0 {
 		return nil, false, nil
 	}
 
-	out := make(responses.ResponseInputMessageContentListParam, 0, len(parts))
+	out := make([]any, 0, len(parts))
 	for _, part := range parts {
 		if err := chat.ValidatePart(part); err != nil {
 			return nil, false, err
 		}
 		switch part.Type {
 		case chat.PartTypeText:
-			item := responses.ResponseInputTextParam{Text: part.Text}
-			if promptCacheBreakpoints && part.CacheControl != nil {
-				item.PromptCacheBreakpoint = responses.NewResponseInputTextPromptCacheBreakpointParam()
+			item := responseInputTextParam{
+				Type: "input_text",
+				Text: part.Text,
 			}
-			out = append(out, responses.ResponseInputContentUnionParam{OfInputText: &item})
+			if promptCacheBreakpoints && part.CacheControl != nil {
+				item.PromptCacheBreakpoint = newExplicitPromptCacheBreakpoint()
+			}
+			out = append(out, item)
 		case chat.PartTypeImageURL:
-			out = append(out, responses.ResponseInputContentUnionParam{
-				OfInputImage: &responses.ResponseInputImageParam{
-					Detail:   responses.ResponseInputImageDetailAuto,
-					ImageURL: openai.String(part.URL),
-				},
+			out = append(out, responseInputImageParam{
+				Type:     "input_image",
+				Detail:   "auto",
+				ImageURL: part.URL,
 			})
 		case chat.PartTypeImageBase64:
 			mimeType := strings.TrimSpace(part.MIMEType)
 			if mimeType == "" {
 				return nil, false, fmt.Errorf("part type %q requires mime_type for openai_resp", chat.PartTypeImageBase64)
 			}
-			out = append(out, responses.ResponseInputContentUnionParam{
-				OfInputImage: &responses.ResponseInputImageParam{
-					Detail:   responses.ResponseInputImageDetailAuto,
-					ImageURL: openai.String(fmt.Sprintf("data:%s;base64,%s", mimeType, part.DataBase64)),
-				},
+			out = append(out, responseInputImageParam{
+				Type:     "input_image",
+				Detail:   "auto",
+				ImageURL: fmt.Sprintf("data:%s;base64,%s", mimeType, part.DataBase64),
 			})
 		default:
 			return nil, false, fmt.Errorf("unsupported part type %q", part.Type)
@@ -1255,7 +1392,7 @@ func buildUserInputContent(msg chat.Message, promptCacheBreakpoints bool) (respo
 	return out, true, nil
 }
 
-func toResult(resp *responses.Response) *chat.Result {
+func toResult(resp *wireResponse, raw json.RawMessage) *chat.Result {
 	if resp == nil {
 		return &chat.Result{Warnings: []string{"openai responses response is nil"}}
 	}
@@ -1264,12 +1401,14 @@ func toResult(resp *responses.Response) *chat.Result {
 
 	result := &chat.Result{
 		ID:    resp.ID,
-		Text:  resp.OutputText(),
-		Model: string(resp.Model),
+		Text:  resp.outputText(),
+		Model: resp.Model,
 		Usage: usage,
-		Raw:   resp,
 	}
-	if resp.Status == responses.ResponseStatusCompleted {
+	if len(raw) > 0 {
+		result.Raw = raw
+	}
+	if resp.Status == "completed" {
 		result.FinishReason = "stop"
 	}
 
@@ -1277,19 +1416,19 @@ func toResult(resp *responses.Response) *chat.Result {
 	var toolCalls []chat.ToolCall
 	var reasoning *chat.ReasoningResult
 	for _, item := range resp.Output {
-		switch out := item.AsAny().(type) {
-		case responses.ResponseOutputMessage:
+		switch item.Type {
+		case "message":
 			var text strings.Builder
-			parts := make([]chat.Part, 0, len(out.Content))
-			for _, content := range out.Content {
-				switch content := content.AsAny().(type) {
-				case responses.ResponseOutputText:
+			parts := make([]chat.Part, 0, len(item.MessageContent))
+			for _, content := range item.MessageContent {
+				switch content.Type {
+				case "output_text":
 					if content.Text != "" {
 						text.WriteString(content.Text)
 						parts = append(parts, chat.TextPart(content.Text))
 					}
-				case responses.ResponseOutputRefusal:
-					if resp.Status == responses.ResponseStatusCompleted {
+				case "refusal":
+					if resp.Status == "completed" {
 						result.FinishReason = "content_filter"
 					}
 				}
@@ -1304,25 +1443,25 @@ func toResult(resp *responses.Response) *chat.Result {
 					Parts:   parts,
 				})
 			}
-		case responses.ResponseFunctionToolCall:
+		case "function_call":
 			toolCalls = append(toolCalls, chat.ToolCall{
-				ID:   out.CallID,
+				ID:   item.CallID,
 				Type: "function",
 				Function: chat.ToolCallFunction{
-					Name:      out.Name,
-					Arguments: out.Arguments,
+					Name:      item.Name,
+					Arguments: item.Arguments,
 				},
 			})
-		case responses.ResponseReasoningItem:
+		case "reasoning":
 			if reasoning == nil {
 				reasoning = &chat.ReasoningResult{}
 			}
-			for _, summary := range out.Summary {
+			for _, summary := range item.Summary {
 				if strings.TrimSpace(summary.Text) != "" {
 					reasoning.Summary = append(reasoning.Summary, summary.Text)
 				}
 			}
-			for _, content := range out.Content {
+			for _, content := range item.ReasoningContent {
 				if strings.TrimSpace(content.Text) != "" {
 					reasoning.Blocks = append(reasoning.Blocks, chat.ReasoningBlock{
 						Type: "thinking",
@@ -1330,10 +1469,10 @@ func toResult(resp *responses.Response) *chat.Result {
 					})
 				}
 			}
-			if strings.TrimSpace(out.EncryptedContent) != "" {
+			if strings.TrimSpace(item.EncryptedContent) != "" {
 				reasoning.Blocks = append(reasoning.Blocks, chat.ReasoningBlock{
 					Type: "encrypted",
-					Data: out.EncryptedContent,
+					Data: item.EncryptedContent,
 				})
 			}
 		}
@@ -1359,58 +1498,43 @@ func toResult(resp *responses.Response) *chat.Result {
 	return result
 }
 
-func responseUsageToChatUsage(usage responses.ResponseUsage) chat.Usage {
-	inputTokens := int(usage.InputTokens)
-	outputTokens := int(usage.OutputTokens)
-	cachedInputTokens := int(usage.InputTokensDetails.CachedTokens)
+func responseUsageToChatUsage(usage wireResponseUsage) chat.Usage {
+	inputTokens := usage.InputTokens
+	outputTokens := usage.OutputTokens
+	cachedInputTokens := usage.InputTokensDetails.CachedTokens
 
-	var inputDetails struct {
-		OrchestrationInputTokens       int `json:"orchestration_input_tokens"`
-		OrchestrationInputCachedTokens int `json:"orchestration_input_cached_tokens"`
-		CacheWriteTokens               int `json:"cache_write_tokens"`
+	if usage.InputTokensDetails.OrchestrationInputTokens > 0 {
+		inputTokens += usage.InputTokensDetails.OrchestrationInputTokens
 	}
-	if raw := strings.TrimSpace(usage.InputTokensDetails.RawJSON()); raw != "" {
-		_ = json.Unmarshal([]byte(raw), &inputDetails)
+	if usage.InputTokensDetails.OrchestrationInputCachedTokens > 0 {
+		cachedInputTokens += usage.InputTokensDetails.OrchestrationInputCachedTokens
 	}
-	if inputDetails.OrchestrationInputTokens > 0 {
-		inputTokens += inputDetails.OrchestrationInputTokens
-	}
-	if inputDetails.OrchestrationInputCachedTokens > 0 {
-		cachedInputTokens += inputDetails.OrchestrationInputCachedTokens
-	}
-
-	var outputDetails struct {
-		OrchestrationOutputTokens int `json:"orchestration_output_tokens"`
-	}
-	if raw := strings.TrimSpace(usage.OutputTokensDetails.RawJSON()); raw != "" {
-		_ = json.Unmarshal([]byte(raw), &outputDetails)
-	}
-	if outputDetails.OrchestrationOutputTokens > 0 {
-		outputTokens += outputDetails.OrchestrationOutputTokens
+	if usage.OutputTokensDetails.OrchestrationOutputTokens > 0 {
+		outputTokens += usage.OutputTokensDetails.OrchestrationOutputTokens
 	}
 
 	return chat.Usage{
 		InputTokens:  inputTokens,
 		OutputTokens: outputTokens,
-		TotalTokens:  int(usage.TotalTokens),
+		TotalTokens:  usage.TotalTokens,
 		Cache: chat.UsageCache{
 			CachedInputTokens:        cachedInputTokens,
-			CacheCreationInputTokens: inputDetails.CacheWriteTokens,
+			CacheCreationInputTokens: usage.InputTokensDetails.CacheWriteTokens,
 		},
 	}
 }
 
-func responseStatusError(resp *responses.Response) error {
+func responseStatusError(resp *wireResponse) error {
 	if resp == nil {
 		return fmt.Errorf("openai responses response is nil")
 	}
 	switch resp.Status {
-	case responses.ResponseStatusFailed:
+	case "failed":
 		if strings.TrimSpace(resp.Error.Message) != "" {
 			return fmt.Errorf("openai responses failed: %s", resp.Error.Message)
 		}
 		return fmt.Errorf("openai responses failed")
-	case responses.ResponseStatusIncomplete:
+	case "incomplete":
 		reason := strings.TrimSpace(resp.IncompleteDetails.Reason)
 		if reason != "" {
 			return fmt.Errorf("openai responses incomplete: %s", reason)
@@ -1429,12 +1553,13 @@ type streamToolCallState struct {
 }
 
 type responseStreamState struct {
-	toolCalls map[int]streamToolCallState
-	completed *responses.Response
-	text      strings.Builder
-	summaries responseReasoningTextState
-	thinking  responseReasoningTextState
-	events    int
+	toolCalls    map[int]streamToolCallState
+	completed    *wireResponse
+	completedRaw json.RawMessage
+	text         strings.Builder
+	summaries    responseReasoningTextState
+	thinking     responseReasoningTextState
+	events       int
 }
 
 type responseReasoningKey struct {
@@ -1481,51 +1606,60 @@ func isEmptyMissingCompletedStream(err error) bool {
 	return errors.As(err, &missing) && missing.empty()
 }
 
-func streamChat(
+func (p *Provider) streamChat(
 	ctx context.Context,
-	client *openai.Client,
-	params responses.ResponseNewParams,
+	params responseNewParams,
 	reasoningDetails bool,
 	onStream chat.OnStreamFunc,
-	requestOpts ...option.RequestOption,
+	perReqHeaders map[string]string,
 ) (*chat.Result, error) {
-	stream := client.Responses.NewStreaming(ctx, params, requestOpts...)
-	return consumeResponseStream(stream, reasoningDetails, onStream)
-}
-
-func streamChatFromResponse(resp *http.Response, reasoningDetails bool) (*chat.Result, error) {
+	streamTrue := true
+	params.Stream = &streamTrue
+	resp, err := p.doPost(ctx, "responses", params, perReqHeaders, true, p.maxAttempts())
+	if err != nil {
+		return nil, err
+	}
 	if resp == nil || resp.Body == nil {
 		return nil, fmt.Errorf("openai responses stream response is empty")
 	}
-	decoder := &responseEventDecoder{Decoder: ssestream.NewDecoder(resp)}
-	stream := ssestream.NewStream[responses.ResponseStreamEventUnion](decoder, nil)
-	return consumeResponseStream(stream, reasoningDetails, nil)
+	return consumeResponseStream(ctx, resp.Body, reasoningDetails, onStream)
 }
 
-// responseEventDecoder skips SSE events without data, such as keep-alive
-// comments and data-less event lines. Older SDK decoders dispatch them, and the
-// stream then fails to unmarshal the empty payload.
-type responseEventDecoder struct {
-	ssestream.Decoder
-}
-
-func (d *responseEventDecoder) Next() bool {
-	for d.Decoder.Next() {
-		if len(bytes.TrimSpace(d.Event().Data)) > 0 {
-			return true
-		}
+func consumeResponseStream(ctx context.Context, body io.ReadCloser, reasoningDetails bool, onStream chat.OnStreamFunc) (*chat.Result, error) {
+	if body == nil {
+		return nil, fmt.Errorf("openai responses stream response is empty")
 	}
-	return false
-}
+	closeOnce := sync.OnceFunc(func() {
+		_ = body.Close()
+	})
+	defer closeOnce()
+	if ctx != nil {
+		stop := context.AfterFunc(ctx, closeOnce)
+		defer stop()
+	}
 
-func consumeResponseStream(stream *ssestream.Stream[responses.ResponseStreamEventUnion], reasoningDetails bool, onStream chat.OnStreamFunc) (*chat.Result, error) {
-	defer stream.Close()
+	reader := sse.NewReader(body)
 	state := &responseStreamState{
 		toolCalls: map[int]streamToolCallState{},
 	}
 
-	for stream.Next() {
-		ev := stream.Current()
+	for reader.Next() {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
+		raw := bytes.TrimSpace(reader.Event().Data)
+		if len(raw) == 0 {
+			continue
+		}
+		if bytes.Equal(raw, []byte("[DONE]")) {
+			break
+		}
+		ev, err := decodeWireStreamEvent(raw)
+		if err != nil {
+			return nil, err
+		}
 		state.events++
 		if err := processStreamEvent(ev, state, reasoningDetails, onStream); err != nil {
 			return nil, err
@@ -1534,9 +1668,20 @@ func consumeResponseStream(stream *ssestream.Stream[responses.ResponseStreamEven
 			break
 		}
 	}
-	if err := stream.Err(); err != nil {
+	if err := reader.Err(); err != nil {
+		if ctx != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil && !errors.Is(err, ctxErr) {
+				return nil, ctxErr
+			}
+		}
 		return nil, err
 	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+
 	result, err := finalizeStreamResult(state)
 	if err != nil {
 		return nil, err
@@ -1546,7 +1691,7 @@ func consumeResponseStream(stream *ssestream.Stream[responses.ResponseStreamEven
 			FinishReason: result.FinishReason,
 			Done:         true,
 			Usage:        &result.Usage,
-			Raw:          state.completed,
+			Raw:          state.completedRaw,
 		}); err != nil {
 			return nil, err
 		}
@@ -1554,49 +1699,48 @@ func consumeResponseStream(stream *ssestream.Stream[responses.ResponseStreamEven
 	return result, nil
 }
 
-func processStreamEvent(ev responses.ResponseStreamEventUnion, state *responseStreamState, reasoningDetails bool, onStream chat.OnStreamFunc) error {
+func processStreamEvent(ev wireStreamEvent, state *responseStreamState, reasoningDetails bool, onStream chat.OnStreamFunc) error {
 	emitRaw := func() error {
 		if onStream == nil {
 			return nil
 		}
-		return onStream(chat.StreamEvent{Raw: ev})
+		return onStream(chat.StreamEvent{Raw: ev.Raw})
 	}
-	switch event := ev.AsAny().(type) {
-	case responses.ResponseErrorEvent:
+	switch ev.Type {
+	case "error":
 		return fmt.Errorf("openai responses stream error: %w", &chat.HTTPError{
-			Provider: "openai_resp",
-			Code:     event.Code,
-			Param:    event.Param,
-			Message:  event.Message,
+			Provider: providerName,
+			Code:     ev.Code,
+			Param:    ev.Param,
+			Message:  ev.Message,
 		})
-	case responses.ResponseOutputItemAddedEvent:
-		registerStreamOutputItem(event.Item, int(event.OutputIndex), state)
+	case "response.output_item.added", "response.output_item.done":
+		if ev.Item != nil {
+			registerStreamOutputItem(*ev.Item, int(ev.OutputIndex), state)
+		}
 		return emitRaw()
-	case responses.ResponseOutputItemDoneEvent:
-		registerStreamOutputItem(event.Item, int(event.OutputIndex), state)
-		return emitRaw()
-	case responses.ResponseTextDeltaEvent:
-		if event.Delta == "" {
+	case "response.output_text.delta":
+		if ev.Delta == "" {
 			return emitRaw()
 		}
 		if state != nil {
-			state.text.WriteString(event.Delta)
+			state.text.WriteString(ev.Delta)
 		}
 		if onStream == nil {
 			return nil
 		}
-		return onStream(chat.StreamEvent{Delta: event.Delta, Raw: ev})
-	case responses.ResponseReasoningSummaryTextDeltaEvent:
-		if !reasoningDetails || event.Delta == "" {
+		return onStream(chat.StreamEvent{Delta: ev.Delta, Raw: ev.Raw})
+	case "response.reasoning_summary_text.delta":
+		if !reasoningDetails || ev.Delta == "" {
 			return emitRaw()
 		}
 		index := 0
 		if state != nil {
 			index = state.summaries.append(responseReasoningKey{
-				itemID:      event.ItemID,
-				outputIndex: event.OutputIndex,
-				partIndex:   event.SummaryIndex,
-			}, event.Delta)
+				itemID:      ev.ItemID,
+				outputIndex: ev.OutputIndex,
+				partIndex:   ev.SummaryIndex,
+			}, ev.Delta)
 		}
 		if onStream == nil {
 			return nil
@@ -1605,21 +1749,21 @@ func processStreamEvent(ev responses.ResponseStreamEventUnion, state *responseSt
 			ReasoningDelta: &chat.ReasoningDelta{
 				Index: index,
 				Type:  chat.ReasoningDeltaSummary,
-				Delta: event.Delta,
+				Delta: ev.Delta,
 			},
-			Raw: ev,
+			Raw: ev.Raw,
 		})
-	case responses.ResponseReasoningTextDeltaEvent:
-		if !reasoningDetails || event.Delta == "" {
+	case "response.reasoning_text.delta":
+		if !reasoningDetails || ev.Delta == "" {
 			return emitRaw()
 		}
 		index := 0
 		if state != nil {
 			index = state.thinking.append(responseReasoningKey{
-				itemID:      event.ItemID,
-				outputIndex: event.OutputIndex,
-				partIndex:   event.ContentIndex,
-			}, event.Delta)
+				itemID:      ev.ItemID,
+				outputIndex: ev.OutputIndex,
+				partIndex:   ev.ContentIndex,
+			}, ev.Delta)
 		}
 		if onStream == nil {
 			return nil
@@ -1628,66 +1772,61 @@ func processStreamEvent(ev responses.ResponseStreamEventUnion, state *responseSt
 			ReasoningDelta: &chat.ReasoningDelta{
 				Index: index,
 				Type:  chat.ReasoningDeltaThinking,
-				Delta: event.Delta,
+				Delta: ev.Delta,
 			},
-			Raw: ev,
+			Raw: ev.Raw,
 		})
-	case responses.ResponseFunctionCallArgumentsDeltaEvent:
-		meta := state.toolCalls[int(event.OutputIndex)]
+	case "response.function_call_arguments.delta":
+		meta := state.toolCalls[int(ev.OutputIndex)]
 		id := strings.TrimSpace(meta.CallID)
 		if id == "" {
 			id = strings.TrimSpace(meta.ItemID)
 		}
 		if id == "" {
-			id = strings.TrimSpace(event.ItemID)
+			id = strings.TrimSpace(ev.ItemID)
 		}
-		meta.Arguments += event.Delta
-		state.toolCalls[int(event.OutputIndex)] = meta
+		meta.Arguments += ev.Delta
+		state.toolCalls[int(ev.OutputIndex)] = meta
 		if onStream == nil {
 			return nil
 		}
 		return onStream(chat.StreamEvent{
 			ToolCallDelta: &chat.ToolCallDelta{
-				Index:     int(event.OutputIndex),
+				Index:     int(ev.OutputIndex),
 				ID:        id,
 				Name:      meta.Name,
-				ArgsChunk: event.Delta,
+				ArgsChunk: ev.Delta,
 			},
-			Raw: ev,
+			Raw: ev.Raw,
 		})
-	case responses.ResponseFunctionCallArgumentsDoneEvent:
-		meta := state.toolCalls[int(event.OutputIndex)]
-		meta.Name = firstNonEmptyString(strings.TrimSpace(event.Name), meta.Name)
+	case "response.function_call_arguments.done":
+		meta := state.toolCalls[int(ev.OutputIndex)]
+		meta.Name = firstNonEmptyString(strings.TrimSpace(ev.Name), meta.Name)
 		if meta.ItemID == "" {
-			meta.ItemID = strings.TrimSpace(event.ItemID)
+			meta.ItemID = strings.TrimSpace(ev.ItemID)
 		}
-		if args := strings.TrimSpace(event.Arguments); args != "" {
+		if args := strings.TrimSpace(ev.Arguments); args != "" {
 			meta.Arguments = args
 		}
-		state.toolCalls[int(event.OutputIndex)] = meta
+		state.toolCalls[int(ev.OutputIndex)] = meta
 		id := strings.TrimSpace(meta.CallID)
 		if id == "" {
-			id = firstNonEmptyString(meta.ItemID, strings.TrimSpace(event.ItemID))
+			id = firstNonEmptyString(meta.ItemID, strings.TrimSpace(ev.ItemID))
 		}
 		if onStream == nil {
 			return nil
 		}
 		return onStream(chat.StreamEvent{
 			ToolCallDelta: &chat.ToolCallDelta{
-				Index: int(event.OutputIndex),
+				Index: int(ev.OutputIndex),
 				ID:    id,
 				Name:  meta.Name,
 			},
-			Raw: ev,
+			Raw: ev.Raw,
 		})
-	case responses.ResponseCompletedEvent:
-		state.completed = &event.Response
-		return emitRaw()
-	case responses.ResponseIncompleteEvent:
-		state.completed = &event.Response
-		return emitRaw()
-	case responses.ResponseFailedEvent:
-		state.completed = &event.Response
+	case "response.completed", "response.incomplete", "response.failed":
+		state.completed = ev.Response
+		state.completedRaw = ev.ResponseRaw
 		return emitRaw()
 	default:
 		return emitRaw()
@@ -1709,7 +1848,7 @@ func finalizeStreamResult(state *responseStreamState) (*chat.Result, error) {
 		return nil, err
 	}
 
-	result := toResult(state.completed)
+	result := toResult(state.completed, state.completedRaw)
 	if strings.TrimSpace(result.Text) == "" && state.text.Len() > 0 {
 		result.Text = state.text.String()
 		chat.EnsureResultParts(result)
@@ -1839,19 +1978,15 @@ func ensureResultToolCallMessage(result *chat.Result) {
 	})
 }
 
-func registerStreamOutputItem(item responses.ResponseOutputItemUnion, outputIndex int, state *responseStreamState) {
-	if state == nil {
-		return
-	}
-	call, ok := item.AsAny().(responses.ResponseFunctionToolCall)
-	if !ok {
+func registerStreamOutputItem(item wireOutputItem, outputIndex int, state *responseStreamState) {
+	if state == nil || item.Type != "function_call" {
 		return
 	}
 	meta := state.toolCalls[outputIndex]
-	meta.CallID = firstNonEmptyString(strings.TrimSpace(call.CallID), meta.CallID)
-	meta.ItemID = firstNonEmptyString(strings.TrimSpace(call.ID), meta.ItemID)
-	meta.Name = firstNonEmptyString(strings.TrimSpace(call.Name), meta.Name)
-	if args := strings.TrimSpace(call.Arguments); args != "" {
+	meta.CallID = firstNonEmptyString(strings.TrimSpace(item.CallID), meta.CallID)
+	meta.ItemID = firstNonEmptyString(strings.TrimSpace(item.ID), meta.ItemID)
+	meta.Name = firstNonEmptyString(strings.TrimSpace(item.Name), meta.Name)
+	if args := strings.TrimSpace(item.Arguments); args != "" {
 		meta.Arguments = args
 	}
 	state.toolCalls[outputIndex] = meta

@@ -255,6 +255,9 @@ type Result struct {
 	// routes, blocking responses set Raw to json.RawMessage (exact response body
 	// JSON bytes) and streaming responses set Raw to []json.RawMessage (all SSE
 	// chunk JSON payloads in order).
+	// On OpenAI Responses routes (openai_resp, openai_codex, sakana, xai_oauth),
+	// Raw is a json.RawMessage containing the exact HTTP response body on
+	// blocking calls or the terminal "response" JSON object on streaming calls.
 	Raw      any      `json:"raw,omitempty"`
 	Warnings []string `json:"warnings,omitempty"`
 
@@ -316,6 +319,10 @@ type ReasoningDelta struct {
 }
 
 // StreamEvent represents a single streaming event from an LLM provider.
+//
+// On OpenAI Responses routes (openai_resp, openai_codex, sakana, xai_oauth),
+// Raw is a json.RawMessage of each SSE event JSON payload, and on the final
+// Done event Raw is a json.RawMessage of the terminal "response" object.
 type StreamEvent struct {
 	Delta          string
 	ReasoningDelta *ReasoningDelta

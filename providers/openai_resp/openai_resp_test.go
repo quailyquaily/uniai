@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/openai/openai-go/v3/responses"
 	"github.com/quailyquaily/uniai/chat"
 	"github.com/quailyquaily/uniai/jsonmap"
 )
@@ -52,53 +51,56 @@ func TestBuildParamsMapsResponsesRequest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildParams: %v", err)
 	}
-	if string(params.Model) != "gpt-5.4" {
+	if params.Model != "gpt-5.4" {
 		t.Fatalf("unexpected model: %q", params.Model)
 	}
-	if !params.MaxOutputTokens.Valid() || params.MaxOutputTokens.Value != int64(maxTokens) {
+	if params.MaxOutputTokens == nil || *params.MaxOutputTokens != int64(maxTokens) {
 		t.Fatalf("unexpected max_output_tokens: %#v", params.MaxOutputTokens)
 	}
-	if params.Reasoning.Effort != "high" {
-		t.Fatalf("unexpected reasoning effort: %q", params.Reasoning.Effort)
+	if params.reasoningEffort() != "high" {
+		t.Fatalf("unexpected reasoning effort: %q", params.reasoningEffort())
 	}
-	if params.Reasoning.Summary != "auto" {
-		t.Fatalf("unexpected reasoning summary: %q", params.Reasoning.Summary)
+	if params.Reasoning == nil || params.Reasoning.Summary != "auto" {
+		t.Fatalf("unexpected reasoning summary: %#v", params.Reasoning)
 	}
-	if !params.PreviousResponseID.Valid() || params.PreviousResponseID.Value != "resp_prev" {
+	if params.PreviousResponseID == nil || *params.PreviousResponseID != "resp_prev" {
 		t.Fatalf("unexpected previous_response_id: %#v", params.PreviousResponseID)
 	}
-	if !params.ParallelToolCalls.Valid() || !params.ParallelToolCalls.Value {
+	if params.ParallelToolCalls == nil || !*params.ParallelToolCalls {
 		t.Fatalf("parallel_tool_calls not set")
 	}
-	if params.Text.Verbosity != responses.ResponseTextConfigVerbosityHigh {
-		t.Fatalf("unexpected verbosity: %q", params.Text.Verbosity)
+	if params.Text == nil || params.Text.Verbosity != "high" {
+		t.Fatalf("unexpected verbosity: %#v", params.Text)
 	}
-	if got := params.Text.Format.GetType(); got == nil || *got != "json_object" {
-		t.Fatalf("unexpected response format type: %#v", got)
+	if got := params.Text.formatType(); got != "json_object" {
+		t.Fatalf("unexpected response format type: %q", got)
 	}
-	if len(params.Tools) != 1 || params.Tools[0].OfFunction == nil {
+	if len(params.Tools) != 1 || params.Tools[0].Function == nil {
 		t.Fatalf("expected one function tool, got %#v", params.Tools)
 	}
-	if !params.Tools[0].OfFunction.Strict.Valid() || params.Tools[0].OfFunction.Strict.Value {
-		t.Fatalf("expected compat tool strict=false by default, got %#v", params.Tools[0].OfFunction.Strict)
+	if params.Tools[0].Function.Strict == nil || *params.Tools[0].Function.Strict {
+		t.Fatalf("expected compat tool strict=false by default, got %#v", params.Tools[0].Function.Strict)
 	}
-	if _, ok := params.Tools[0].OfFunction.Parameters["additionalProperties"]; ok {
-		t.Fatalf("expected default compat schema to preserve additionalProperties, got %#v", params.Tools[0].OfFunction.Parameters["additionalProperties"])
+	if _, ok := params.Tools[0].Function.Parameters["additionalProperties"]; ok {
+		t.Fatalf("expected default compat schema to preserve additionalProperties, got %#v", params.Tools[0].Function.Parameters["additionalProperties"])
 	}
-	if len(params.Input.OfInputItemList) != 1 || params.Input.OfInputItemList[0].OfMessage == nil {
-		t.Fatalf("expected one input message, got %#v", params.Input)
+	var inputItems []map[string]any
+	if err := json.Unmarshal(params.Input, &inputItems); err != nil || len(inputItems) != 1 {
+		t.Fatalf("expected one input message, got %s (%v)", string(params.Input), err)
 	}
-	content := params.Input.OfInputItemList[0].OfMessage.Content.OfInputItemContentList
-	if len(content) != 2 {
-		t.Fatalf("expected 2 user content items, got %d", len(content))
+	content, ok := inputItems[0]["content"].([]any)
+	if !ok || len(content) != 2 {
+		t.Fatalf("expected 2 user content items, got %#v", inputItems[0]["content"])
 	}
-	if content[0].OfInputText == nil || content[0].OfInputText.Text != "describe this" {
+	firstPart, _ := content[0].(map[string]any)
+	if firstPart["type"] != "input_text" || firstPart["text"] != "describe this" {
 		t.Fatalf("unexpected first content item: %#v", content[0])
 	}
-	if content[1].OfInputImage == nil {
-		t.Fatalf("expected input_image content item")
+	secondPart, _ := content[1].(map[string]any)
+	if secondPart["type"] != "input_image" {
+		t.Fatalf("expected input_image content item: %#v", content[1])
 	}
-	if got := content[1].OfInputImage.ImageURL.Value; got != "data:image/png;base64,QUJD" {
+	if got, _ := secondPart["image_url"].(string); got != "data:image/png;base64,QUJD" {
 		t.Fatalf("unexpected image url: %q", got)
 	}
 }
@@ -291,11 +293,11 @@ func TestBuildParamsDropsGPT5ReasoningSamplingParams(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildParams: %v", err)
 	}
-	if params.Temperature.Valid() || params.TopP.Valid() || params.TopLogprobs.Valid() {
+	if params.Temperature != nil || params.TopP != nil || params.TopLogprobs != nil {
 		t.Fatalf("expected GPT-5 reasoning sampling params to be omitted, got %#v", params)
 	}
-	if params.Reasoning.Effort != "high" {
-		t.Fatalf("unexpected reasoning effort: %q", params.Reasoning.Effort)
+	if params.reasoningEffort() != "high" {
+		t.Fatalf("unexpected reasoning effort: %q", params.reasoningEffort())
 	}
 }
 
@@ -321,10 +323,10 @@ func TestBuildParamsKeepsGPT54SamplingWithReasoningNone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildParams: %v", err)
 	}
-	if !params.Temperature.Valid() || params.Temperature.Value != temp {
+	if params.Temperature == nil || *params.Temperature != temp {
 		t.Fatalf("expected temperature to be preserved, got %#v", params.Temperature)
 	}
-	if !params.TopP.Valid() || params.TopP.Value != topP {
+	if params.TopP == nil || *params.TopP != topP {
 		t.Fatalf("expected top_p to be preserved, got %#v", params.TopP)
 	}
 }
@@ -345,7 +347,7 @@ func TestBuildParamsDropsGPT55SamplingParams(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildParams: %v", err)
 	}
-	if params.Temperature.Valid() {
+	if params.Temperature != nil {
 		t.Fatalf("expected GPT-5.5 temperature to be omitted, got %#v", params.Temperature)
 	}
 }
@@ -385,8 +387,9 @@ func TestBuildParamsAllowsRawInputWithoutMessages(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildParams: %v", err)
 	}
-	if !params.Input.OfString.Valid() || params.Input.OfString.Value != "raw input" {
-		t.Fatalf("expected raw string input, got %#v", params.Input)
+	var gotInput string
+	if err := json.Unmarshal(params.Input, &gotInput); err != nil || gotInput != "raw input" {
+		t.Fatalf("expected raw string input, got %s (%v)", string(params.Input), err)
 	}
 }
 
@@ -746,10 +749,10 @@ func TestBuildParamsMapsGPT56LunaReasoningDetails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildParams: %v", err)
 	}
-	if string(params.Model) != "gpt-5.6-luna" {
+	if params.Model != "gpt-5.6-luna" {
 		t.Fatalf("unexpected model: %q", params.Model)
 	}
-	if params.Reasoning.Effort != "medium" || params.Reasoning.Summary != "auto" {
+	if params.Reasoning == nil || params.Reasoning.Effort != "medium" || params.Reasoning.Summary != "auto" {
 		t.Fatalf("unexpected Luna reasoning config: %#v", params.Reasoning)
 	}
 }
@@ -1180,17 +1183,17 @@ func TestBuildParamsMergesRawAndCompatTools(t *testing.T) {
 	if len(params.Tools) != 2 {
 		t.Fatalf("expected 2 merged tools, got %d", len(params.Tools))
 	}
-	if params.Tools[0].OfFunction == nil || params.Tools[0].OfFunction.Name != "raw_tool" {
+	if params.Tools[0].Function == nil || params.Tools[0].Function.Name != "raw_tool" {
 		t.Fatalf("unexpected raw tool: %#v", params.Tools[0])
 	}
-	if params.Tools[1].OfFunction == nil || params.Tools[1].OfFunction.Name != "compat_tool" {
+	if params.Tools[1].Function == nil || params.Tools[1].Function.Name != "compat_tool" {
 		t.Fatalf("unexpected compat tool: %#v", params.Tools[1])
 	}
-	if !params.Tools[1].OfFunction.Strict.Valid() || params.Tools[1].OfFunction.Strict.Value {
-		t.Fatalf("expected compat tool strict=false by default, got %#v", params.Tools[1].OfFunction.Strict)
+	if params.Tools[1].Function.Strict == nil || *params.Tools[1].Function.Strict {
+		t.Fatalf("expected compat tool strict=false by default, got %#v", params.Tools[1].Function.Strict)
 	}
-	if _, ok := params.Tools[1].OfFunction.Parameters["additionalProperties"]; ok {
-		t.Fatalf("expected compat tool schema to preserve additionalProperties by default, got %#v", params.Tools[1].OfFunction.Parameters["additionalProperties"])
+	if _, ok := params.Tools[1].Function.Parameters["additionalProperties"]; ok {
+		t.Fatalf("expected compat tool schema to preserve additionalProperties by default, got %#v", params.Tools[1].Function.Parameters["additionalProperties"])
 	}
 }
 
@@ -1228,11 +1231,11 @@ func TestBuildParamsNormalizesStrictSchemasRecursively(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildParams: %v", err)
 	}
-	tool := params.Tools[0].OfFunction
+	tool := params.Tools[0].Function
 	if tool == nil {
 		t.Fatalf("expected compat function tool, got %#v", params.Tools)
 	}
-	if !tool.Strict.Valid() || !tool.Strict.Value {
+	if tool.Strict == nil || !*tool.Strict {
 		t.Fatalf("expected strict=true, got %#v", tool.Strict)
 	}
 	payload, ok := tool.Parameters["properties"].(map[string]any)["payload"].(map[string]any)
@@ -1267,11 +1270,11 @@ func TestBuildParamsPreservesOptionalFieldsWhenStrictIsDefaultedOff(t *testing.T
 	if err != nil {
 		t.Fatalf("buildParams: %v", err)
 	}
-	tool := params.Tools[0].OfFunction
+	tool := params.Tools[0].Function
 	if tool == nil {
 		t.Fatalf("expected compat function tool, got %#v", params.Tools)
 	}
-	if !tool.Strict.Valid() || tool.Strict.Value {
+	if tool.Strict == nil || *tool.Strict {
 		t.Fatalf("expected strict=false by default, got %#v", tool.Strict)
 	}
 	required, ok := tool.Parameters["required"].([]any)
@@ -1337,7 +1340,7 @@ func TestBuildParamsRejectsUnsupportedMessageShapes(t *testing.T) {
 }
 
 func TestToResultParsesResponsesOutput(t *testing.T) {
-	resp := mustDecodeResponse(t, map[string]any{
+	resp, raw := mustDecodeResponse(t, map[string]any{
 		"id":                  "resp_123",
 		"model":               "gpt-5.4",
 		"object":              "response",
@@ -1395,7 +1398,7 @@ func TestToResultParsesResponsesOutput(t *testing.T) {
 		},
 	})
 
-	result := toResult(resp)
+	result := toResult(resp, raw)
 	if result.ID != "resp_123" {
 		t.Fatalf("unexpected result id: %q", result.ID)
 	}
@@ -1426,7 +1429,7 @@ func TestToResultParsesResponsesOutput(t *testing.T) {
 }
 
 func TestToResultIncludesSakanaOrchestrationTokens(t *testing.T) {
-	resp := mustDecodeResponse(t, map[string]any{
+	resp, raw := mustDecodeResponse(t, map[string]any{
 		"id":                  "resp_sakana",
 		"object":              "response",
 		"model":               "fugu-ultra",
@@ -1466,7 +1469,7 @@ func TestToResultIncludesSakanaOrchestrationTokens(t *testing.T) {
 		},
 	})
 
-	result := toResult(resp)
+	result := toResult(resp, raw)
 	if result.Usage.InputTokens != 140 {
 		t.Fatalf("input tokens = %d, want 140", result.Usage.InputTokens)
 	}
@@ -1484,12 +1487,12 @@ func TestToResultIncludesSakanaOrchestrationTokens(t *testing.T) {
 func TestResponseStatusError(t *testing.T) {
 	cases := []struct {
 		name string
-		resp *responses.Response
+		resp *wireResponse
 		want string
 	}{
 		{
 			name: "failed",
-			resp: mustDecodeResponse(t, map[string]any{
+			resp: mustDecodeResponseOnly(t, map[string]any{
 				"id":     "resp_fail",
 				"object": "response",
 				"model":  "gpt-5.4",
@@ -1502,7 +1505,7 @@ func TestResponseStatusError(t *testing.T) {
 		},
 		{
 			name: "incomplete",
-			resp: mustDecodeResponse(t, map[string]any{
+			resp: mustDecodeResponseOnly(t, map[string]any{
 				"id":     "resp_incomplete",
 				"object": "response",
 				"model":  "gpt-5.4",
@@ -1526,7 +1529,7 @@ func TestResponseStatusError(t *testing.T) {
 }
 
 func TestProcessStreamEventParsesDeltasAndCompletion(t *testing.T) {
-	events := []responses.ResponseStreamEventUnion{
+	events := []wireStreamEvent{
 		mustDecodeStreamEvent(t, map[string]any{
 			"type":            "response.output_item.added",
 			"output_index":    0,
@@ -1770,7 +1773,7 @@ func TestProcessStreamEventForwardsRawLifecycleEvents(t *testing.T) {
 func TestFinalizeStreamResultKeepsCompletedReasoningAuthoritative(t *testing.T) {
 	state := &responseStreamState{
 		toolCalls: map[int]streamToolCallState{},
-		completed: mustDecodeResponse(t, map[string]any{
+		completed: mustDecodeResponseOnly(t, map[string]any{
 			"id":                  "resp_reasoning",
 			"model":               "gpt-5.4",
 			"object":              "response",
@@ -1813,7 +1816,7 @@ func TestFinalizeStreamResultKeepsCompletedReasoningAuthoritative(t *testing.T) 
 func TestFinalizeStreamResultFallsBackToAccumulatedTextDelta(t *testing.T) {
 	state := &responseStreamState{
 		toolCalls: map[int]streamToolCallState{},
-		completed: mustDecodeResponse(t, map[string]any{
+		completed: mustDecodeResponseOnly(t, map[string]any{
 			"id":                  "resp_789",
 			"model":               "gpt-5.4",
 			"object":              "response",
@@ -1865,7 +1868,7 @@ func TestFinalizeStreamResultFallsBackToAccumulatedToolCalls(t *testing.T) {
 				Arguments: `{"city":"Tokyo"}`,
 			},
 		},
-		completed: mustDecodeResponse(t, map[string]any{
+		completed: mustDecodeResponseOnly(t, map[string]any{
 			"id":                  "resp_790",
 			"model":               "gpt-5.4",
 			"object":              "response",
@@ -1906,27 +1909,33 @@ func TestFinalizeStreamResultFallsBackToAccumulatedToolCalls(t *testing.T) {
 	}
 }
 
-func mustDecodeResponse(t *testing.T, payload map[string]any) *responses.Response {
+func mustDecodeResponse(t *testing.T, payload map[string]any) (*wireResponse, json.RawMessage) {
 	t.Helper()
 	data, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatalf("marshal response payload: %v", err)
 	}
-	var out responses.Response
+	var out wireResponse
 	if err := json.Unmarshal(data, &out); err != nil {
 		t.Fatalf("unmarshal response: %v", err)
 	}
-	return &out
+	return &out, json.RawMessage(data)
 }
 
-func mustDecodeStreamEvent(t *testing.T, payload map[string]any) responses.ResponseStreamEventUnion {
+func mustDecodeResponseOnly(t *testing.T, payload map[string]any) *wireResponse {
+	t.Helper()
+	resp, _ := mustDecodeResponse(t, payload)
+	return resp
+}
+
+func mustDecodeStreamEvent(t *testing.T, payload map[string]any) wireStreamEvent {
 	t.Helper()
 	data, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatalf("marshal stream payload: %v", err)
 	}
-	var out responses.ResponseStreamEventUnion
-	if err := json.Unmarshal(data, &out); err != nil {
+	out, err := decodeWireStreamEvent(data)
+	if err != nil {
 		t.Fatalf("unmarshal stream event: %v", err)
 	}
 	return out
@@ -1957,8 +1966,8 @@ func TestBuildParamsMuseRules(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if params.Reasoning.Effort != "max" {
-		t.Fatalf("effort = %q, want max", params.Reasoning.Effort)
+	if params.reasoningEffort() != "max" {
+		t.Fatalf("effort = %q, want max", params.reasoningEffort())
 	}
 
 	req = newReq()
@@ -1979,5 +1988,96 @@ func TestBuildParamsMuseRules(t *testing.T) {
 	req.Options.ReasoningEffort = &none
 	if _, err := buildParams(req, "", false); err == nil || !strings.Contains(err.Error(), "none") {
 		t.Fatalf("expected effort none to be rejected, got %v", err)
+	}
+}
+
+func TestCapturedWireRequestExplicitZeroFalseHeadersAndNoEnvLeak(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "sk-env-must-not-be-used")
+	t.Setenv("OPENAI_BASE_URL", "https://env-leak.example/v1")
+	t.Setenv("OPENAI_ORG_ID", "org-env-leak")
+	t.Setenv("OPENAI_PROJECT_ID", "proj-env-leak")
+	t.Setenv("OPENAI_CUSTOM_HEADERS", "X-Env-Leak: leaked")
+
+	const exactResponseBody = `{"id":"resp_wire","object":"response","model":"gpt-4.1","status":"completed","output":[{"id":"ts_1","type":"tool_search_call","arguments":{"query":"weather"}},{"id":"msg_1","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"wire ok","annotations":[]}]}],"usage":{"input_tokens":5,"output_tokens":2,"total_tokens":7}}`
+
+	var gotURL string
+	var gotHeader http.Header
+	var gotBody map[string]any
+	p, err := New(Config{
+		APIKey:       "sk-explicit-key",
+		DefaultModel: "gpt-4.1",
+		Headers:      map[string]string{"X-Custom": "custom-val"},
+		HTTPClient: &http.Client{Transport: countRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			gotURL = r.URL.String()
+			gotHeader = r.Header.Clone()
+			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+				return nil, err
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(exactResponseBody)),
+			}, nil
+		})},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	zeroFloat := 0.0
+	zeroInt := 0
+	result, err := p.Chat(context.Background(), &chat.Request{
+		Messages: []chat.Message{chat.User("hello")},
+		Options: chat.Options{
+			Temperature: &zeroFloat,
+			TopP:        &zeroFloat,
+			MaxTokens:   &zeroInt,
+			OpenAI: jsonmap.JSONMap{
+				"max_tool_calls":      0,
+				"top_logprobs":        0,
+				"parallel_tool_calls": false,
+				"store":               false,
+				"background":          false,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Chat: %v", err)
+	}
+
+	if gotURL != "https://api.openai.com/v1/responses" {
+		t.Fatalf("URL = %q, want default https://api.openai.com/v1/responses", gotURL)
+	}
+	if gotHeader.Get("Authorization") != "Bearer sk-explicit-key" {
+		t.Fatalf("Authorization = %q", gotHeader.Get("Authorization"))
+	}
+	if gotHeader.Get("X-Custom") != "custom-val" || gotHeader.Get("Accept") != "application/json" || gotHeader.Get("Content-Type") != "application/json" {
+		t.Fatalf("unexpected headers: %#v", gotHeader)
+	}
+	for _, forbiddenHeader := range []string{"OpenAI-Organization", "OpenAI-Project", "X-Env-Leak"} {
+		if gotHeader.Get(forbiddenHeader) != "" {
+			t.Fatalf("leaked ambient env header %s=%q", forbiddenHeader, gotHeader.Get(forbiddenHeader))
+		}
+	}
+
+	for _, zeroKey := range []string{"temperature", "top_p", "max_output_tokens", "max_tool_calls", "top_logprobs"} {
+		v, exists := gotBody[zeroKey]
+		if !exists || v != float64(0) {
+			t.Fatalf("expected explicit zero %s=0 on wire, got %#v (exists=%t)", zeroKey, v, exists)
+		}
+	}
+	for _, falseKey := range []string{"parallel_tool_calls", "store", "background"} {
+		v, exists := gotBody[falseKey]
+		if !exists || v != false {
+			t.Fatalf("expected explicit false %s=false on wire, got %#v (exists=%t)", falseKey, v, exists)
+		}
+	}
+
+	rawMsg, ok := result.Raw.(json.RawMessage)
+	if !ok || string(rawMsg) != exactResponseBody {
+		t.Fatalf("Result.Raw = %T (%s), want exact json.RawMessage %s", result.Raw, string(rawMsg), exactResponseBody)
+	}
+	if result.Text != "wire ok" || result.FinishReason != "stop" {
+		t.Fatalf("unexpected result: %+v", result)
 	}
 }

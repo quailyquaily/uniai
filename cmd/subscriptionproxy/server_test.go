@@ -4,13 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/openai/openai-go/v3/responses"
+	"github.com/quailyquaily/uniai"
 	"github.com/quailyquaily/uniai/chat"
+	"github.com/quailyquaily/uniai/subscription"
 )
 
 func TestChatCompletionsEndpoint(t *testing.T) {
@@ -69,7 +71,7 @@ func TestDecodeChatCompletionFunctionToolChoice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if params.ToolChoice.OfFunctionToolChoice == nil || params.ToolChoice.OfFunctionToolChoice.Function.Name != "lookup" {
+	if params.ToolChoice == nil || params.ToolChoice.Mode != "function" || params.ToolChoice.FunctionName != "lookup" {
 		t.Fatalf("tool choice=%+v", params.ToolChoice)
 	}
 }
@@ -266,7 +268,7 @@ func TestResponsesEndpointReturnsRawUpstreamResponse(t *testing.T) {
 
 func TestResponsesEndpointMergesNormalizedOutputIntoIncompleteRawResponse(t *testing.T) {
 	const arguments = `{"from":"新宿","to":"神田站"}`
-	response := decodeSDKResponse(t, `{
+	response := json.RawMessage(`{
 		"id":"resp_1",
 		"object":"response",
 		"model":"gpt-5.6-luna",
@@ -294,25 +296,25 @@ func TestResponsesEndpointMergesNormalizedOutputIntoIncompleteRawResponse(t *tes
 		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 
-	var roundTrip responses.Response
+	var roundTrip decodedProxyResponse
 	if err := json.Unmarshal(recorder.Body.Bytes(), &roundTrip); err != nil {
 		t.Fatal(err)
 	}
-	if roundTrip.OutputText() != "正在查询路线。" {
-		t.Fatalf("output text = %q", roundTrip.OutputText())
+	if roundTrip.outputText() != "正在查询路线。" {
+		t.Fatalf("output text = %q", roundTrip.outputText())
 	}
 	if len(roundTrip.Output) != 2 {
 		t.Fatalf("output = %#v", roundTrip.Output)
 	}
-	call, ok := roundTrip.Output[1].AsAny().(responses.ResponseFunctionToolCall)
-	if !ok || call.CallID != "call_1" || call.Name != "get_direction" || call.Arguments != arguments {
-		t.Fatalf("function call = %#v", roundTrip.Output[1].AsAny())
+	call := roundTrip.Output[1]
+	if call.Type != "function_call" || call.CallID != "call_1" || call.Name != "get_direction" || call.Arguments != arguments {
+		t.Fatalf("function call = %+v", call)
 	}
 }
 
 func TestResponsesEndpointPreservesSDKFunctionCallArguments(t *testing.T) {
 	const arguments = `{"cmd":"uname -a"}`
-	response := decodeSDKResponse(t, `{
+	response := json.RawMessage(`{
 		"id":"resp_1",
 		"object":"response",
 		"model":"gpt-5.4",
@@ -348,16 +350,15 @@ func TestResponsesEndpointPreservesSDKFunctionCallArguments(t *testing.T) {
 	if strings.Contains(recorder.Body.String(), "OfString") || strings.Contains(recorder.Body.String(), "OfResponseToolSearchCallArguments") {
 		t.Fatalf("SDK union fields leaked into response: %s", recorder.Body.String())
 	}
-	var roundTrip responses.Response
+	var roundTrip decodedProxyResponse
 	if err := json.Unmarshal(recorder.Body.Bytes(), &roundTrip); err != nil {
 		t.Fatal(err)
 	}
 	if len(roundTrip.Output) != 1 {
 		t.Fatalf("output = %#v", roundTrip.Output)
 	}
-	call, ok := roundTrip.Output[0].AsAny().(responses.ResponseFunctionToolCall)
-	if !ok || call.Arguments != arguments {
-		t.Fatalf("function call = %#v", roundTrip.Output[0].AsAny())
+	if roundTrip.Output[0].Type != "function_call" || roundTrip.Output[0].Arguments != arguments {
+		t.Fatalf("function call = %+v", roundTrip.Output[0])
 	}
 }
 
@@ -761,7 +762,7 @@ func TestResponsesStreamingPreservesLifecycleEventsAndSequenceNumbers(t *testing
 
 func TestResponsesStreamingPreservesSDKFunctionCallArguments(t *testing.T) {
 	const arguments = `{"cmd":"uname -a"}`
-	response := decodeSDKResponse(t, `{
+	response := json.RawMessage(`{
 		"id":"resp_1",
 		"object":"response",
 		"model":"gpt-5.4",
@@ -787,7 +788,7 @@ func TestResponsesStreamingPreservesSDKFunctionCallArguments(t *testing.T) {
 			return nil, err
 		}
 		for _, raw := range eventJSON {
-			if err := req.Options.OnStream(chat.StreamEvent{Raw: decodeSDKStreamEvent(t, raw)}); err != nil {
+			if err := req.Options.OnStream(chat.StreamEvent{Raw: json.RawMessage(raw)}); err != nil {
 				return nil, err
 			}
 		}
@@ -808,25 +809,29 @@ func TestResponsesStreamingPreservesSDKFunctionCallArguments(t *testing.T) {
 
 	seen := map[string]bool{}
 	for _, raw := range decodeSSERawEvents(t, recorder.Body.String()) {
-		var event responses.ResponseStreamEventUnion
+		var event struct {
+			Type      string               `json:"type"`
+			Arguments string               `json:"arguments"`
+			Item      decodedProxyOutput   `json:"item"`
+			Response  decodedProxyResponse `json:"response"`
+		}
 		if err := json.Unmarshal(raw, &event); err != nil {
-			t.Fatalf("client SDK decode %s: %v", raw, err)
+			t.Fatalf("decode SSE event %s: %v", raw, err)
 		}
 		seen[event.Type] = true
-		switch typed := event.AsAny().(type) {
-		case responses.ResponseOutputItemAddedEvent:
-			assertSDKFunctionCallArguments(t, typed.Item, arguments)
-		case responses.ResponseOutputItemDoneEvent:
-			assertSDKFunctionCallArguments(t, typed.Item, arguments)
-		case responses.ResponseFunctionCallArgumentsDoneEvent:
-			if typed.Arguments != arguments {
-				t.Fatalf("done arguments = %q", typed.Arguments)
+		switch event.Type {
+		case "response.output_item.added", "response.output_item.done":
+			if event.Item.Type != "function_call" || event.Item.Arguments != arguments {
+				t.Fatalf("%s item = %+v", event.Type, event.Item)
 			}
-		case responses.ResponseCompletedEvent:
-			if len(typed.Response.Output) != 1 {
-				t.Fatalf("completed output = %#v", typed.Response.Output)
+		case "response.function_call_arguments.done":
+			if event.Arguments != arguments {
+				t.Fatalf("done arguments = %q", event.Arguments)
 			}
-			assertSDKFunctionCallArguments(t, typed.Response.Output[0], arguments)
+		case "response.completed":
+			if len(event.Response.Output) != 1 || event.Response.Output[0].Type != "function_call" || event.Response.Output[0].Arguments != arguments {
+				t.Fatalf("completed output = %+v", event.Response.Output)
+			}
 		}
 	}
 	for _, eventType := range []string{
@@ -881,30 +886,34 @@ func decodeSSERawEvents(t *testing.T, body string) [][]byte {
 	return events
 }
 
-func decodeSDKResponse(t *testing.T, raw string) *responses.Response {
-	t.Helper()
-	var response responses.Response
-	if err := json.Unmarshal([]byte(raw), &response); err != nil {
-		t.Fatal(err)
-	}
-	return &response
+type decodedProxyOutput struct {
+	Type      string `json:"type"`
+	CallID    string `json:"call_id"`
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+	Content   []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	} `json:"content"`
 }
 
-func decodeSDKStreamEvent(t *testing.T, raw string) responses.ResponseStreamEventUnion {
-	t.Helper()
-	var event responses.ResponseStreamEventUnion
-	if err := json.Unmarshal([]byte(raw), &event); err != nil {
-		t.Fatal(err)
-	}
-	return event
+type decodedProxyResponse struct {
+	ID     string               `json:"id"`
+	Object string               `json:"object"`
+	Status string               `json:"status"`
+	Output []decodedProxyOutput `json:"output"`
 }
 
-func assertSDKFunctionCallArguments(t *testing.T, item responses.ResponseOutputItemUnion, want string) {
-	t.Helper()
-	call, ok := item.AsAny().(responses.ResponseFunctionToolCall)
-	if !ok || call.Arguments != want {
-		t.Fatalf("function call = %#v", item.AsAny())
+func (r decodedProxyResponse) outputText() string {
+	var out strings.Builder
+	for _, item := range r.Output {
+		for _, part := range item.Content {
+			if part.Type == "output_text" {
+				out.WriteString(part.Text)
+			}
+		}
 	}
+	return out.String()
 }
 
 type fakeChatRunner struct {
@@ -916,4 +925,189 @@ func (r *fakeChatRunner) Chat(ctx context.Context, opts ...chat.Option) (*chat.R
 		return &chat.Result{}, nil
 	}
 	return r.run(ctx, opts...)
+}
+
+type staticProxyCreds struct {
+	cred subscription.Credential
+}
+
+func (s staticProxyCreds) Credential(context.Context) (subscription.Credential, error) {
+	return s.cred, nil
+}
+
+func (s staticProxyCreds) RefreshRejected(context.Context, string) (subscription.Credential, error) {
+	return s.cred, nil
+}
+
+func TestResponsesAndImagesEndToEndThroughNativeOpenAIResp(t *testing.T) {
+	xaiClient := uniai.New(uniai.Config{
+		Provider:        "xai_oauth",
+		OpenAIModel:     "grok-4.5",
+		XAISubscription: staticProxyCreds{cred: subscription.Credential{AccessToken: "xai-tok"}},
+		SubscriptionHTTPClient: &http.Client{Transport: claudeTransport(func(r *http.Request) (*http.Response, error) {
+			var payload map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+				return nil, err
+			}
+			if payload["stream"] == true {
+				sse := strings.Join([]string{
+					`data: {"type":"response.created","sequence_number":1,"response":{"id":"resp_e2e_stream","object":"response","status":"in_progress"}}`,
+					`data: {"type":"response.output_text.delta","sequence_number":2,"delta":"native "}`,
+					`data: {"type":"response.output_text.delta","sequence_number":3,"delta":"stream"}`,
+					`data: {"type":"response.completed","sequence_number":4,"response":{"id":"resp_e2e_stream","object":"response","model":"grok-4.5","status":"completed","output":[{"id":"msg_1","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"native stream","annotations":[]}]}],"usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}}}`,
+				}, "\n\n") + "\n\n"
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": {"text/event-stream"}},
+					Body:       io.NopCloser(strings.NewReader(sse)),
+				}, nil
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"application/json"}},
+				Body: io.NopCloser(strings.NewReader(
+					`{"id":"resp_e2e_block","object":"response","model":"grok-4.5","status":"completed","output":[{"id":"msg_1","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"native block","annotations":[]}]}],"usage":{"input_tokens":4,"output_tokens":2,"total_tokens":6}}`,
+				)),
+			}, nil
+		})},
+	})
+
+	codexClient := uniai.New(uniai.Config{
+		Provider:          "openai_codex",
+		OpenAIModel:       "gpt-5.6-sol",
+		CodexSubscription: staticProxyCreds{cred: subscription.Credential{AccessToken: "codex-tok", AccountID: "acct-1"}},
+		SubscriptionHTTPClient: &http.Client{Transport: claudeTransport(func(r *http.Request) (*http.Response, error) {
+			sse := `data: {"type":"response.completed","sequence_number":1,"response":{"id":"resp_img_e2e","object":"response","created_at":1700000000,"model":"gpt-5.6-sol","status":"completed","output":[{"id":"ig_1","type":"image_generation_call","status":"completed","result":"SU1BR0U=","revised_prompt":"Clean native image"}],"usage":{"input_tokens":5,"output_tokens":10,"total_tokens":15}}}` + "\n\n"
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"text/event-stream"}},
+				Body:       io.NopCloser(strings.NewReader(sse)),
+			}, nil
+		})},
+	})
+
+	handler := newRoutedAPIHandler(map[string]chatRunner{
+		backendCodex: codexClient,
+		backendXAI:   xaiClient,
+	}, "gpt-5.6-sol")
+
+	// 1. Blocking /v1/responses
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"grok-4.5","input":"hi"}`)))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"id":"resp_e2e_block"`) || !strings.Contains(rec.Body.String(), `"native block"`) {
+		t.Fatalf("blocking /v1/responses: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 2. Streaming /v1/responses
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"grok-4.5","stream":true,"input":"hi"}`)))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"native "`) || !strings.Contains(rec.Body.String(), `"response.completed"`) || !strings.Contains(rec.Body.String(), "data: [DONE]") {
+		t.Fatalf("streaming /v1/responses: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if count := strings.Count(rec.Body.String(), `"type":"response.completed"`); count != 1 {
+		t.Fatalf("expected exactly 1 response.completed event, got %d in %s", count, rec.Body.String())
+	}
+
+	// 3. /v1/images/generations via Codex native Raw JSON
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/images/generations", strings.NewReader(`{"model":"gpt-image-2","prompt":"draw"}`)))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"b64_json":"SU1BR0U="`) || !strings.Contains(rec.Body.String(), `"Clean native image"`) {
+		t.Fatalf("/v1/images/generations: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestNativeChatCompletionsMappingAndResponseEncoding(t *testing.T) {
+	runner := &fakeChatRunner{run: func(_ context.Context, opts ...chat.Option) (*chat.Result, error) {
+		req, err := chat.BuildRequest(opts...)
+		if err != nil {
+			return nil, err
+		}
+		if len(req.Messages) != 4 {
+			return nil, fmt.Errorf("messages count = %d, want 4", len(req.Messages))
+		}
+		if req.Messages[0].Role != chat.RoleSystem || req.Messages[0].Content != "dev rules" {
+			return nil, fmt.Errorf("msg[0] = %+v", req.Messages[0])
+		}
+		if req.Messages[1].Role != chat.RoleUser || len(req.Messages[1].Parts) != 2 || req.Messages[1].Parts[1].URL != "https://example.com/cat.png" {
+			return nil, fmt.Errorf("msg[1] = %+v", req.Messages[1])
+		}
+		if req.Messages[2].Role != chat.RoleAssistant || req.Messages[2].ReasoningContent != "prior thought" ||
+			req.Messages[2].EncryptedContent != "enc_1" || len(req.Messages[2].ToolCalls) != 1 ||
+			req.Messages[2].ToolCalls[0].ThoughtSignature != "sig_1" {
+			return nil, fmt.Errorf("msg[2] = %+v", req.Messages[2])
+		}
+		if req.Messages[3].Role != chat.RoleTool || req.Messages[3].ToolCallID != "call_1" || req.Messages[3].Content != "sunny" {
+			return nil, fmt.Errorf("msg[3] = %+v", req.Messages[3])
+		}
+		if len(req.Options.Stop) != 1 || req.Options.Stop[0] != "STOP" {
+			return nil, fmt.Errorf("stop = %#v", req.Options.Stop)
+		}
+		return &chat.Result{
+			ID:           "chatcmpl_native",
+			Model:        "grok-4.5",
+			Text:         "All set.",
+			FinishReason: "stop",
+			Messages: []chat.Message{{
+				Role:             chat.RoleAssistant,
+				Content:          "All set.",
+				ReasoningContent: "final thought",
+				EncryptedContent: "enc_2",
+			}},
+			Usage: chat.Usage{
+				InputTokens:  12,
+				OutputTokens: 4,
+				TotalTokens:  16,
+				Cache:        chat.UsageCache{CachedInputTokens: 6},
+			},
+		}, nil
+	}}
+
+	handler := newAPIHandler(runner, backendXAI, "grok-4.5")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{
+		"model":"grok-4.5",
+		"stop":"STOP",
+		"messages":[
+			{"role":"developer","content":[{"type":"text","text":"dev rules"}]},
+			{"role":"user","content":[{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"https://example.com/cat.png"}}]},
+			{"role":"assistant","content":null,"reasoning_content":"prior thought","encrypted_content":"enc_1","tool_calls":[{"id":"call_1","type":"function","function":{"name":"weather","arguments":"{}"},"extra_content":{"google":{"thought_signature":"sig_1"}}}]},
+			{"role":"tool","tool_call_id":"call_1","content":"sunny"}
+		]
+	}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var got struct {
+		ID      string `json:"id"`
+		Object  string `json:"object"`
+		Model   string `json:"model"`
+		Choices []struct {
+			Index        int    `json:"index"`
+			FinishReason string `json:"finish_reason"`
+			Message      struct {
+				Role             string `json:"role"`
+				Content          string `json:"content"`
+				ReasoningContent string `json:"reasoning_content"`
+				EncryptedContent string `json:"encrypted_content"`
+			} `json:"message"`
+		} `json:"choices"`
+		Usage struct {
+			PromptTokens        int `json:"prompt_tokens"`
+			CompletionTokens    int `json:"completion_tokens"`
+			TotalTokens         int `json:"total_tokens"`
+			PromptTokensDetails struct {
+				CachedTokens int `json:"cached_tokens"`
+			} `json:"prompt_tokens_details"`
+		} `json:"usage"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != "chatcmpl_native" || got.Object != "chat.completion" || len(got.Choices) != 1 ||
+		got.Choices[0].Message.Content != "All set." ||
+		got.Choices[0].Message.ReasoningContent != "final thought" ||
+		got.Choices[0].Message.EncryptedContent != "enc_2" ||
+		got.Usage.PromptTokens != 12 || got.Usage.PromptTokensDetails.CachedTokens != 6 {
+		t.Fatalf("unexpected response: %+v", got)
+	}
 }

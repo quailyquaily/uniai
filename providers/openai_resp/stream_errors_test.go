@@ -1,15 +1,13 @@
 package openairesp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
-	"net/http"
 	"strings"
 	"testing"
 
-	"github.com/openai/openai-go/v3/packages/ssestream"
-	"github.com/openai/openai-go/v3/responses"
 	"github.com/quailyquaily/uniai/chat"
 )
 
@@ -38,11 +36,12 @@ func TestToResultFinishReasonPrecedence(t *testing.T) {
 		{name: "in progress", status: "in_progress", extraOutput: "," + tool + "," + refusal},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var response responses.Response
-			if err := json.Unmarshal([]byte(`{"status":"`+tc.status+`","output":[`+text+tc.extraOutput+`]}`), &response); err != nil {
+			raw := []byte(`{"status":"` + tc.status + `","output":[` + text + tc.extraOutput + `]}`)
+			var response wireResponse
+			if err := json.Unmarshal(raw, &response); err != nil {
 				t.Fatal(err)
 			}
-			result := toResult(&response)
+			result := toResult(&response, json.RawMessage(raw))
 			if result.FinishReason != tc.finish {
 				t.Fatalf("finish reason = %q, want %q", result.FinishReason, tc.finish)
 			}
@@ -78,9 +77,8 @@ func TestResponseStreamCompletionStates(t *testing.T) {
 				reader = io.MultiReader(reader, afterStreamReader{})
 			}
 			body := &trackedStreamBody{Reader: reader}
-			stream := ssestream.NewStream[responses.ResponseStreamEventUnion](ssestream.NewDecoder(&http.Response{Body: body}), nil)
 			var done []chat.StreamEvent
-			result, err := consumeResponseStream(stream, false, func(ev chat.StreamEvent) error {
+			result, err := consumeResponseStream(context.Background(), body, false, func(ev chat.StreamEvent) error {
 				if ev.Done {
 					done = append(done, ev)
 				}
@@ -100,12 +98,73 @@ func TestResponseStreamCompletionStates(t *testing.T) {
 	}
 }
 
-func TestResponseStreamClosesOnCallbackError(t *testing.T) {
+func TestResponseStreamPartialFunctionArgumentDeltasAndRawContract(t *testing.T) {
+	sseData := strings.Join([]string{
+		`data: {"type":"response.output_item.added","sequence_number":1,"output_index":0,"item":{"id":"fc_1","type":"function_call","status":"in_progress","call_id":"call_1","name":"lookup","arguments":""}}`,
+		`data: {"type":"response.function_call_arguments.delta","sequence_number":2,"output_index":0,"item_id":"fc_1","delta":"{\"ci"}`,
+		`data: {"type":"response.function_call_arguments.delta","sequence_number":3,"output_index":0,"item_id":"fc_1","delta":"ty\":\"To"}`,
+		`data: {"type":"response.function_call_arguments.delta","sequence_number":4,"output_index":0,"item_id":"fc_1","delta":"kyo\"}"}`,
+		`data: {"type":"response.completed","sequence_number":5,"response":{"id":"resp_partial","status":"completed","output":[]}}`,
+	}, "\n\n") + "\n\n"
+
+	body := &trackedStreamBody{Reader: strings.NewReader(sseData)}
+	var chunks []string
+	var rawEvents []json.RawMessage
+	var doneRaw json.RawMessage
+	result, err := consumeResponseStream(context.Background(), body, false, func(ev chat.StreamEvent) error {
+		rawMsg, ok := ev.Raw.(json.RawMessage)
+		if !ok || !json.Valid(rawMsg) {
+			t.Fatalf("StreamEvent.Raw must be valid json.RawMessage, got %T (%v)", ev.Raw, ev.Raw)
+		}
+		if ev.Done {
+			doneRaw = rawMsg
+			return nil
+		}
+		rawEvents = append(rawEvents, rawMsg)
+		if ev.ToolCallDelta != nil && ev.ToolCallDelta.ArgsChunk != "" {
+			chunks = append(chunks, ev.ToolCallDelta.ArgsChunk)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("consumeResponseStream: %v", err)
+	}
+	if strings.Join(chunks, "") != `{"city":"Tokyo"}` {
+		t.Fatalf("chunks = %q", chunks)
+	}
+	if len(result.ToolCalls) != 1 || result.ToolCalls[0].ID != "call_1" || result.ToolCalls[0].Function.Name != "lookup" || result.ToolCalls[0].Function.Arguments != `{"city":"Tokyo"}` {
+		t.Fatalf("tool calls = %#v", result.ToolCalls)
+	}
+	if result.FinishReason != "tool_calls" {
+		t.Fatalf("finish reason = %q, want tool_calls", result.FinishReason)
+	}
+	if len(rawEvents) != 5 {
+		t.Fatalf("raw event count = %d, want 5", len(rawEvents))
+	}
+	resRaw, ok := result.Raw.(json.RawMessage)
+	if !ok || string(resRaw) != `{"id":"resp_partial","status":"completed","output":[]}` || string(doneRaw) != string(resRaw) {
+		t.Fatalf("Result.Raw=%q Done.Raw=%q", string(resRaw), string(doneRaw))
+	}
+}
+
+func TestResponseStreamClosesOnCallbackErrorAndContextCancel(t *testing.T) {
 	body := &trackedStreamBody{Reader: strings.NewReader("data: {\"type\":\"response.output_text.delta\",\"delta\":\"answer\"}\n\n")}
-	stream := ssestream.NewStream[responses.ResponseStreamEventUnion](ssestream.NewDecoder(&http.Response{Body: body}), nil)
 	want := errors.New("consumer stopped")
-	_, err := consumeResponseStream(stream, false, func(chat.StreamEvent) error { return want })
+	_, err := consumeResponseStream(context.Background(), body, false, func(chat.StreamEvent) error { return want })
 	if !errors.Is(err, want) || !body.closed {
 		t.Fatalf("closed=%t err=%v", body.closed, err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancelBody := &trackedStreamBody{Reader: strings.NewReader(
+		"data: {\"type\":\"response.output_text.delta\",\"delta\":\"first\"}\n\n" +
+			"data: {\"type\":\"response.output_text.delta\",\"delta\":\"second\"}\n\n",
+	)}
+	_, err = consumeResponseStream(ctx, cancelBody, false, func(chat.StreamEvent) error {
+		cancel()
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) || !cancelBody.closed {
+		t.Fatalf("cancel closed=%t err=%v", cancelBody.closed, err)
 	}
 }

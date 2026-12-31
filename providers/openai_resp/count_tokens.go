@@ -8,9 +8,7 @@ import (
 	"maps"
 	"net/http"
 
-	"github.com/openai/openai-go/v3/option"
 	"github.com/quailyquaily/uniai/chat"
-	"github.com/quailyquaily/uniai/internal/oaicompat"
 )
 
 // CountTokens uses the Responses input mapping and the input_tokens endpoint.
@@ -51,20 +49,36 @@ func (p *Provider) CountTokens(ctx context.Context, req *chat.Request) (*chat.To
 			payload[key] = value
 		}
 	}
-	var out struct {
-		InputTokens *int `json:"input_tokens"`
+
+	var perReqHeaders map[string]string
+	if p.openAICodex && params.PromptCacheKey != nil && *params.PromptCacheKey != "" {
+		perReqHeaders = map[string]string{
+			"session-id":          *params.PromptCacheKey,
+			"x-client-request-id": *params.PromptCacheKey,
+		}
 	}
-	err = p.client.Execute(ctx, http.MethodPost, "responses/input_tokens", payload, &out, option.WithMaxRetries(0))
+
+	// CountTokens is pinned to a single attempt regardless of Config.MaxRetries.
+	resp, err := p.doPost(ctx, "responses/input_tokens", payload, perReqHeaders, false, 1)
 	if err != nil {
-		err = oaicompat.WrapHTTPError("openai_resp", err)
 		var httpErr *chat.HTTPError
 		if errors.As(err, &httpErr) && (httpErr.StatusCode == http.StatusMethodNotAllowed || httpErr.StatusCode == http.StatusNotImplemented) {
 			return nil, fmt.Errorf("%w: %w", chat.ErrTokenCountUnsupported, err)
 		}
 		return nil, err
 	}
+	body, err := readBodyWithContext(ctx, resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		InputTokens *int `json:"input_tokens"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, err
+	}
 	if out.InputTokens == nil || *out.InputTokens < 0 {
 		return nil, fmt.Errorf("openai CountTokens: missing or invalid input_tokens")
 	}
-	return &chat.TokenCount{Model: string(params.Model), InputTokens: *out.InputTokens}, nil
+	return &chat.TokenCount{Model: params.Model, InputTokens: *out.InputTokens}, nil
 }
